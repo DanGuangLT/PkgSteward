@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { OnModuleDestroy } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { BigIntStats } from 'node:fs';
@@ -24,16 +24,34 @@ import type {
   DiskStatus,
   ICompletedDiskSize,
   IDiskFs,
+  IDiskMarkerFs,
   IDiskUsageActiveJob,
   IDiskUsageJob,
   IDiskUsageStart,
   IStartDiskUsage,
 } from '@/disk-usage/interfaces/disk-usage.types';
 
+export const DISK_MARKER_FS = Symbol('DISK_MARKER_FS');
+
+const MARKER_SEGMENTS: readonly (readonly string[])[] = [
+  ['package.json'],
+  ['package-lock.json'],
+  ['pnpm-lock.yaml'],
+  ['yarn.lock'],
+  ['npm-shrinkwrap.json'],
+  ['node_modules'],
+  ['node_modules', '.package-lock.json'],
+  ['node_modules', '.modules.yaml'],
+  ['.package-lock.json'],
+  ['.modules.yaml'],
+  ['.yarn-integrity'],
+];
+
 interface IActiveMeasurement {
   job: IDiskUsageJob;
   requestPath: string;
   rootMtimeNs: bigint;
+  fingerprint: string;
   controller: AbortController;
 }
 
@@ -50,6 +68,9 @@ export class DiskUsageService implements IDiskUsageService, OnModuleDestroy {
     @Inject(DISK_FS) private readonly fs: IDiskFs,
     private readonly cache: DiskUsageCache,
     private readonly gate: MutationGateService,
+    @Optional()
+    @Inject(DISK_MARKER_FS)
+    private readonly markerFs?: IDiskMarkerFs,
   ) {}
 
   async start({
@@ -75,6 +96,10 @@ export class DiskUsageService implements IDiskUsageService, OnModuleDestroy {
     if (!root.isDirectory()) {
       throw new ValidationException('Disk usage path must be a directory');
     }
+    const fingerprint = this.markerFs
+      ? await this.computeMarkerFingerprint(realPath)
+      : '';
+    this.assertOpen();
     // Check after authorization/stat awaits; keep cache lookup and slot reservation synchronous.
     this.gate.assertIdle();
     if (this.current?.job.status === 'running') {
@@ -94,7 +119,11 @@ export class DiskUsageService implements IDiskUsageService, OnModuleDestroy {
       );
     }
     if (force) this.cache.clear();
-    const cached = force ? null : this.cache.get(realPath, view, root.mtimeNs);
+    const cached = force
+      ? null
+      : fingerprint
+        ? this.cache.get(realPath, view, root.mtimeNs, fingerprint)
+        : this.cache.get(realPath, view, root.mtimeNs);
     const startedAt = new Date().toISOString();
     const jobId = randomUUID();
     const job: IDiskUsageJob = cached
@@ -134,6 +163,7 @@ export class DiskUsageService implements IDiskUsageService, OnModuleDestroy {
       job,
       requestPath: resolvedPath,
       rootMtimeNs: root.mtimeNs,
+      fingerprint,
       controller: new AbortController(),
     };
     // Giữ slot trước await tiếp theo để hai start không cùng chạy walker.
@@ -292,13 +322,65 @@ export class DiskUsageService implements IDiskUsageService, OnModuleDestroy {
       }
       // Huỷ hoặc thay job trong lúc stat phải chặn cả publish lẫn cache.
       if (!this.isRunning(active)) return;
-      if (!root.isDirectory() || root.mtimeNs !== active.rootMtimeNs) {
+      const finalFingerprint = this.markerFs
+        ? await this.computeMarkerFingerprint(active.job.path)
+        : '';
+      if (!this.isRunning(active)) return;
+      if (
+        !root.isDirectory() ||
+        root.mtimeNs !== active.rootMtimeNs ||
+        finalFingerprint !== active.fingerprint
+      ) {
         result.partial = true;
       } else if (result.stopReason === null) {
-        this.cache.put(result, active.rootMtimeNs);
+        if (active.fingerprint) {
+          this.cache.put(result, active.rootMtimeNs, active.fingerprint);
+        } else {
+          this.cache.put(result, active.rootMtimeNs);
+        }
       }
     }
     this.finish(active, result.status, result);
+  }
+
+  private async computeMarkerFingerprint(rootDir: string): Promise<string> {
+    if (!this.markerFs) return '';
+    const api = pathApi(this.platform);
+    const markerFs = this.markerFs;
+    const parts = await Promise.all(
+      MARKER_SEGMENTS.map(async (segments): Promise<string | null> => {
+        const target = api.join(rootDir, ...segments);
+        const label = segments.join('/');
+        try {
+          const stats = await markerFs.lstat(target);
+          if (stats.isSymbolicLink()) return `${label}:link`;
+          if (
+            stats.isFile() ||
+            (segments.length === 1 &&
+              segments[0] === 'node_modules' &&
+              stats.isDirectory())
+          ) {
+            const size =
+              typeof stats.size === 'bigint' || typeof stats.size === 'number'
+                ? stats.size.toString()
+                : '';
+            return `${label}:${stats.mtimeNs.toString()}:${size}`;
+          }
+          return `${label}:other`;
+        } catch (error) {
+          const code =
+            error !== null &&
+            typeof error === 'object' &&
+            'code' in error &&
+            typeof error.code === 'string'
+              ? error.code
+              : 'ERR';
+          if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+          return `${label}:err:${code}`;
+        }
+      }),
+    );
+    return parts.filter((part): part is string => part !== null).join('|');
   }
 
   private finish(

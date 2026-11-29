@@ -247,4 +247,39 @@ describe('DiskUsageCache', () => {
     cache.put(completed(), 10n);
     expect(new DiskUsageCache().peekCompletedSize(root)).toBeNull();
   });
+
+  it('drops an entry permanently when the marker fingerprint changes despite identical root mtime', () => {
+    const cache = new DiskUsageCache();
+    cache.put(completed(), 10n, 'package.json:100:10');
+    expect(cache.get(root, 'directory', 10n, 'package.json:100:10')).toEqual(
+      completed(),
+    );
+    expect(cache.get(root, 'directory', 10n, 'package.json:200:10')).toBeNull();
+    expect(cache.get(root, 'directory', 10n, 'package.json:100:10')).toBeNull();
+    expect(cache.peekCompletedSize(root)).toBeNull();
+
+    // Missing vs present marker transitions also miss.
+    cache.put(completed(), 10n);
+    expect(cache.get(root, 'directory', 10n, 'package.json:100:10')).toBeNull();
+    cache.put(completed(), 10n, 'package.json:100:10');
+    expect(cache.get(root, 'directory', 10n)).toBeNull();
+  });
+
+  it('evicts both directory and packages views when either view fails mtime or fingerprint validation', () => {
+    const cache = new DiskUsageCache();
+    cache.put(completed(root, 'directory'), 10n, 'fp1');
+    cache.put(completed(root, 'packages'), 10n, 'fp1');
+
+    // Mismatch on directory view must also evict packages view so peekCompletedSize cannot return stale data.
+    expect(cache.get(root, 'directory', 10n, 'fp2')).toBeNull();
+    expect(cache.get(root, 'packages', 10n, 'fp1')).toBeNull();
+    expect(cache.peekCompletedSize(root)).toBeNull();
+
+    // Same for mtime mismatch on packages view evicting directory view.
+    cache.put(completed(root, 'directory'), 10n, 'fp1');
+    cache.put(completed(root, 'packages'), 10n, 'fp1');
+    expect(cache.get(root, 'packages', 11n, 'fp1')).toBeNull();
+    expect(cache.get(root, 'directory', 10n, 'fp1')).toBeNull();
+    expect(cache.peekCompletedSize(root)).toBeNull();
+  });
 });

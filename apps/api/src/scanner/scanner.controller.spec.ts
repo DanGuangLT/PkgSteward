@@ -14,12 +14,16 @@ import { DRIVE_DETECTOR } from '@/platform/interfaces/drive-detector.interface';
 import { SCAN_WALKER } from '@/scanner/discovery/scan-walker';
 import { ScannerCache } from '@/scanner/cache/scanner-cache';
 import type { IScanResult } from '@/scanner/interfaces/scanner.types';
+import { RefreshProjectDto } from '@/scanner/dto/refresh-project.dto';
 import { ScanIdParamDto } from '@/scanner/dto/scan-id-param.dto';
 import {
+  RefreshProjectResultEntity,
   ScanJobEntity,
   ScanStartEntity,
   ScanProgressEntity,
   ScanResultEntity,
+  ScanVerifyDriftedItemEntity,
+  ScanVerifyResultEntity,
   ScannedProjectEntity,
   NodeModulesEntity,
   OrphanNodeModulesEntity,
@@ -48,6 +52,23 @@ describe('ScannerController', () => {
     getScan: jest.fn(() => job),
     cancelScan: jest.fn(() => ({ ...job, status: 'cancelled' })),
     getLatest: jest.fn(() => ({ scanId, status: 'completed' })),
+    refreshProjectWithStatus: jest.fn(() =>
+      Promise.resolve({
+        path: '/fixture/app',
+        status: 'unchanged',
+        driftReason: null,
+        project: null,
+        scanId,
+      }),
+    ),
+    verifyLatestScan: jest.fn(() =>
+      Promise.resolve({
+        scanId,
+        verifiedAt: startedAt,
+        checkedCount: 1,
+        drifted: [],
+      }),
+    ),
   };
   const controller = new ScannerController(
     service as unknown as ScannerService,
@@ -347,8 +368,126 @@ describe('ScannerController', () => {
       expect(
         doc.components?.schemas?.OrphanNodeModulesEntity,
       ).not.toHaveProperty('properties.sizeBytes.enum');
+      expect(doc.paths['/scans/refresh-project']?.post).toMatchObject({
+        summary: expect.any(String) as unknown,
+        responses: {
+          '200': expect.any(Object) as unknown,
+          '400': expect.any(Object) as unknown,
+          '403': expect.any(Object) as unknown,
+          '404': expect.any(Object) as unknown,
+          '409': expect.any(Object) as unknown,
+        },
+      });
+      expect(doc.paths['/scans/verify']?.post).toMatchObject({
+        summary: expect.any(String) as unknown,
+        responses: {
+          '200': expect.any(Object) as unknown,
+          '404': expect.any(Object) as unknown,
+        },
+      });
+      expect(doc.components?.schemas?.RefreshProjectResultEntity).toBeDefined();
+      expect(doc.components?.schemas?.ScanVerifyResultEntity).toBeDefined();
     } finally {
       await app.close();
     }
+  });
+
+  it('registers refresh-project and verify before :scanId routes and validates RefreshProjectDto', async () => {
+    const methods = Object.getOwnPropertyNames(ScannerController.prototype);
+    expect(methods.indexOf('refreshProject')).toBeLessThan(
+      methods.indexOf('getScan'),
+    );
+    expect(methods.indexOf('verifyLatestScan')).toBeLessThan(
+      methods.indexOf('getScan'),
+    );
+    expect(Reflect.getMetadata(PATH_METADATA, handler('refreshProject'))).toBe(
+      'refresh-project',
+    );
+    expect(
+      Reflect.getMetadata(HTTP_CODE_METADATA, handler('refreshProject')),
+    ).toBe(200);
+    expect(
+      Reflect.getMetadata(PATH_METADATA, handler('verifyLatestScan')),
+    ).toBe('verify');
+    expect(
+      Reflect.getMetadata(HTTP_CODE_METADATA, handler('verifyLatestScan')),
+    ).toBe(200);
+    for (const route of [
+      handler('refreshProject'),
+      handler('verifyLatestScan'),
+    ]) {
+      expect(Reflect.getMetadata(POLLING_ENDPOINT_KEY, route)).toBeUndefined();
+      for (const name of THROTTLER_NAMES) {
+        expect(
+          Reflect.getMetadata(`THROTTLER:SKIP${name}`, route),
+        ).toBeUndefined();
+      }
+    }
+
+    const strict = { whitelist: true, forbidNonWhitelisted: true };
+    expect(
+      await validate(
+        plainToInstance(RefreshProjectDto, { path: 'D:\\Projects\\app' }),
+        strict,
+      ),
+    ).toEqual([]);
+    for (const invalid of [
+      {},
+      { path: '' },
+      { path: 123 },
+      { path: null },
+      { path: 'a'.repeat(32769) },
+      { path: 'D:\\Projects\\app', extra: true },
+    ]) {
+      expect(
+        (await validate(plainToInstance(RefreshProjectDto, invalid), strict))
+          .length,
+      ).toBeGreaterThan(0);
+    }
+
+    await expect(
+      controller.refreshProject({ path: '/fixture/app' }),
+    ).resolves.toMatchObject({
+      statusCode: 200,
+      data: { path: '/fixture/app', status: 'unchanged' },
+    });
+    await expect(controller.verifyLatestScan()).resolves.toMatchObject({
+      statusCode: 200,
+      data: { scanId, checkedCount: 1, drifted: [] },
+    });
+
+    const entity = plainToInstance(RefreshProjectResultEntity, {
+      path: '/fixture/app',
+      status: 'updated',
+      driftReason: null,
+      project: {
+        path: '/fixture/app',
+        name: 'app',
+        packageManager: null,
+        hasLockfile: false,
+        lastActivityAt: startedAt,
+        nodeModules: {
+          exists: false,
+          path: '/fixture/app/node_modules',
+          sizeBytes: null,
+          sizeMeasuredAt: null,
+        },
+      },
+      scanId,
+    });
+    expect(entity).toBeInstanceOf(RefreshProjectResultEntity);
+    expect(entity.project).toBeInstanceOf(ScannedProjectEntity);
+    expect(entity.project?.nodeModules).toBeInstanceOf(NodeModulesEntity);
+
+    const verifiedEntity = plainToInstance(ScanVerifyResultEntity, {
+      scanId,
+      verifiedAt: startedAt,
+      checkedCount: 1,
+      drifted: [{ path: '/fixture/app', status: 'missing_dir' }],
+    });
+    expect(verifiedEntity).toBeInstanceOf(ScanVerifyResultEntity);
+    expect(verifiedEntity.drifted[0]).toBeInstanceOf(
+      ScanVerifyDriftedItemEntity,
+    );
   });
 });

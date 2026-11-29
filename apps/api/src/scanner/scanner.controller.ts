@@ -1,8 +1,18 @@
-import { Controller, Get, Header, HttpCode, Param, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  Param,
+  Post,
+} from '@nestjs/common';
 import {
   ApiAcceptedResponse,
   ApiBadRequestResponse,
+  ApiConflictResponse,
   ApiExtraModels,
+  ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -12,11 +22,15 @@ import {
 import type { Type } from '@nestjs/common';
 import { PollingEndpoint } from '@/common/decorators/throttle.decorator';
 import type { IApiResponse } from '@/common/interceptors/transform.interceptor';
+import { RefreshProjectDto } from '@/scanner/dto/refresh-project.dto';
 import { ScanIdParamDto } from '@/scanner/dto/scan-id-param.dto';
 import {
+  RefreshProjectResultEntity,
   ScanJobEntity,
   ScanResultEntity,
   ScanStartEntity,
+  ScanVerifyDriftedItemEntity,
+  ScanVerifyResultEntity,
 } from '@/scanner/entities/scan.entity';
 import type { IScannerController } from '@/scanner/interfaces/scanner.controller.interface';
 import { ScannerService } from '@/scanner/scanner.service';
@@ -49,7 +63,14 @@ const errorEnvelope = (statusCode: number, code: string) => ({
 });
 
 @ApiTags('scans')
-@ApiExtraModels(ScanStartEntity, ScanJobEntity, ScanResultEntity)
+@ApiExtraModels(
+  ScanStartEntity,
+  ScanJobEntity,
+  ScanResultEntity,
+  RefreshProjectResultEntity,
+  ScanVerifyDriftedItemEntity,
+  ScanVerifyResultEntity,
+)
 @Controller('scans')
 export class ScannerController implements IScannerController {
   constructor(private readonly scanner: ScannerService) {}
@@ -92,6 +113,58 @@ export class ScannerController implements IScannerController {
       statusCode: 200,
       message: 'Active scan retrieved successfully',
       data: this.scanner.getActiveScan(),
+    };
+  }
+
+  @Post('refresh-project')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Refresh metadata for one scanned project and classify drift',
+  })
+  @ApiOkResponse({ schema: envelope(RefreshProjectResultEntity, 200) })
+  @ApiBadRequestResponse({
+    description: 'Invalid project path',
+    schema: errorEnvelope(400, 'VALIDATION_ERROR'),
+  })
+  @ApiForbiddenResponse({
+    description: 'Path is denylisted or outside allowed scan roots',
+    schema: errorEnvelope(403, 'FORBIDDEN'),
+  })
+  @ApiNotFoundResponse({
+    description: 'No cached scan result',
+    schema: errorEnvelope(404, 'NOT_FOUND'),
+  })
+  @ApiConflictResponse({
+    description:
+      'Mutation gate busy, scan running, or project is not in the latest scan',
+    schema: errorEnvelope(409, 'CONFLICT'),
+  })
+  async refreshProject(
+    @Body() body: RefreshProjectDto,
+  ): Promise<IApiResponse<RefreshProjectResultEntity>> {
+    return {
+      statusCode: 200,
+      message: 'Project refreshed successfully',
+      data: await this.scanner.refreshProjectWithStatus(body.path),
+    };
+  }
+
+  @Post('verify')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Verify cached latest scan projects against disk without mutating cache',
+  })
+  @ApiOkResponse({ schema: envelope(ScanVerifyResultEntity, 200) })
+  @ApiNotFoundResponse({
+    description: 'No cached scan result',
+    schema: errorEnvelope(404, 'NOT_FOUND'),
+  })
+  async verifyLatestScan(): Promise<IApiResponse<ScanVerifyResultEntity>> {
+    return {
+      statusCode: 200,
+      message: 'Latest scan verified successfully',
+      data: await this.scanner.verifyLatestScan(),
     };
   }
 

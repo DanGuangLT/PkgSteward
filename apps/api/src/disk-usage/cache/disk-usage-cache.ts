@@ -9,6 +9,7 @@ import type {
 interface ICacheEntry {
   path: string;
   rootMtimeNs: bigint;
+  fingerprint: string;
   job: IDiskUsageJob;
 }
 
@@ -21,17 +22,29 @@ export class DiskUsageCache {
     return JSON.stringify([toComparable(path, this.platform), view]);
   }
 
-  get(path: string, view: DiskView, rootMtimeNs: bigint): IDiskUsageJob | null {
+  get(
+    path: string,
+    view: DiskView,
+    rootMtimeNs: bigint,
+    fingerprint = '',
+  ): IDiskUsageJob | null {
     const key = this.key(path, view);
     const entry = this.entries.get(key);
     if (!entry) return null;
     this.entries.delete(key);
-    if (entry.rootMtimeNs !== rootMtimeNs) return null;
+    if (
+      entry.rootMtimeNs !== rootMtimeNs ||
+      entry.fingerprint !== fingerprint
+    ) {
+      this.entries.delete(this.key(path, 'directory'));
+      this.entries.delete(this.key(path, 'packages'));
+      return null;
+    }
     this.entries.set(key, entry);
     return structuredClone(entry.job);
   }
 
-  put(job: IDiskUsageJob, rootMtimeNs: bigint): void {
+  put(job: IDiskUsageJob, rootMtimeNs: bigint, fingerprint = ''): void {
     if (job.status !== 'completed' || job.partial || job.stopReason !== null) {
       return;
     }
@@ -48,6 +61,7 @@ export class DiskUsageCache {
     this.entries.set(key, {
       path: toComparable(job.path, this.platform),
       rootMtimeNs,
+      fingerprint,
       job: snapshot,
     });
     if (this.entries.size > 64) {

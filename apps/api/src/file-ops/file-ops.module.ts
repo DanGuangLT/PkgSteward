@@ -9,10 +9,11 @@ import { FileOpsController } from '@/file-ops/file-ops.controller';
 import { FileOpsService } from '@/file-ops/file-ops.service';
 import { GitProbe } from '@/file-ops/git/git-probe';
 import { FILE_OPS_FS } from '@/file-ops/interfaces/file-ops.types';
+import { ProjectsModule } from '@/projects/projects.module';
 import { ScannerModule } from '@/scanner/scanner.module';
 
 @Module({
-  imports: [ScannerModule, DiskUsageModule],
+  imports: [ScannerModule, DiskUsageModule, ProjectsModule],
   controllers: [FileOpsController],
   providers: [
     FileOpsService,

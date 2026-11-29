@@ -42,6 +42,8 @@ import type {
   IScanResult,
   IScanStart,
 } from '@/scanner/interfaces/scanner.types';
+import { ProjectsService } from '@/projects/projects.service';
+import type { IProjectAnalysisJob } from '@/projects/interfaces/projects.types';
 import { createTestAppPaths } from './create-test-app-paths';
 
 const API = '/api/v1/file-ops';
@@ -649,5 +651,42 @@ describe('FileOps HTTP flow (e2e)', () => {
         `${API}/operations/{operationId}/cancel`,
       ]),
     );
+  });
+
+  it('flushes updated last-scan.json to disk and marks matching project analysis stale on project deletion', async () => {
+    await scan();
+    const startedAnalysis = (
+      (
+        await http()
+          .post('/api/v1/projects/analyses')
+          .send({ path: project })
+          .expect(202)
+      ).body as IApiResponse<{ jobId: string }>
+    ).data!;
+    const projectsService = app.get(ProjectsService);
+    projectsService.cancel(startedAnalysis.jobId);
+    expect(projectsService.get(startedAnalysis.jobId).stale).toBe(false);
+
+    const preview = await previewPaths([project]);
+    const body = await confirmed(preview.previewId, [project]);
+    const execStart = data<IOperationStart>(await execute(body).expect(202));
+    const operation = await finishedOperation(execStart.operationId);
+    expect(operation.status).toBe('completed');
+
+    // Immediately after operation completes, disk cache last-scan.json already reflects removal without shutdown.
+    const saved = JSON.parse(
+      await readFile(join(dataDir, 'cache', 'last-scan.json'), 'utf8'),
+    ) as { result: IScanResult };
+    expect(saved.result.projects.map((p) => p.path)).not.toContain(project);
+
+    // Existing ProjectsService analysis job for the deleted project is marked stale.
+    const polledAnalysis = (
+      (
+        await http()
+          .get(`/api/v1/projects/analyses/${startedAnalysis.jobId}`)
+          .expect(200)
+      ).body as IApiResponse<IProjectAnalysisJob>
+    ).data!;
+    expect(polledAnalysis.stale).toBe(true);
   });
 });

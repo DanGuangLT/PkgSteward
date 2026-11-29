@@ -12,4 +12,5 @@ export interface IProjectsService {
   hasRunningAnalysis(): boolean;
   invalidateAfterMutation(path: string): void;
   invalidateAllAfterMutation(): void;
+  markStaleForDeletedPaths(deletedPaths: readonly string[]): void;
 }

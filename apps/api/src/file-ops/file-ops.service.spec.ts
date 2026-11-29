@@ -37,6 +37,7 @@ import { OperationStore } from '@/file-ops/stores/operation-store';
 import { PreviewStore } from '@/file-ops/stores/preview-store';
 import type { IProcessSnapshot } from '@/platform/interfaces/process-snapshot.interface';
 import type { IRecycleBin } from '@/platform/interfaces/recycle-bin.interface';
+import type { ProjectsService } from '@/projects/projects.service';
 import type { IScanResult } from '@/scanner/interfaces/scanner.types';
 import type { ScannerService } from '@/scanner/scanner.service';
 
@@ -194,6 +195,10 @@ function fixture() {
     getLatest: jest.fn(() => structuredClone(scan)),
     hasRunningScan: jest.fn(() => false),
     applyDeletions: jest.fn<void, [readonly string[]]>(),
+    flushCache: jest.fn<Promise<void>, []>(() => Promise.resolve()),
+  };
+  const projects = {
+    markStaleForDeletedPaths: jest.fn<void, [readonly string[]]>(),
   };
   const gateToken = Symbol('TEST-mutation');
   const gate = {
@@ -293,11 +298,13 @@ function fixture() {
     diskUsage as unknown as DiskUsageService,
     audit as unknown as AuditLogService,
     recycleBin,
+    projects as unknown as ProjectsService,
   );
   return {
     service,
     scan,
     scanner,
+    projects,
     gate,
     guard,
     fs,
@@ -1243,6 +1250,12 @@ describe('FileOpsService execute operations and replay', () => {
       `audit:result:${EXEC_B}`,
     ]);
     expect(f.scanner.applyDeletions).toHaveBeenCalledWith([
+      EXEC_A,
+      EXEC_C,
+      EXEC_B,
+    ]);
+    expect(f.scanner.flushCache).toHaveBeenCalledTimes(1);
+    expect(f.projects.markStaleForDeletedPaths).toHaveBeenCalledWith([
       EXEC_A,
       EXEC_C,
       EXEC_B,
@@ -2988,5 +3001,38 @@ describe('FileOpsService summary and tree', () => {
     const invalidPath = new ValidationException('TEST link');
     f.readTree.mockRejectedValue(invalidPath);
     await expect(f.service.getTree('D:\\TEST-link')).rejects.toBe(invalidPath);
+  });
+
+  it('awaits scanner.flushCache before completing operation and leaves gate even if flushCache or projects throws', async () => {
+    const f = await executeFixture();
+    const flushing = deferred<void>();
+    f.scanner.flushCache.mockReturnValueOnce(flushing.promise);
+    const started = await f.service.startExecute(f.input);
+    await flush();
+    expect(f.scanner.applyDeletions).toHaveBeenCalledWith([EXEC_A, EXEC_B]);
+    expect(f.scanner.flushCache).toHaveBeenCalledTimes(1);
+    expect(f.service.getOperation(started.operationId).status).toBe('running');
+    expect(f.gate.leave).not.toHaveBeenCalled();
+
+    flushing.resolve(undefined);
+    await flush();
+    expect(f.projects.markStaleForDeletedPaths).toHaveBeenCalledWith([
+      EXEC_A,
+      EXEC_B,
+    ]);
+    expect(f.service.getOperation(started.operationId).status).toBe(
+      'completed',
+    );
+    expect(f.gate.leave).toHaveBeenCalledWith(f.gateToken);
+
+    const f2 = await executeFixture();
+    f2.scanner.flushCache.mockRejectedValueOnce(new Error('flush failed'));
+    f2.projects.markStaleForDeletedPaths.mockImplementationOnce(() => {
+      throw new Error('stale failed');
+    });
+    const op2 = await f2.service.startExecute(f2.input);
+    await flush();
+    expect(f2.service.getOperation(op2.operationId).status).toBe('completed');
+    expect(f2.gate.leave).toHaveBeenCalledWith(f2.gateToken);
   });
 });
