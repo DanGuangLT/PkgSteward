@@ -1,5 +1,6 @@
 import { execa } from 'execa';
 import { win32 as path } from 'node:path';
+import { NotFoundException } from '@/common/exceptions/app.exception';
 import { PackageManagersService } from '@/package-managers/package-managers.service';
 import {
   deferred,
@@ -165,7 +166,19 @@ describe('M9 service PC admission and finalization', () => {
       expect(f.rename).toHaveBeenCalledTimes(1);
     },
   );
-  it.each(['tag', 'deprecated', 'identity', 'config', 'shrinkwrap'] as const)(
+  it.each([
+    'tag',
+    'deprecated',
+    'identity',
+    'config',
+    'shrinkwrap',
+    'devEngines',
+    'missingDir',
+    'missingManifest',
+    'invalidJson',
+    'symlinkRoot',
+    'ancestorError',
+  ] as const)(
     'npm 12 rechecks %s before writing and never repairs through blockers',
     async (change) => {
       const f = setup('12.2.2');
@@ -190,6 +203,23 @@ describe('M9 service PC admission and finalization', () => {
         f.put(path.join(root, '.npmrc'), 'ignore-scripts=true');
       if (change === 'shrinkwrap')
         f.put(path.join(root, 'npm-shrinkwrap.json'), '{}');
+      if (change === 'devEngines')
+        f.put(
+          f.manifest,
+          '{"name":"TEST-pin","packageManager":"npm@12.2.1","devEngines":{"packageManager":{"name":"npm"}}}',
+        );
+      if (change === 'missingDir') {
+        f.assertAllowed.mockRejectedValueOnce(new NotFoundException('Path'));
+      }
+      if (change === 'missingManifest') f.remove(f.manifest);
+      if (change === 'invalidJson') f.put(f.manifest, '{invalid');
+      if (change === 'symlinkRoot')
+        f.stats.set(key(root), {
+          ...f.stats.get(key(root))!,
+          isSymbolicLink: () => true,
+        });
+      if (change === 'ancestorError')
+        f.put('D:\\TEST\\package.json', '{invalid');
       const start = await f.service.execute(input);
       await expect(
         f.service.waitForPreflight(start.jobId),

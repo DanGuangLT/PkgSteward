@@ -198,7 +198,7 @@ export function assessPmPinChange(input: IPmPinChangeInput): IPmPinDecision {
     targetPin: null,
     warnings,
   });
-  if (devEnginesPresent) return blocked('CONFIG_UNSUPPORTED');
+  if (devEnginesPresent) return blocked('DEV_ENGINES_NOT_MANAGED');
   if (pin.pinState === 'unsupported') return blocked('PIN_UNSUPPORTED');
   if (workspace.kind === 'leaf') return blocked('WORKSPACE_LEAF');
   if (manager === 'yarn') return blocked('UNSUPPORTED_MANAGER');

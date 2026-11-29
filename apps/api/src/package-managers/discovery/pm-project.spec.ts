@@ -11,6 +11,7 @@ import type { IRunnerTool } from '@/npm-runner/interfaces/npm-runner.types';
 import {
   AppException,
   ForbiddenException,
+  NotFoundException,
 } from '@/common/exceptions/app.exception';
 
 const setup = () => {
@@ -112,7 +113,7 @@ describe('M9 guarded static project input', () => {
       f.put(path.join(root, 'npm-shrinkwrap.json'), '{}');
       if (both) f.put(path.join(root, 'package-lock.json'), '{}');
       const facts = await f.read();
-      expect(facts.context.reason).toBe('CONFIG_UNSUPPORTED');
+      expect(facts.context.reason).toBe('SHRINKWRAP_UNSUPPORTED_NPM12');
       const result = await commitPmPin(
         facts,
         planPinEdit(facts.bytes, 'npm@12.2.2'),
@@ -120,7 +121,7 @@ describe('M9 guarded static project input', () => {
         { ...f.deps, beforeRename: () => Promise.resolve() },
       );
       expect(result.fileCommitted).toBe(false);
-      expect(result.failureCode).toBe('CONFIG_UNSUPPORTED');
+      expect(result.failureCode).toBe('SHRINKWRAP_UNSUPPORTED_NPM12');
       expect(f.rename).not.toHaveBeenCalled();
     },
   );
@@ -220,8 +221,129 @@ describe('M9 guarded static project input', () => {
     f.put(f.manifest, '{"devEngines":{"packageManager":{"name":"npm"}}}');
     const facts = await f.read();
     expect(facts.context.devEnginesPresent).toBe(true);
-    expect(facts.context.reason).toBe('CONFIG_UNSUPPORTED');
+    expect(facts.context.reason).toBe('DEV_ENGINES_NOT_MANAGED');
     expect(facts.context.warnings).toContain('DEV_ENGINES_NOT_MANAGED');
+  });
+  it('classifies missing directory, missing manifest, invalid JSON, symlinked root, and ancestor config drift', async () => {
+    const f1 = setup();
+    f1.assertAllowed.mockRejectedValueOnce(new NotFoundException('Path'));
+    await expect(f1.read()).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'NOT_FOUND',
+      details: { reason: 'PROJECT_DIR_MISSING' },
+    });
+
+    const f2 = setup();
+    const originalLstat = f2.lstat.getMockImplementation()!;
+    f2.lstat.mockImplementationOnce(() =>
+      Promise.reject(Object.assign(new Error('missing'), { code: 'ENOENT' })),
+    );
+    await expect(f2.read()).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'NOT_FOUND',
+      details: { reason: 'PROJECT_DIR_MISSING' },
+    });
+    f2.lstat.mockImplementation(originalLstat);
+
+    const f3 = setup();
+    f3.stats.set(key(root), {
+      ...f3.stats.get(key(root))!,
+      isDirectory: () => false,
+      isFile: () => true,
+    });
+    await expect(f3.read()).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'NOT_FOUND',
+      message: 'Project directory not found',
+      details: { reason: 'PROJECT_DIR_MISSING' },
+    });
+
+    const f4 = setup();
+    f4.stats.set(key(root), {
+      ...f4.stats.get(key(root))!,
+      isSymbolicLink: () => true,
+    });
+    await expect(f4.read()).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'CONFLICT',
+      details: { reason: 'PROJECT_SYMLINK_REPLACED' },
+    });
+
+    for (const targetInScan of [false, true]) {
+      const fReal = setup();
+      fReal.directory('D:\\TEST\\other');
+      fReal.realpaths.set(key(root), 'D:\\TEST\\other');
+      fReal.stats.set(key(root), {
+        ...fReal.stats.get(key(root))!,
+        isSymbolicLink: () => true,
+      });
+      if (targetInScan) {
+        fReal.scan.projects.push({
+          ...fReal.scan.projects[0],
+          path: 'D:\\TEST\\other',
+        });
+      }
+      await expect(fReal.read()).rejects.toMatchObject({
+        statusCode: 409,
+        code: 'CONFLICT',
+        details: { reason: 'PROJECT_SYMLINK_REPLACED' },
+      });
+    }
+
+    const fAlias = setup();
+    fAlias.directory('D:\\TEST\\alias');
+    fAlias.stats.set(key('D:\\TEST\\alias'), {
+      ...fAlias.stats.get(key('D:\\TEST\\alias'))!,
+      isSymbolicLink: () => true,
+    });
+    fAlias.realpaths.set(key('D:\\TEST\\alias'), root);
+    await expect(
+      readPmProject('D:\\TEST\\alias', fAlias.deps),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'CONFLICT',
+      details: { reason: 'INPUT_CHANGED' },
+    });
+
+    const fNonSymlinkRedirect = setup();
+    fNonSymlinkRedirect.directory('D:\\TEST\\other');
+    fNonSymlinkRedirect.realpaths.set(key(root), 'D:\\TEST\\other');
+    await expect(fNonSymlinkRedirect.read()).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'CONFLICT',
+      details: { reason: 'INPUT_CHANGED' },
+    });
+
+    const f5 = setup();
+    f5.remove(f5.manifest);
+    await expect(f5.read()).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'NOT_FOUND',
+      details: { reason: 'MANIFEST_MISSING' },
+    });
+
+    for (const bad of [
+      '{',
+      '[]',
+      'null',
+      '42',
+      '"text"',
+      `{"x":${'['.repeat(100)}0${']'.repeat(100)}}`,
+    ]) {
+      const fBad = setup();
+      fBad.put(fBad.manifest, bad);
+      await expect(fBad.read()).rejects.toMatchObject({
+        statusCode: 400,
+        code: 'VALIDATION_ERROR',
+        details: { reason: 'MANIFEST_INVALID_JSON' },
+      });
+    }
+
+    const fAncestor = setup();
+    fAncestor.put('D:\\TEST\\package.json', '{invalid');
+    expect((await fAncestor.read()).context.reason).toBe(
+      'ANCESTOR_CONFIG_ERROR',
+    );
   });
   it('keeps the installed Yarn declaration readable and refuses conflicting lock families', async () => {
     const f = setup();

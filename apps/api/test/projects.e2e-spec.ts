@@ -768,6 +768,10 @@ describe('Projects HTTP flow (mocked IO, real Nest pipeline)', () => {
         .expect(status);
       expect(response.headers['cache-control']).toBe('no-store');
       expect(response.body).toMatchObject({ code });
+      if (status === 404)
+        expect(response.body).toMatchObject({
+          details: { reason: 'PROJECT_DIR_MISSING' },
+        });
       if (status === 409)
         expect(response.body).toMatchObject({
           details: { reason: 'PROJECT_NOT_SCANNED' },
@@ -779,13 +783,20 @@ describe('Projects HTTP flow (mocked IO, real Nest pipeline)', () => {
       .query({ path: root })
       .expect(404);
     expect(missing.headers['cache-control']).toBe('no-store');
+    expect(missing.body).toMatchObject({
+      code: 'NOT_FOUND',
+      details: { reason: 'MANIFEST_MISSING' },
+    });
     files.set(manifestPath, '{bad json');
     const invalid = await request(app.getHttpServer())
       .get('/api/v1/projects')
       .query({ path: root })
       .expect(400);
     expect(invalid.headers['cache-control']).toBe('no-store');
-    expect(invalid.body).toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(invalid.body).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      details: { reason: 'MANIFEST_INVALID_JSON' },
+    });
   });
 
   it('applies no-store even when GET detail is rejected by the global rate guard', async () => {

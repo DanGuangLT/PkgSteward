@@ -20,11 +20,12 @@ export class ValidationException extends AppException {
 
 // Error when a requested resource is not found
 export class NotFoundException extends AppException {
-  constructor(resource: string, id?: string) {
+  constructor(resource: string, id?: string, details?: Record<string, any>) {
     super(
       404,
       id ? `${resource} with ID ${id} not found` : `${resource} not found`,
       'NOT_FOUND',
+      details,
     );
   }
 }

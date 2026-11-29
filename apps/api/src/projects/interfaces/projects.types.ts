@@ -16,6 +16,10 @@ export type DependencyGroup =
 export type ProjectAnalysisCode =
   | 'INPUT_CHANGED'
   | 'PROJECT_NOT_SCANNED'
+  | 'PROJECT_DIR_MISSING'
+  | 'MANIFEST_MISSING'
+  | 'MANIFEST_INVALID_JSON'
+  | 'PROJECT_SYMLINK_REPLACED'
   | 'CANCELLED'
   | 'TIMED_OUT'
   | 'UNREADABLE_INPUT'

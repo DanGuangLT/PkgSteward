@@ -186,6 +186,13 @@ export class PackageManagersService
           const changed = [
             'INPUT_CHANGED',
             'CONFIG_UNSUPPORTED',
+            'SHRINKWRAP_UNSUPPORTED_NPM12',
+            'ANCESTOR_CONFIG_ERROR',
+            'PROJECT_DIR_MISSING',
+            'MANIFEST_MISSING',
+            'MANIFEST_INVALID_JSON',
+            'PROJECT_SYMLINK_REPLACED',
+            'DEV_ENGINES_NOT_MANAGED',
             'WORKSPACE_LEAF',
             'LOCKFILE_MISMATCH',
             'TOOL_NOT_FOUND',

@@ -3,6 +3,7 @@ import { open } from 'node:fs/promises';
 import { parseDocument } from 'yaml';
 import * as semver from 'semver';
 import {
+  AppException,
   ForbiddenException,
   NotFoundException,
   ValidationException,
@@ -20,6 +21,7 @@ import {
   PROJECT_LOCK_BYTES,
 } from '@/projects/locks/project-lock-common';
 import type {
+  IProjectFileStat,
   IProjectFs,
   ProjectLockName,
   ProjectManager,
@@ -100,6 +102,11 @@ export const createRunnerFs = (): IRunnerFs => ({
 
 const missingFile = () =>
   Object.assign(new Error('Missing snapshot input'), { code: 'ENOENT' });
+const isNotFoundAppError = (error: unknown): boolean =>
+  error instanceof NotFoundException ||
+  (error instanceof AppException &&
+    error.statusCode === 404 &&
+    error.code === 'NOT_FOUND');
 
 function workspacePatterns(
   raw: Record<string, unknown>,
@@ -117,8 +124,6 @@ function workspacePatterns(
       throw runnerFailure('CONFIG_UNSUPPORTED');
     const value: unknown = doc.toJS({ maxAliasCount: 0 });
     if (!isProjectRecord(value)) throw runnerFailure('CONFIG_UNSUPPORTED');
-    if (!Object.hasOwn(value, 'packages'))
-      throw runnerFailure('CONFIG_UNSUPPORTED');
     // Version substitution and path redirection remain unsupported in this config too.
     for (const key of Object.keys(value)) {
       if (
@@ -246,24 +251,59 @@ export async function readRunnerInput(
   const api = pathApi(platform);
   const compare = (value: string) => toComparable(value, platform);
   const resolved = api.resolve(requestPath);
-  const canonical = api.resolve(await deps.assertAllowed(resolved));
+  let allowedPath: string;
+  try {
+    allowedPath = await deps.assertAllowed(resolved);
+  } catch (error) {
+    signal.throwIfAborted();
+    if (isNotFoundAppError(error)) {
+      throw new NotFoundException('Project directory', undefined, {
+        reason: 'PROJECT_DIR_MISSING',
+      });
+    }
+    throw error;
+  }
+  const canonical = api.resolve(allowedPath);
   signal.throwIfAborted();
   if (!scan) throw new NotFoundException('Latest scan');
   const scanId = scan.scanId;
-  if (
-    !scan.projects.some(
-      (project) =>
-        compare(project.path) === compare(resolved) ||
-        compare(project.path) === compare(canonical),
-    )
-  )
+  const inScan = (target: string) =>
+    scan.projects.some((project) => compare(project.path) === compare(target));
+  if (!inScan(resolved) && !inScan(canonical))
     throw runnerFailure('PROJECT_NOT_SCANNED');
-  if (compare(canonical) !== compare(resolved))
+  const statProjectDir = async (target: string): Promise<IProjectFileStat> => {
+    try {
+      const stat = await fs.lstat(target);
+      signal.throwIfAborted();
+      return stat;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (
+        isProjectRecord(error) &&
+        (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+      ) {
+        throw new NotFoundException('Project directory', undefined, {
+          reason: 'PROJECT_DIR_MISSING',
+        });
+      }
+      throw error;
+    }
+  };
+  if (compare(canonical) !== compare(resolved)) {
+    const resolvedStat = await statProjectDir(resolved);
+    if (resolvedStat.isSymbolicLink() && inScan(resolved)) {
+      throw runnerFailure('PROJECT_SYMLINK_REPLACED');
+    }
     throw runnerFailure('INPUT_CHANGED');
-  const rootIdentity = runnerIdentity(canonical, await fs.lstat(canonical));
-  signal.throwIfAborted();
-  if (rootIdentity.stat.isSymbolicLink() || !rootIdentity.stat.isDirectory?.())
-    throw runnerFailure('CONFIG_UNSUPPORTED');
+  }
+  const rawRootStat = await statProjectDir(canonical);
+  const rootIdentity = runnerIdentity(canonical, rawRootStat);
+  if (rootIdentity.stat.isSymbolicLink())
+    throw runnerFailure('PROJECT_SYMLINK_REPLACED');
+  if (!rootIdentity.stat.isDirectory?.())
+    throw new NotFoundException('Project directory', undefined, {
+      reason: 'PROJECT_DIR_MISSING',
+    });
   const checkRoot = async () => {
     const observed = await fs.lstat(canonical);
     signal.throwIfAborted();
@@ -296,6 +336,7 @@ export async function readRunnerInput(
     maximum: number,
     required = false,
     lock = false,
+    failureReason: RunFailureCode = 'CONFIG_UNSUPPORTED',
   ): Promise<IRunnerTextFile | null> => {
     const fileKey = compare(file);
     if (files.has(fileKey)) return files.get(fileKey)!;
@@ -318,14 +359,19 @@ export async function readRunnerInput(
       if (isProjectRecord(details) && details.reason === 'INPUT_CHANGED')
         throw error;
       if (required) {
-        if (isProjectRecord(error) && error.code === 'ENOENT')
-          throw new NotFoundException('Project manifest');
+        if (
+          isProjectRecord(error) &&
+          (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+        )
+          throw new NotFoundException('Project manifest', undefined, {
+            reason: 'MANIFEST_MISSING',
+          });
         throw runnerFailure('CONFIG_UNSUPPORTED');
       }
-      reason = 'CONFIG_UNSUPPORTED';
+      reason ??= failureReason;
       failures.add(fileKey);
       files.set(fileKey, null);
-      hashField(`unreadable:${fileKey}`, Buffer.from('CONFIG_UNSUPPORTED'));
+      hashField(`unreadable:${fileKey}`, Buffer.from(failureReason));
       return null;
     }
   };
@@ -335,7 +381,10 @@ export async function readRunnerInput(
     true,
   );
   signal.throwIfAborted();
-  if (!manifestFile) throw new NotFoundException('Project manifest');
+  if (!manifestFile)
+    throw new NotFoundException('Project manifest', undefined, {
+      reason: 'MANIFEST_MISSING',
+    });
   const lockFiles: ProjectLockName[] = [];
   for (const name of LOCKS) {
     if (await read(api.join(canonical, name), PROJECT_LOCK_BYTES, false, true))
@@ -378,7 +427,9 @@ export async function readRunnerInput(
   signal.throwIfAborted();
   const raw: unknown = JSON.parse(manifestFile.text);
   if (!isProjectRecord(raw))
-    throw new ValidationException('Invalid project manifest');
+    throw new ValidationException('Invalid project manifest', {
+      reason: 'MANIFEST_INVALID_JSON',
+    });
   const scripts: Record<string, unknown> = Object.create(null) as Record<
     string,
     unknown
@@ -395,6 +446,7 @@ export async function readRunnerInput(
     at: string,
     manifest: Record<string, unknown>,
     yaml: IRunnerTextFile | null,
+    failureReason: RunFailureCode = 'CONFIG_UNSUPPORTED',
   ) => {
     try {
       const patterns = workspacePatterns(manifest, yaml);
@@ -405,7 +457,7 @@ export async function readRunnerInput(
           workspace = { kind: 'leaf', root: at };
       }
     } catch {
-      reason = 'CONFIG_UNSUPPORTED';
+      reason ??= failureReason;
     }
   };
   inspectWorkspace(
@@ -423,14 +475,14 @@ export async function readRunnerInput(
   const boundary =
     boundaries[0] ??
     (deps.scanRoots.includes('*') ? api.parse(canonical).root : null);
-  if (!boundary) reason = 'CONFIG_UNSUPPORTED';
+  if (!boundary) reason ??= 'ANCESTOR_CONFIG_ERROR';
   else {
     let at = api.dirname(canonical);
     let count = 0;
     if (compare(canonical) !== compare(boundary)) {
       while (isSameOrInside(compare(at), compare(boundary), platform)) {
         if (++count > 256) {
-          reason = 'CONFIG_UNSUPPORTED';
+          reason ??= 'ANCESTOR_CONFIG_ERROR';
           break;
         }
         try {
@@ -454,41 +506,61 @@ export async function readRunnerInput(
             stat.isSymbolicLink() ||
             !stat.isDirectory?.()
           )
-            throw runnerFailure('CONFIG_UNSUPPORTED');
+            throw runnerFailure('ANCESTOR_CONFIG_ERROR');
           identities.push(runnerIdentity(at, stat));
           const ancestorManifest = await read(
             api.join(at, 'package.json'),
             SMALL_BYTES,
+            false,
+            false,
+            'ANCESTOR_CONFIG_ERROR',
           );
           signal.throwIfAborted();
           const yaml = await read(
             api.join(at, 'pnpm-workspace.yaml'),
             SMALL_BYTES,
+            false,
+            false,
+            'ANCESTOR_CONFIG_ERROR',
           );
           signal.throwIfAborted();
-          const npmrc = await read(api.join(at, '.npmrc'), SMALL_BYTES);
+          const npmrc = await read(
+            api.join(at, '.npmrc'),
+            SMALL_BYTES,
+            false,
+            false,
+            'ANCESTOR_CONFIG_ERROR',
+          );
           signal.throwIfAborted();
           if (npmrc && unsupportedConfig(npmrc.text))
-            reason = 'CONFIG_UNSUPPORTED';
-          if (await read(api.join(at, '.yarnrc.yml'), SMALL_BYTES))
+            reason ??= 'ANCESTOR_CONFIG_ERROR';
+          if (
+            await read(
+              api.join(at, '.yarnrc.yml'),
+              SMALL_BYTES,
+              false,
+              false,
+              'ANCESTOR_CONFIG_ERROR',
+            )
+          )
             yarnMarker = true;
           signal.throwIfAborted();
           if (ancestorManifest && !jsonDepthWithinLimit(ancestorManifest.text))
-            throw runnerFailure('CONFIG_UNSUPPORTED');
+            throw runnerFailure('ANCESTOR_CONFIG_ERROR');
           const ancestorRaw: unknown = ancestorManifest
             ? JSON.parse(ancestorManifest.text)
             : {};
           if (!isProjectRecord(ancestorRaw))
-            throw runnerFailure('CONFIG_UNSUPPORTED');
+            throw runnerFailure('ANCESTOR_CONFIG_ERROR');
           if (
             typeof ancestorRaw.packageManager === 'string' &&
             ancestorRaw.packageManager.startsWith('yarn@')
           )
             yarnMarker = true;
-          inspectWorkspace(at, ancestorRaw, yaml);
+          inspectWorkspace(at, ancestorRaw, yaml, 'ANCESTOR_CONFIG_ERROR');
         } catch {
           signal.throwIfAborted();
-          reason = 'CONFIG_UNSUPPORTED';
+          reason ??= 'ANCESTOR_CONFIG_ERROR';
           break;
         }
         if (compare(at) === compare(boundary)) break;
@@ -549,7 +621,7 @@ export async function readRunnerInput(
         semver.major(selectedTool.version) === 12 &&
         lockFiles.includes('npm-shrinkwrap.json')
       )
-        reason = 'CONFIG_UNSUPPORTED';
+        reason = 'SHRINKWRAP_UNSUPPORTED_NPM12';
       else if (
         pinVersion &&
         semver.major(pinVersion) !== semver.major(selectedTool.version)

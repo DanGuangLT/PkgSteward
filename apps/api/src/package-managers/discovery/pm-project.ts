@@ -54,11 +54,20 @@ const fail = (reason: PmReasonCode, status = 409) =>
   new AppException(
     status,
     'Package manager project input unavailable',
-    status === 400 ? 'VALIDATION_ERROR' : 'CONFLICT',
+    status === 400
+      ? 'VALIDATION_ERROR'
+      : status === 404
+        ? 'NOT_FOUND'
+        : 'CONFLICT',
     { reason },
   );
 const errno = (error: unknown): unknown =>
   isProjectRecord(error) ? error.code : undefined;
+const isNotFoundAppError = (error: unknown): boolean =>
+  error instanceof NotFoundException ||
+  (error instanceof AppException &&
+    error.statusCode === 404 &&
+    error.code === 'NOT_FOUND');
 const reasonOf = (error: unknown): PmReasonCode | null => {
   if (!(error instanceof AppException)) return null;
   const details: unknown = error.details;
@@ -118,22 +127,56 @@ async function readPmProjectInput(
   const api = pathApi(platform);
   const compare = (file: string) => toComparable(file, platform);
   const resolved = api.resolve(requestPath);
-  const canonical = api.resolve(await deps.assertAllowed(resolved));
+  let allowedPath: string;
+  try {
+    allowedPath = await deps.assertAllowed(resolved);
+  } catch (error) {
+    signal.throwIfAborted();
+    if (isNotFoundAppError(error)) {
+      throw new NotFoundException('Project directory', undefined, {
+        reason: 'PROJECT_DIR_MISSING',
+      });
+    }
+    throw error;
+  }
+  const canonical = api.resolve(allowedPath);
   signal.throwIfAborted();
   const scan = deps.getScanSnapshot();
   if (!scan) throw new NotFoundException('Latest scan');
   const scanId = scan.scanId;
-  if (
-    !scan.projects.some(
-      (project) => compare(project.path) === compare(canonical),
-    )
-  )
+  const inScan = (target: string) =>
+    scan.projects.some((project) => compare(project.path) === compare(target));
+  if (!inScan(resolved) && !inScan(canonical))
     throw fail('PROJECT_NOT_SCANNED');
-  if (compare(canonical) !== compare(resolved)) throw fail('INPUT_CHANGED');
-  const root = runnerIdentity(canonical, await fs.lstat(canonical));
-  signal.throwIfAborted();
-  if (!root.stat.isDirectory?.() || root.stat.isSymbolicLink())
-    throw fail('CONFIG_UNSUPPORTED');
+  const statProjectDir = async (target: string): Promise<IPmFileStat> => {
+    try {
+      const stat = await fs.lstat(target);
+      signal.throwIfAborted();
+      return stat;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (errno(error) === 'ENOENT' || errno(error) === 'ENOTDIR') {
+        throw new NotFoundException('Project directory', undefined, {
+          reason: 'PROJECT_DIR_MISSING',
+        });
+      }
+      throw error;
+    }
+  };
+  if (compare(canonical) !== compare(resolved)) {
+    const resolvedStat = await statProjectDir(resolved);
+    if (resolvedStat.isSymbolicLink() && inScan(resolved)) {
+      throw fail('PROJECT_SYMLINK_REPLACED');
+    }
+    throw fail('INPUT_CHANGED');
+  }
+  const rawRootStat = await statProjectDir(canonical);
+  const root = runnerIdentity(canonical, rawRootStat);
+  if (root.stat.isSymbolicLink()) throw fail('PROJECT_SYMLINK_REPLACED');
+  if (!root.stat.isDirectory?.())
+    throw new NotFoundException('Project directory', undefined, {
+      reason: 'PROJECT_DIR_MISSING',
+    });
   const checkRoot = async () => {
     const stat = await fs.lstat(canonical);
     signal.throwIfAborted();
@@ -146,8 +189,20 @@ async function readPmProjectInput(
       throw fail('INPUT_CHANGED');
   };
   const manifestPath = api.join(canonical, 'package.json');
-  const manifestStat = safeStat(await fs.lstat(manifestPath));
-  signal.throwIfAborted();
+  let rawManifestStat: IPmFileStat;
+  try {
+    rawManifestStat = await fs.lstat(manifestPath);
+    signal.throwIfAborted();
+  } catch (error) {
+    signal.throwIfAborted();
+    if (errno(error) === 'ENOENT' || errno(error) === 'ENOTDIR') {
+      throw new NotFoundException('Project manifest', undefined, {
+        reason: 'MANIFEST_MISSING',
+      });
+    }
+    throw error;
+  }
+  const manifestStat = safeStat(rawManifestStat);
   if (!singleFile(manifestStat)) throw fail('CONFIG_UNSUPPORTED');
   const checkedFs: IRunnerFs = {
     ...fs,
@@ -164,26 +219,37 @@ async function readPmProjectInput(
       };
     },
   };
-  const initial = await readRunnerFile(
-    manifestPath,
-    MIB,
-    checkedFs,
-    signal,
-    platform,
-    { checkParent: checkRoot },
-  );
+  let initial: Awaited<ReturnType<typeof readRunnerFile>>;
+  try {
+    initial = await readRunnerFile(
+      manifestPath,
+      MIB,
+      checkedFs,
+      signal,
+      platform,
+      { checkParent: checkRoot },
+    );
+  } catch (error) {
+    signal.throwIfAborted();
+    if (errno(error) === 'ENOENT' || errno(error) === 'ENOTDIR') {
+      throw new NotFoundException('Project manifest', undefined, {
+        reason: 'MANIFEST_MISSING',
+      });
+    }
+    throw error;
+  }
   signal.throwIfAborted();
   if (!initial || !sameRunnerIdentity(manifestStat, initial.identity.stat))
     throw fail('INPUT_CHANGED');
   if (!jsonDepthWithinLimit(initial.text))
-    throw fail('CONFIG_UNSUPPORTED', 400);
+    throw fail('MANIFEST_INVALID_JSON', 400);
   let raw: unknown;
   try {
     raw = JSON.parse(initial.text);
   } catch {
-    throw fail('CONFIG_UNSUPPORTED', 400);
+    throw fail('MANIFEST_INVALID_JSON', 400);
   }
-  if (!isProjectRecord(raw)) throw fail('CONFIG_UNSUPPORTED', 400);
+  if (!isProjectRecord(raw)) throw fail('MANIFEST_INVALID_JSON', 400);
   const pin = parsePmPin(
     raw.packageManager,
     Object.hasOwn(raw, 'packageManager'),
@@ -356,7 +422,12 @@ async function readPmProjectInput(
     ),
   ];
   let reason: PmReasonCode | null = null;
-  if (input.reason === 'CONFIG_UNSUPPORTED') reason = 'CONFIG_UNSUPPORTED';
+  if (
+    input.reason === 'CONFIG_UNSUPPORTED' ||
+    input.reason === 'SHRINKWRAP_UNSUPPORTED_NPM12' ||
+    input.reason === 'ANCESTOR_CONFIG_ERROR'
+  )
+    reason = input.reason;
   else if (input.workspace.kind === 'leaf') reason = 'WORKSPACE_LEAF';
   else if (lockManagers.length > 1 || input.reason === 'LOCKFILE_MISMATCH')
     reason = 'LOCKFILE_MISMATCH';
@@ -368,7 +439,7 @@ async function readPmProjectInput(
   )
     reason = 'CONFIG_UNSUPPORTED';
   const devEnginesPresent = Object.hasOwn(raw, 'devEngines');
-  if (devEnginesPresent) reason = 'CONFIG_UNSUPPORTED';
+  if (devEnginesPresent) reason = 'DEV_ENGINES_NOT_MANAGED';
   const identities = input.identities.map((item) =>
     compare(item.path) === compare(manifestPath) ? initial.identity : item,
   );

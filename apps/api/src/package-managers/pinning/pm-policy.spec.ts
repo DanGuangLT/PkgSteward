@@ -286,7 +286,19 @@ describe('project pin eligibility', () => {
       ).toBe('WORKSPACE_LEAF');
       expect(
         assessPmPinChange({ ...repair, devEnginesPresent: true }).reason,
-      ).toBe('CONFIG_UNSUPPORTED');
+      ).toBe('DEV_ENGINES_NOT_MANAGED');
+      expect(
+        assessPmPinChange({
+          ...repair,
+          inputReason: 'SHRINKWRAP_UNSUPPORTED_NPM12',
+        }).reason,
+      ).toBe('SHRINKWRAP_UNSUPPORTED_NPM12');
+      expect(
+        assessPmPinChange({
+          ...repair,
+          inputReason: 'ANCESTOR_CONFIG_ERROR',
+        }).reason,
+      ).toBe('ANCESTOR_CONFIG_ERROR');
       expect(assessPmPinChange({ ...repair, targetVersion: old }).reason).toBe(
         'TARGET_VERSION_UNSUPPORTED',
       );
@@ -391,7 +403,7 @@ describe('project pin eligibility', () => {
       ).reason,
     ).toBe('WORKSPACE_LEAF');
     const devEngines = assessPmPinChange(input({ devEnginesPresent: true }));
-    expect(devEngines.reason).toBe('CONFIG_UNSUPPORTED');
+    expect(devEngines.reason).toBe('DEV_ENGINES_NOT_MANAGED');
     expect(devEngines.warnings).toContain('DEV_ENGINES_NOT_MANAGED');
     expect(
       assessPmPinChange(input({ pin: parsePmPin({ name: 'pnpm' }) })).reason,
