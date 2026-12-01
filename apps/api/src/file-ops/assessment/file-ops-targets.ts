@@ -56,12 +56,18 @@ export interface IClassifyDeps {
   fs: Pick<IFileOpsFs, 'lstat'>;
 }
 
+const isArrayValue = (value: unknown): value is readonly unknown[] =>
+  Array.isArray(value);
+
 export async function classifyTargets(
   inputPaths: readonly string[],
   checks: readonly PathCheckResult[],
   scan: Pick<IStoredScanResult, 'projects' | 'orphanNodeModules'>,
   deps: IClassifyDeps,
 ): Promise<IClassifiedTarget[]> {
+  if (!isArrayValue(inputPaths) || !isArrayValue(checks)) {
+    throw new TypeError('Input paths and path checks must be arrays');
+  }
   if (checks.length !== inputPaths.length) {
     throw new Error('Path checks must match the number of input paths');
   }
@@ -224,8 +230,8 @@ export async function classifyTargets(
   const validKeys = new Set<string>();
   const invalidInputs = new Set<string>();
   const classified: { target: IClassifiedTarget; key: string | null }[] = [];
-  for (let index = 0; index < inputPaths.length; index++) {
-    const target = await classifyOne(inputPaths[index], checks[index]);
+  for (const [index, inputPath] of inputPaths.entries()) {
+    const target = await classifyOne(inputPath, checks[index]);
     const key = target.valid ? toComparable(target.path, platform) : null;
     if (key !== null) {
       if (validKeys.has(key)) continue;
