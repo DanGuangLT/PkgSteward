@@ -698,4 +698,31 @@ describe('classifyTargets', () => {
     await expect(f.run(['D:\\p'], [])).rejects.toBeInstanceOf(Error);
     expect(f.lstat).not.toHaveBeenCalled();
   });
+
+  it('rejects non-array inputPaths objects (loop bound injection guard)', async () => {
+    const f = fixture();
+    await expect(
+      f.run({ length: 1e100 } as unknown as string[], []),
+    ).rejects.toBeInstanceOf(TypeError);
+    await expect(
+      f.run({ length: 1, 0: 'D:\\p' } as unknown as string[], [
+        allowed('D:\\p'),
+      ]),
+    ).rejects.toBeInstanceOf(TypeError);
+    expect(f.lstat).not.toHaveBeenCalled();
+  });
+
+  it('rejects non-array checks objects', async () => {
+    const f = fixture();
+    await expect(
+      f.run(['D:\\p'], { length: 1 } as unknown as PathCheckResult[]),
+    ).rejects.toBeInstanceOf(TypeError);
+    await expect(
+      f.run(['D:\\p'], {
+        length: 1,
+        0: allowed('D:\\p'),
+      } as unknown as PathCheckResult[]),
+    ).rejects.toBeInstanceOf(TypeError);
+    expect(f.lstat).not.toHaveBeenCalled();
+  });
 });
