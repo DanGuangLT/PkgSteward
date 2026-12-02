@@ -1,7 +1,11 @@
 import { Module } from '@nestjs/common';
+import { lstat } from 'node:fs/promises';
 import { DiskUsageCache } from '@/disk-usage/cache/disk-usage-cache';
 import { DiskUsageController } from '@/disk-usage/disk-usage.controller';
-import { DiskUsageService } from '@/disk-usage/disk-usage.service';
+import {
+  DISK_MARKER_FS,
+  DiskUsageService,
+} from '@/disk-usage/disk-usage.service';
 import {
   createDiskFs,
   DISK_FS,
@@ -16,6 +20,10 @@ import {
     DiskUsageCache,
     { provide: DISK_WALKER, useValue: walkDiskUsage },
     { provide: DISK_FS, useFactory: createDiskFs },
+    {
+      provide: DISK_MARKER_FS,
+      useValue: { lstat: (path: string) => lstat(path, { bigint: true }) },
+    },
   ],
   exports: [DiskUsageService],
 })

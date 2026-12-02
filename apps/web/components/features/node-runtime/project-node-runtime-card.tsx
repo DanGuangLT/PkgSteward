@@ -18,10 +18,11 @@ import { DisabledTooltip } from "@/components/shared/disabled-tooltip"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useNavigationContinuity } from "@/hooks/use-navigation-continuity"
+import { extractApiReason } from "@/lib/api/error-reason"
 import { getBrowserProjectNodeRuntime } from "@/lib/api/node-runtime/node-runtime-browser"
-import { ApiError } from "@/lib/api/response"
 import type { ProjectNodeRuntimeDetail } from "@/lib/node-runtime/node-runtime-types"
 import { appendReturnContext } from "@/lib/ui/navigation-targets"
+import type messages from "@/messages/vi.json"
 
 export function ProjectNodeRuntimeCard({ path }: { path: string }) {
   return <ProjectNodeRuntimeCardContent key={path} path={path} />
@@ -58,11 +59,7 @@ function ProjectNodeRuntimeCardContent({ path }: { path: string }) {
         setDetail(result)
       } catch (error) {
         if (!active || controller.signal.aborted) return
-        setErrorCode(
-          error instanceof ApiError
-            ? error.code ?? "INTERNAL_SERVER_ERROR"
-            : "INTERNAL_SERVER_ERROR",
-        )
+        setErrorCode(extractApiReason(error).code)
       } finally {
         if (active) setLoading(false)
       }
@@ -76,6 +73,13 @@ function ProjectNodeRuntimeCardContent({ path }: { path: string }) {
   }, [path, reloadToken])
 
   const project = detail?.project ?? null
+  const errorKey = (
+    errorCode === "BACKEND_UNAVAILABLE"
+      ? "errors.backendUnavailable"
+      : errorCode === "RATE_LIMITED"
+        ? "errors.rateLimited"
+        : `errors.${errorCode ?? "generic"}`
+  ) as `errors.${keyof typeof messages.nodeRuntime.errors}`
 
   return (
     <section
@@ -130,13 +134,7 @@ function ProjectNodeRuntimeCardContent({ path }: { path: string }) {
             aria-hidden="true"
             className="mr-1.5 inline size-4"
           />
-          {t(
-            errorCode === "BACKEND_UNAVAILABLE"
-              ? "errors.backendUnavailable"
-              : errorCode === "RATE_LIMITED"
-                ? "errors.rateLimited"
-                : "errors.generic",
-          )}
+          {t(t.has(errorKey) ? errorKey : "errors.generic")}
         </p>
       ) : null}
 
@@ -188,6 +186,21 @@ function ProjectNodeRuntimeCardContent({ path }: { path: string }) {
               </dd>
             </div>
           </dl>
+
+          {project.manifestState === "missing_manifest" ||
+          project.manifestState === "invalid_manifest" ? (
+            <p className="rounded-md border border-warning/40 bg-warning-soft px-3.5 py-2.5 text-body-sm font-medium text-warning">
+              <AlertTriangleIcon
+                aria-hidden="true"
+                className="mr-1.5 inline size-4"
+              />
+              {t(
+                project.manifestState === "missing_manifest"
+                  ? "projectCard.manifestMissing"
+                  : "projectCard.manifestInvalid",
+              )}
+            </p>
+          ) : null}
 
           {project.status === "mismatch" ? (
             <div className="space-y-3 rounded-md border border-warning/40 bg-warning-soft p-4">

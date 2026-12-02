@@ -2,12 +2,17 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import type {
   IOrphanNodeModules,
+  IRefreshProjectResult,
   IScanJob,
   IScannedProject,
   IScanProgress,
   IScanResult,
   IScanStart,
+  IScanVerifyDriftedItem,
+  IScanVerifyResult,
   PackageManager,
+  ProjectDriftStatus,
+  RefreshProjectStatus,
   ScanStatus,
 } from '@/scanner/interfaces/scanner.types';
 
@@ -17,6 +22,21 @@ const statuses: ScanStatus[] = [
   'cancelled',
   'timed_out',
   'failed',
+];
+
+const driftStatuses: ProjectDriftStatus[] = [
+  'missing_dir',
+  'missing_manifest',
+  'invalid_manifest',
+  'changed_type',
+  'inaccessible',
+];
+
+const refreshStatuses: RefreshProjectStatus[] = [
+  'unchanged',
+  'updated',
+  'removed',
+  'inaccessible',
 ];
 
 export class ScanStartEntity implements IScanStart {
@@ -164,4 +184,49 @@ export class ScanResultEntity extends ScanStartEntity implements IScanResult {
   @ApiProperty({ type: [OrphanNodeModulesEntity] })
   @Type(() => OrphanNodeModulesEntity)
   orphanNodeModules!: OrphanNodeModulesEntity[];
+}
+
+export class RefreshProjectResultEntity implements IRefreshProjectResult {
+  @ApiProperty()
+  path!: string;
+
+  @ApiProperty({ enum: refreshStatuses })
+  status!: RefreshProjectStatus;
+
+  @ApiProperty({
+    type: String,
+    enum: [...driftStatuses, null],
+    nullable: true,
+  })
+  driftReason!: ProjectDriftStatus | null;
+
+  @ApiProperty({ type: ScannedProjectEntity, nullable: true })
+  @Type(() => ScannedProjectEntity)
+  project!: ScannedProjectEntity | null;
+
+  @ApiProperty({ format: 'uuid' })
+  scanId!: string;
+}
+
+export class ScanVerifyDriftedItemEntity implements IScanVerifyDriftedItem {
+  @ApiProperty()
+  path!: string;
+
+  @ApiProperty({ enum: driftStatuses })
+  status!: ProjectDriftStatus;
+}
+
+export class ScanVerifyResultEntity implements IScanVerifyResult {
+  @ApiProperty({ format: 'uuid' })
+  scanId!: string;
+
+  @ApiProperty({ format: 'date-time' })
+  verifiedAt!: string;
+
+  @ApiProperty({ minimum: 0 })
+  checkedCount!: number;
+
+  @ApiProperty({ type: [ScanVerifyDriftedItemEntity] })
+  @Type(() => ScanVerifyDriftedItemEntity)
+  drifted!: ScanVerifyDriftedItemEntity[];
 }

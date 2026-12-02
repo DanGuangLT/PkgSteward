@@ -1,3 +1,4 @@
+import { extractApiReason } from "../api/error-reason.ts"
 import { ApiError } from "../api/response.ts"
 import type {
   FileOpsExecuteInput, FileOpsOperation, FileOpsOperationStatus, FileOpsPreview, FileOpsSummary,
@@ -69,11 +70,13 @@ export function fileOpsStatusKey(state: FileOpsUiState): `status.${FileOpsStatus
 export function fileOpsError(error: unknown, source?: "start"): FileOpsError {
   const place = source ? { source } : {}
   if (!(error instanceof ApiError)) return { code: "UNKNOWN", paths: [], ...place }
+  const { code, reason } = extractApiReason(error)
+  const resolvedCode = !error.code && reason === null && error.statusCode === 404 ? "NOT_FOUND" : code
   const details = error.details
   const paths = typeof details === "object" && details !== null && "paths" in details && Array.isArray(details.paths)
     ? details.paths.filter((path): path is string => typeof path === "string")
     : []
-  return { code: error.code ?? (error.statusCode === 404 ? "NOT_FOUND" : "UNKNOWN"), paths, ...place }
+  return { code: resolvedCode, paths, ...place }
 }
 
 export function fileOpsCanPoll(state: FileOpsUiState, visible: boolean): boolean {

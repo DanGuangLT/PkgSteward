@@ -22,6 +22,7 @@ import {
 import type {
   DiskWalker,
   IDiskFs,
+  IDiskMarkerFs,
   IDiskUsageJob,
   IDiskWalkDeps,
 } from '@/disk-usage/interfaces/disk-usage.types';
@@ -1271,5 +1272,75 @@ describe('DiskUsageService', () => {
     expect(() => f.service.get(first.jobId)).toThrow(NotFoundException);
     expect(() => f.service.cancel(first.jobId)).toThrow(NotFoundException);
     expect(() => fixture().service.get(first.jobId)).toThrow(NotFoundException);
+  });
+
+  it('invalidates cached disk sizes when a marker mtime changes despite unchanged root mtime, and skips caching when markers change mid-walk', async () => {
+    const f = fixture();
+    let lockMtime = 100n;
+    const markerFs: IDiskMarkerFs = {
+      lstat: jest.fn((p: string) => {
+        if (p.endsWith('package.json')) {
+          return Promise.resolve({
+            mtimeNs: 50n,
+            size: 20n,
+            isFile: () => true,
+            isDirectory: () => false,
+            isSymbolicLink: () => false,
+          } as unknown as BigIntStats);
+        }
+        if (p.endsWith('.package-lock.json')) {
+          return Promise.resolve({
+            mtimeNs: lockMtime,
+            size: 120n,
+            isFile: () => true,
+            isDirectory: () => false,
+            isSymbolicLink: () => false,
+          } as unknown as BigIntStats);
+        }
+        return Promise.reject(
+          Object.assign(new Error('ENOENT'), { code: 'ENOENT' }),
+        );
+      }),
+    };
+    const service = new DiskUsageService(
+      f.guard as unknown as PathGuardService,
+      f.walker,
+      f.fs,
+      f.cache,
+      f.gate,
+      markerFs,
+    );
+
+    const first = await service.start({ path: root });
+    await tick();
+    f.walks[0].task.resolve(done(f.walks[0].initial));
+    await tick();
+    expect(service.get(first.jobId)).toMatchObject({
+      status: 'completed',
+      partial: false,
+      sizeBytes: 42,
+    });
+
+    const hit = await service.start({ path: root });
+    expect(service.get(hit.jobId).cacheHit).toBe(true);
+    expect(f.walker).toHaveBeenCalledTimes(1);
+
+    // Simulate NTFS modifying node_modules/.package-lock.json without changing root directory mtimeNs.
+    lockMtime = 200n;
+    const miss = await service.start({ path: root });
+    await tick();
+    expect(miss.status).toBe('running');
+    expect(f.walker).toHaveBeenCalledTimes(2);
+    expect(service.peekCompletedSize(root)).toBeNull();
+
+    // If marker changes mid-walk, result is marked partial and not cached.
+    lockMtime = 300n;
+    f.walks[1].task.resolve(done(f.walks[1].initial));
+    await tick();
+    expect(service.get(miss.jobId)).toMatchObject({
+      status: 'completed',
+      partial: true,
+    });
+    expect(service.peekCompletedSize(root)).toBeNull();
   });
 });

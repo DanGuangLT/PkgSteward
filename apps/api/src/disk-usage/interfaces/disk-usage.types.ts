@@ -78,6 +78,10 @@ export interface IDiskFs {
   realpath(path: string, signal?: AbortSignal): Promise<string>;
 }
 
+export interface IDiskMarkerFs {
+  lstat(path: string): Promise<BigIntStats>;
+}
+
 export interface IDiskWalkDeps {
   fs: IDiskFs;
   platform: PathPlatform;

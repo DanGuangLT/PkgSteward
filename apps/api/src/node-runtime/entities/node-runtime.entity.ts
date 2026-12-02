@@ -11,6 +11,7 @@ import type {
   NodeCompatibilityStatus,
   NodeManagerId,
   NodeRequirementSource,
+  ProjectManifestState,
 } from '@/node-runtime/interfaces/node-runtime.types';
 
 export class NodeManagerInfoEntity implements INodeManagerInfo {
@@ -78,6 +79,11 @@ export class ProjectNodeCompatibilityEntity implements IProjectNodeCompatibility
   })
   status!: NodeCompatibilityStatus;
 
+  @ApiProperty({
+    enum: ['ok', 'missing_manifest', 'invalid_manifest'],
+  })
+  manifestState!: ProjectManifestState;
+
   @ApiProperty()
   activeNodeVersion!: string;
 
@@ -129,6 +135,9 @@ export class NodeRuntimeOverviewEntity implements INodeRuntimeOverview {
 
   @ApiProperty({ type: String, nullable: true })
   scanId!: string | null;
+
+  @ApiProperty()
+  skippedDriftedCount!: number;
 
   @ApiProperty({ type: [NodeManagerInfoEntity] })
   @Type(() => NodeManagerInfoEntity)

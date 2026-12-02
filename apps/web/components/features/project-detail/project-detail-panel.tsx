@@ -13,6 +13,8 @@ import { ProjectManagerPanel } from "@/components/features/package-managers/proj
 import { ProjectAdvisories } from "@/components/features/project-detail/project-advisories"
 import { ProjectDependencies } from "@/components/features/project-detail/project-dependencies"
 import { ProjectDetailHeader } from "@/components/features/project-detail/project-detail-header"
+import { ProjectDriftBanner } from "@/components/features/project-detail/project-drift-banner"
+import { ProjectErrorMessage } from "@/components/features/project-detail/project-error-message"
 import { ProjectScripts } from "@/components/features/project-detail/project-scripts"
 import { DisabledTooltip } from "@/components/shared/disabled-tooltip"
 import { Button } from "@/components/ui/button"
@@ -22,26 +24,17 @@ import { useProjectAnalysis } from "@/hooks/use-project-analysis"
 import type { AnalysisSection, ProjectAnalysisJob, ProjectDetail } from "@/lib/api/types"
 import { diskUsageHref } from "@/lib/disk-usage/disk-usage-list"
 import { projectAnalysisStatusKey, projectAuditIsClean, projectDetailHref } from "@/lib/projects/project-detail-list"
+import { resolveProjectDriftState } from "@/lib/projects/project-drift"
 import { analysisProgressPercent, computeProjectDetailMetrics } from "@/lib/projects/project-metrics"
 import { projectAnalysisDisabledReason } from "@/lib/ui/disabled-reasons"
 import { appendReturnContext, makeViewStateKey } from "@/lib/ui/navigation-targets"
-import type messages from "@/messages/vi.json"
+
+export { ProjectErrorMessage }
 
 interface ProjectAnalysisMemorySnapshot {
   job: ProjectAnalysisJob
   scanId: string
   inputHash: string
-}
-
-export function ProjectErrorMessage({ code, tone = "warning" }: { code: string; tone?: "warning" | "destructive" }) {
-  const t = useTranslations("projectDetail")
-  const key = `errors.${code}` as `errors.${keyof typeof messages.projectDetail.errors}`
-  return (
-    <p className={tone === "destructive" ? "font-medium text-destructive" : "font-medium text-warning"}>
-      <AlertTriangleIcon aria-hidden="true" className="mr-1.5 inline size-4" />
-      {t(t.has(key) ? key : "errors.UNKNOWN")}
-    </p>
-  )
 }
 
 function ProjectSectionStatus({ title, section, progress }: {
@@ -67,9 +60,25 @@ function ProjectSectionStatus({ title, section, progress }: {
   )
 }
 
-export function ProjectDetailPanel({ detail, detailError, runner, runnerBusy, active = true }: {
+export function ProjectDetailPanel({
+  path = "",
+  detail,
+  detailError,
+  contextError = null,
+  hasScannedProject = false,
+  scanFinishedAt = null,
+  backHref = "/",
+  runner,
+  runnerBusy,
+  active = true,
+}: {
+  path?: string
   detail: ProjectDetail | null
   detailError: string | null
+  contextError?: string | null
+  hasScannedProject?: boolean
+  scanFinishedAt?: string | null
+  backHref?: string
   runner: ReactNode
   runnerBusy: boolean
   active?: boolean
@@ -132,6 +141,12 @@ export function ProjectDetailPanel({ detail, detailError, runner, runnerBusy, ac
     || (state.phase === "tracking" && state.jobId !== job.jobId))
   const differentInputs = job !== null && local !== null && (job.inputHash !== local.inputHash || job.scanId !== local.scanId)
   const conflict = state.error?.conflict
+  const driftState = resolveProjectDriftState({
+    detailLoaded: Boolean(detail),
+    detailError,
+    contextError,
+    hasScannedProject,
+  })
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -148,13 +163,20 @@ export function ProjectDetailPanel({ detail, detailError, runner, runnerBusy, ac
 
           <ProjectNodeRuntimeCard path={local.requestPath} />
         </>
+      ) : driftState.isDriftBlocked ? (
+        <ProjectDriftBanner
+          path={path}
+          errorCode={driftState.primaryCode ?? "PROJECT_NOT_SCANNED"}
+          scanFinishedAt={scanFinishedAt}
+          backHref={backHref}
+        />
       ) : (
         <div role="alert" className="rounded-md border border-destructive/40 bg-card p-4 text-body-sm">
           <ProjectErrorMessage code={detailError ?? "UNKNOWN"} tone="destructive" />
         </div>
       )}
 
-      {runner}
+      {!driftState.hideRunner ? runner : null}
 
       {local ? (
         <>

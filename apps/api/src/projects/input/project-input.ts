@@ -63,6 +63,13 @@ const inputLimit = () =>
   });
 const errorCode = (error: unknown): unknown =>
   isProjectRecord(error) ? error.code : undefined;
+const isNotFoundAppError = (error: unknown): boolean =>
+  error instanceof NotFoundException ||
+  (error instanceof AppException &&
+    error.statusCode === 404 &&
+    error.code === 'NOT_FOUND');
+const invalidManifest = (message = 'Invalid package manifest') =>
+  new ValidationException(message, { reason: 'MANIFEST_INVALID_JSON' });
 const sameStat = (before: IProjectFileStat, after: IProjectFileStat) =>
   before.size === after.size &&
   before.mtimeMs === after.mtimeMs &&
@@ -75,31 +82,29 @@ const sameStat = (before: IProjectFileStat, after: IProjectFileStat) =>
 function parseManifest(text: string): IManifestInput {
   let raw: unknown;
   try {
-    if (!jsonDepthWithinLimit(text))
-      throw new ValidationException('Invalid package manifest');
+    if (!jsonDepthWithinLimit(text)) throw invalidManifest();
     raw = JSON.parse(text) as unknown;
   } catch {
-    throw new ValidationException('Invalid package manifest');
+    throw invalidManifest();
   }
-  if (!isProjectRecord(raw))
-    throw new ValidationException('Invalid package manifest');
+  if (!isProjectRecord(raw)) throw invalidManifest();
   for (const field of ['name', 'version', 'packageManager']) {
     if (
       raw[field] !== undefined &&
       raw[field] !== null &&
       typeof raw[field] !== 'string'
     ) {
-      throw new ValidationException('Invalid package manifest');
+      throw invalidManifest();
     }
   }
   const dependencies = new Map<string, IManifestDependency>();
   for (const group of PROJECT_DEPENDENCY_GROUPS) {
     const declarations: unknown = raw[group] === undefined ? {} : raw[group];
     if (!isProjectRecord(declarations))
-      throw new ValidationException('Invalid dependency declarations');
+      throw invalidManifest('Invalid dependency declarations');
     for (const [name, spec] of Object.entries(declarations)) {
       if (typeof spec !== 'string')
-        throw new ValidationException('Invalid dependency declarations');
+        throw invalidManifest('Invalid dependency declarations');
       const dependency: IManifestDependency = dependencies.get(name) ?? {
         name,
         declarations: [],
@@ -127,7 +132,7 @@ function parseManifest(text: string): IManifestInput {
     !isProjectRecord(scripts) ||
     Object.values(scripts).some((command) => typeof command !== 'string')
   ) {
-    throw new ValidationException('Invalid script declarations');
+    throw invalidManifest('Invalid script declarations');
   }
   return {
     name: typeof raw.name === 'string' ? raw.name : null,
@@ -202,7 +207,19 @@ export async function readProjectInput(
   }
   const api = pathApi(deps.platform);
   const resolvedRequest = api.resolve(requestPath);
-  const canonical = api.resolve(await deps.assertAllowed(resolvedRequest));
+  let allowedPath: string;
+  try {
+    allowedPath = await deps.assertAllowed(resolvedRequest);
+  } catch (error) {
+    signal.throwIfAborted();
+    if (isNotFoundAppError(error)) {
+      throw new NotFoundException('Project directory', undefined, {
+        reason: 'PROJECT_DIR_MISSING',
+      });
+    }
+    throw error;
+  }
+  const canonical = api.resolve(allowedPath);
   signal.throwIfAborted();
   const comparable = (value: string) => toComparable(value, deps.platform);
   const rootKey = comparable(canonical);
@@ -247,8 +264,17 @@ export async function readProjectInput(
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof Error && error.name === 'AbortError') throw error;
-      if (errorCode(error) === 'ENOENT') {
-        if (required) throw new NotFoundException('Project manifest');
+      const code = errorCode(error);
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        if (required) {
+          throw code === 'ENOTDIR'
+            ? new NotFoundException('Project directory', undefined, {
+                reason: 'PROJECT_DIR_MISSING',
+              })
+            : new NotFoundException('Project manifest', undefined, {
+                reason: 'MANIFEST_MISSING',
+              });
+        }
         return null;
       }
       throw new ValidationException('Cannot read project input', {
@@ -310,7 +336,10 @@ export async function readProjectInput(
 
   const manifestFile = await readFixed('package.json', SMALL_INPUT_BYTES, true);
   signal.throwIfAborted();
-  if (!manifestFile) throw new NotFoundException('Project manifest');
+  if (!manifestFile)
+    throw new NotFoundException('Project manifest', undefined, {
+      reason: 'MANIFEST_MISSING',
+    });
   const manifest = parseManifest(manifestFile.text);
   const warnings = new Set<ProjectAnalysisCode>();
   if (manifest.dependencies.length > 2000) warnings.add('LIMIT_EXCEEDED');

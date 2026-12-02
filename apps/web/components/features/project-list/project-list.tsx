@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useId, useMemo, useRef, type ReactNode } from "react"
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react"
 import { AlertTriangleIcon, FolderSearchIcon, RotateCcwIcon, SearchIcon, XIcon } from "lucide-react"
 import { useFormatter, useLocale, useTranslations } from "next-intl"
 
@@ -27,7 +27,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import type { ScanJob, ScanResult } from "@/lib/api/types"
+import { verifyBrowserScan } from "@/lib/api/scans/scan-browser"
+import type { ScanDriftedItem, ScanJob, ScanResult } from "@/lib/api/types"
 import {
   replaceHistoryUrlPreservingState,
   useNavigationContinuity,
@@ -169,7 +170,7 @@ export function ProjectList({ initial, activeScan, referenceTime }: ProjectListP
     projectQuickViewCodec,
     "all",
   )
-  const { hydrated, currentUrl, bumpMutationEpoch } = useNavigationContinuity()
+  const { hydrated, currentUrl, mutationEpoch, bumpMutationEpoch } = useNavigationContinuity()
   const currentSearch = currentUrl.includes("?") ? currentUrl.slice(currentUrl.indexOf("?")) : ""
   const viewState = hydrated
     ? mergeProjectListUrlOverrides(storedViewState, readProjectListUrlOverrides(currentSearch))
@@ -179,6 +180,36 @@ export function ProjectList({ initial, activeScan, referenceTime }: ProjectListP
 
   const snapshot = initial.kind === "ready" ? initial.snapshot : null
   const observedScanIdRef = useRef<string | null | undefined>(undefined)
+  const [driftReport, setDriftReport] = useState<{ scanId: string; items: ScanDriftedItem[] } | null>(null)
+  const scanActive = scanController.state.phase !== "idle"
+  const snapshotScanId = snapshot?.scanId ?? null
+  const snapshotHasProjects = Boolean(snapshot && snapshot.projects.length > 0)
+
+  const driftedItems = useMemo(() => {
+    if (!snapshotScanId || !snapshotHasProjects || scanActive) return []
+    return driftReport?.scanId === snapshotScanId ? driftReport.items : []
+  }, [driftReport, scanActive, snapshotHasProjects, snapshotScanId])
+
+  useEffect(() => {
+    if (!snapshotScanId || !snapshotHasProjects || scanActive) return
+    const controller = new AbortController()
+    let active = true
+    void verifyBrowserScan(controller.signal)
+      .then((result) => {
+        if (!active || controller.signal.aborted) return
+        setDriftReport({
+          scanId: result.scanId,
+          items: result.drifted,
+        })
+      })
+      .catch(() => {
+        // Ignore abort and transient verification errors (404, offline, 429) silently.
+      })
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [snapshotScanId, snapshotHasProjects, scanActive, mutationEpoch])
 
   useEffect(() => {
     const currentScanId = snapshot?.scanId ?? null
@@ -188,7 +219,7 @@ export function ProjectList({ initial, activeScan, referenceTime }: ProjectListP
     }
     if (currentScanId !== null && currentScanId !== observedScanIdRef.current) {
       observedScanIdRef.current = currentScanId
-      bumpMutationEpoch("scan")
+      bumpMutationEpoch("scan", { remote: true })
     }
   }, [snapshot?.scanId, bumpMutationEpoch])
 
@@ -285,6 +316,54 @@ export function ProjectList({ initial, activeScan, referenceTime }: ProjectListP
             <p className="font-semibold">{t("partial.title")}</p>
             <p>{t("partial.description")}</p>
           </div>
+        </div>
+      ) : null}
+
+      {driftedItems.length > 0 ? (
+        <div
+          role="status"
+          className="flex flex-col gap-3 rounded-md border border-warning/40 bg-warning-soft p-4 text-body-sm text-warning sm:flex-row sm:items-start sm:justify-between"
+        >
+          <div className="flex min-w-0 items-start gap-3">
+            <AlertTriangleIcon aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
+            <div className="min-w-0 space-y-2">
+              <div className="space-y-1">
+                <p className="font-semibold">
+                  {t("drift.title", {
+                    count: driftedItems.length,
+                    formattedCount: format.number(driftedItems.length),
+                  })}
+                </p>
+                <p>{t("drift.description")}</p>
+              </div>
+              <ul className="space-y-1 text-caption">
+                {driftedItems.slice(0, 3).map((item) => (
+                  <li key={item.path} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <span className="font-mono [overflow-wrap:anywhere]">{item.path}</span>
+                    <span>· {t(`drift.statuses.${item.status}`)}</span>
+                  </li>
+                ))}
+              </ul>
+              {driftedItems.length > 3 ? (
+                <p className="text-caption">
+                  {t("drift.morePaths", {
+                    count: driftedItems.length - 3,
+                    formattedCount: format.number(driftedItems.length - 3),
+                  })}
+                </p>
+              ) : null}
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="shrink-0 self-start"
+            onClick={() => { void scanController.start() }}
+          >
+            <FolderSearchIcon data-icon="inline-start" aria-hidden="true" />
+            {t("drift.rescanNow")}
+          </Button>
         </div>
       ) : null}
 

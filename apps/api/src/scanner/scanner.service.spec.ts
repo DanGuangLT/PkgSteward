@@ -8,9 +8,16 @@ import { toPathPlatform, pathApi } from '@/common/utils/path.util';
 import * as pathUtil from '@/common/utils/path.util';
 import {
   AppException,
+  ForbiddenException,
+  InternalServerException,
   NotFoundException,
+  ValidationException,
 } from '@/common/exceptions/app.exception';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
+import type {
+  PathChecker,
+  PathCheckResult,
+} from '@/core/path-guard/interfaces/path-guard.types';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
 import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
 import type { IDriveDetector } from '@/platform/interfaces/drive-detector.interface';
@@ -298,7 +305,24 @@ function fixture(
   };
   const detect = jest.spyOn(detector, 'listFixedDrives');
   const matcher = jest.fn<boolean, [string]>(() => false);
+  const check = jest.fn((p: string): Promise<PathCheckResult> =>
+    Promise.resolve({
+      allowed: true,
+      path: {
+        inputPath: p,
+        resolvedPath: p,
+        realPath: p,
+        isSymbolicLink: false,
+      },
+    }),
+  );
+  const checkMany = jest.fn<ReturnType<PathChecker>, Parameters<PathChecker>>(
+    (paths) => Promise.all(paths.map((p) => check(p))),
+  );
   const guard = {
+    check,
+    checkMany,
+    createOperationChecker: jest.fn<PathChecker, []>(() => checkMany),
     isInsideProtectedTree: jest.fn(() => Promise.resolve(false)),
     createProtectedTreeMatcher: jest.fn(() => Promise.resolve(matcher)),
   };
@@ -1659,5 +1683,736 @@ describe('ScannerService', () => {
     expect(f.clear).toHaveBeenCalledTimes(1);
     expect(() => service.getLatest()).toThrow(NotFoundException);
     expect(scan.status).toBe('running');
+  });
+});
+
+describe('ScannerService.flushCache, refreshProjectWithStatus & verifyLatestScan', () => {
+  const projectPath = 'D:\\TEST-drift\\app';
+  const siblingPath = 'D:\\TEST-drift\\other';
+  const scanId = 'e4261d1d-590f-48a4-a765-d6dedcff17e4';
+  const entry = (name: string, directory = false, link = false): Dirent =>
+    ({
+      name,
+      isFile: () => !directory,
+      isDirectory: () => directory,
+      isSymbolicLink: () => link,
+    }) as Dirent;
+  const statEntry = (
+    kind: 'file' | 'directory' | 'link' = 'file',
+    mtimeMs = 1000,
+    size = 24,
+  ) =>
+    ({
+      mtimeMs,
+      size,
+      isFile: () => kind === 'file',
+      isDirectory: () => kind === 'directory',
+      isSymbolicLink: () => kind === 'link',
+    }) as unknown as Awaited<ReturnType<typeof fs.lstat>>;
+
+  beforeEach(() => {
+    jest.spyOn(pathUtil, 'toPathPlatform').mockReturnValue('win32');
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  async function driftFixture(
+    extraProjects: IStoredScanResult['projects'] = [],
+  ) {
+    const f = fixture({ roots: 'D:\\TEST-drift', depth: 4 });
+    const disk = {
+      peekCompletedSize: jest.fn<ICompletedDiskSize | null, [string]>(
+        () => null,
+      ),
+      clearCache: jest.fn<void, []>(),
+    };
+    const service = new ScannerService(
+      f.config,
+      f.guard as unknown as PathGuardService,
+      f.detector,
+      f.walker,
+      f.cache,
+      disk as unknown as DiskUsageService,
+      f.gate,
+    );
+    const result: IStoredScanResult = {
+      scanId,
+      status: 'completed',
+      partial: false,
+      roots: ['D:\\TEST-drift'],
+      maxDepth: 4,
+      startedAt: '2026-11-28T00:00:00.000Z',
+      finishedAt: '2026-11-28T00:01:00.000Z',
+      skippedCount: 0,
+      projects: [
+        {
+          path: projectPath,
+          name: 'app',
+          packageManager: 'npm',
+          hasLockfile: true,
+          lastActivityAt: '1970-01-01T00:00:01.000Z',
+          nodeModules: {
+            exists: true,
+            path: `${projectPath}\\node_modules`,
+            sizeBytes: null,
+          },
+        },
+        {
+          path: siblingPath,
+          name: 'other',
+          packageManager: null,
+          hasLockfile: false,
+          lastActivityAt: '1970-01-01T00:00:01.000Z',
+          nodeModules: {
+            exists: false,
+            path: `${siblingPath}\\node_modules`,
+            sizeBytes: null,
+          },
+        },
+        ...extraProjects,
+      ],
+      orphanNodeModules: [],
+    };
+    const key = makeScanCacheKey(
+      parseScanRootPaths('D:\\TEST-drift', 'win32'),
+      4,
+      'win32',
+    );
+    f.load.mockResolvedValue({ schemaVersion: 1, key, result });
+    await service.onModuleInit();
+    const readdir = jest
+      .spyOn(fs, 'readdir')
+      .mockClear()
+      .mockImplementation(() =>
+        Promise.resolve([
+          entry('package.json'),
+          entry('package-lock.json'),
+          entry('node_modules', true),
+        ] as unknown as Awaited<ReturnType<typeof fs.readdir>>),
+      );
+    const lstat = jest
+      .spyOn(fs, 'lstat')
+      .mockClear()
+      .mockImplementation((p) => {
+        const target = String(p);
+        if (
+          target.endsWith('package.json') ||
+          target.endsWith('package-lock.json')
+        ) {
+          return Promise.resolve(statEntry('file', 1000, 16));
+        }
+        return Promise.resolve(statEntry('directory', 1000, 0));
+      });
+    const readFile = jest
+      .spyOn(fs, 'readFile')
+      .mockClear()
+      .mockResolvedValue('{"name":"app"}');
+    return { ...f, service, disk, result, key, readdir, lstat, readFile };
+  }
+
+  it('flushCache delegates to ScannerCache.flush', async () => {
+    const f = await driftFixture();
+    await f.service.flushCache();
+    expect(f.flush).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshProjectWithStatus rejects held mutation gate, running scan, and missing latest scan', async () => {
+    const f = await driftFixture();
+    const token = f.gate.tryEnter()!;
+    await expect(
+      f.service.refreshProjectWithStatus(projectPath),
+    ).rejects.toMatchObject({ statusCode: 409, code: 'CONFLICT' });
+    f.gate.leave(token);
+
+    const scan = f.service.startScan();
+    await tick();
+    await expect(
+      f.service.refreshProjectWithStatus(projectPath),
+    ).rejects.toMatchObject({ statusCode: 409, code: 'CONFLICT' });
+    f.service.cancelScan(scan.scanId);
+
+    const empty = fixture();
+    await expect(
+      empty.service.refreshProjectWithStatus(projectPath),
+    ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('refreshProjectWithStatus validates lexical paths and enforces PathGuard failures', async () => {
+    const f = await driftFixture();
+    for (const bad of [
+      '',
+      'relative/app',
+      `${projectPath}\\..\\other`,
+      `${projectPath}\0bad`,
+    ]) {
+      await expect(
+        f.service.refreshProjectWithStatus(bad),
+      ).rejects.toBeInstanceOf(ValidationException);
+    }
+    f.guard.check.mockResolvedValueOnce({
+      allowed: false,
+      code: 'DENYLISTED',
+      message: 'Path is protected',
+    });
+    await expect(
+      f.service.refreshProjectWithStatus(projectPath),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    f.guard.check.mockResolvedValueOnce({
+      allowed: false,
+      code: 'OUTSIDE_ALLOWLIST',
+      message: 'Outside roots',
+    });
+    await expect(
+      f.service.refreshProjectWithStatus('D:\\outside\\app'),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('refreshProjectWithStatus throws 409 PROJECT_NOT_SCANNED for unscanned projects', async () => {
+    const f = await driftFixture();
+    await expect(
+      f.service.refreshProjectWithStatus('D:\\TEST-drift\\unscanned'),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'CONFLICT',
+      details: { reason: 'PROJECT_NOT_SCANNED' },
+    });
+    f.guard.check.mockResolvedValueOnce({
+      allowed: false,
+      code: 'NOT_FOUND',
+      message: 'Not found',
+    });
+    await expect(
+      f.service.refreshProjectWithStatus('D:\\TEST-drift\\missing-unscanned'),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'CONFLICT',
+      details: { reason: 'PROJECT_NOT_SCANNED' },
+    });
+    expect(f.save).not.toHaveBeenCalled();
+  });
+
+  it('refreshProjectWithStatus removes missing_dir, clears diskUsage cache, and saves', async () => {
+    const f = await driftFixture();
+    f.guard.check.mockResolvedValueOnce({
+      allowed: false,
+      code: 'NOT_FOUND',
+      message: 'Missing',
+    });
+    const result = await f.service.refreshProjectWithStatus(
+      'd:\\test-drift\\APP',
+    );
+    expect(result).toEqual({
+      path: projectPath,
+      status: 'removed',
+      driftReason: 'missing_dir',
+      project: null,
+      scanId,
+    });
+    expect(f.service.getLatest().projects.map((p) => p.path)).toEqual([
+      siblingPath,
+    ]);
+    expect(f.save).toHaveBeenCalledTimes(1);
+    expect(f.disk.clearCache).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshProjectWithStatus removes changed_type when dir or package.json is symlink or wrong type', async () => {
+    const f1 = await driftFixture();
+    f1.guard.check.mockResolvedValueOnce({
+      allowed: true,
+      path: {
+        inputPath: projectPath,
+        resolvedPath: projectPath,
+        realPath: 'D:\\TEST-drift\\elsewhere',
+        isSymbolicLink: true,
+      },
+    });
+    await expect(
+      f1.service.refreshProjectWithStatus(projectPath),
+    ).resolves.toEqual({
+      path: projectPath,
+      status: 'removed',
+      driftReason: 'changed_type',
+      project: null,
+      scanId,
+    });
+    expect(f1.save).toHaveBeenCalledTimes(1);
+
+    const f2 = await driftFixture();
+    f2.lstat.mockImplementation((p) => {
+      if (String(p).endsWith('package.json')) {
+        return Promise.resolve(statEntry('directory', 1000, 0));
+      }
+      return Promise.resolve(statEntry('directory', 1000, 0));
+    });
+    await expect(
+      f2.service.refreshProjectWithStatus(projectPath),
+    ).resolves.toEqual({
+      path: projectPath,
+      status: 'removed',
+      driftReason: 'changed_type',
+      project: null,
+      scanId,
+    });
+    expect(f2.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshProjectWithStatus removes missing_manifest when package.json is absent', async () => {
+    const f = await driftFixture();
+    f.lstat.mockImplementation((p) => {
+      if (String(p).endsWith('package.json')) {
+        return Promise.reject(
+          Object.assign(new Error('missing'), { code: 'ENOENT' }),
+        );
+      }
+      return Promise.resolve(statEntry('directory', 1000, 0));
+    });
+    await expect(
+      f.service.refreshProjectWithStatus(projectPath),
+    ).resolves.toEqual({
+      path: projectPath,
+      status: 'removed',
+      driftReason: 'missing_manifest',
+      project: null,
+      scanId,
+    });
+    expect(f.service.getLatest().projects.map((p) => p.path)).toEqual([
+      siblingPath,
+    ]);
+    expect(f.save).toHaveBeenCalledTimes(1);
+    expect(f.disk.clearCache).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['EACCES', 'EPERM', 'EBUSY'] as const)(
+    'refreshProjectWithStatus returns inaccessible without removing on %s',
+    async (code) => {
+      const f = await driftFixture();
+      f.disk.peekCompletedSize.mockReturnValue({
+        sizeBytes: 512,
+        measuredAt: '2026-11-28T00:02:00.000Z',
+      });
+      f.lstat.mockImplementation((p) => {
+        if (String(p).endsWith('package.json')) {
+          return Promise.reject(Object.assign(new Error('locked'), { code }));
+        }
+        return Promise.resolve(statEntry('directory', 1000, 0));
+      });
+      const res = await f.service.refreshProjectWithStatus(projectPath);
+      expect(res).toEqual({
+        path: projectPath,
+        status: 'inaccessible',
+        driftReason: 'inaccessible',
+        project: {
+          ...f.result.projects[0],
+          nodeModules: {
+            ...f.result.projects[0].nodeModules,
+            sizeBytes: 512,
+            sizeMeasuredAt: '2026-11-28T00:02:00.000Z',
+          },
+        },
+        scanId,
+      });
+      expect(f.service.getLatest().projects).toHaveLength(2);
+      expect(f.save).not.toHaveBeenCalled();
+
+      // Also when PathGuard.check throws InternalServerException because dir lstat fails with EACCES/EPERM/EBUSY
+      f.guard.check.mockRejectedValueOnce(
+        new InternalServerException('Cannot access path'),
+      );
+      f.lstat.mockRejectedValueOnce(
+        Object.assign(new Error('locked'), { code }),
+      );
+      const dirRes = await f.service.refreshProjectWithStatus(projectPath);
+      expect(dirRes.status).toBe('inaccessible');
+      expect(dirRes.driftReason).toBe('inaccessible');
+    },
+  );
+
+  it('refreshProjectWithStatus handles invalid_manifest for malformed JSON, array JSON, and >1 MiB package.json', async () => {
+    const f = await driftFixture();
+    f.readFile.mockResolvedValueOnce('{broken');
+    const broken = await f.service.refreshProjectWithStatus(projectPath);
+    expect(broken).toMatchObject({
+      path: projectPath,
+      status: 'updated',
+      driftReason: 'invalid_manifest',
+      scanId,
+      project: { path: projectPath, name: null },
+    });
+    expect(f.save).toHaveBeenCalledTimes(1);
+
+    const f2 = await driftFixture();
+    f2.readFile.mockResolvedValueOnce('[1,2,3]');
+    const arr = await f2.service.refreshProjectWithStatus(projectPath);
+    expect(arr.driftReason).toBe('invalid_manifest');
+    expect(arr.status).toBe('updated');
+
+    const f3 = await driftFixture();
+    f3.lstat.mockImplementation((p) => {
+      if (String(p).endsWith('package.json')) {
+        return Promise.resolve(statEntry('file', 1000, 1024 * 1024 + 1));
+      }
+      return Promise.resolve(statEntry('directory', 1000, 0));
+    });
+    const huge = await f3.service.refreshProjectWithStatus(projectPath);
+    expect(huge.driftReason).toBe('invalid_manifest');
+    expect(huge.status).toBe('updated');
+    expect(huge.project?.name).toBeNull();
+    expect(f3.readFile).not.toHaveBeenCalled();
+
+    const f4 = await driftFixture();
+    f4.lstat.mockImplementation((p) =>
+      Promise.resolve(
+        String(p).endsWith('package.json')
+          ? ({
+              mtimeMs: 1000,
+              isFile: () => true,
+              isDirectory: () => false,
+              isSymbolicLink: () => false,
+            } as unknown as Awaited<ReturnType<typeof fs.lstat>>)
+          : statEntry('directory', 1000, 0),
+      ),
+    );
+    f4.readFile.mockResolvedValueOnce(
+      JSON.stringify({ name: 'x'.repeat(1024 * 1024 + 10) }),
+    );
+    const hugeBody = await f4.service.refreshProjectWithStatus(projectPath);
+    expect(hugeBody.driftReason).toBe('invalid_manifest');
+    expect(hugeBody.status).toBe('updated');
+    expect(hugeBody.project?.name).toBeNull();
+
+    // Depth > 100 must be guarded before inspectScanDirectory parses JSON
+    const f5 = await driftFixture();
+    const parseSpy = jest.spyOn(JSON, 'parse');
+    const deepJson = `${'{"a":'.repeat(105)}{"name":"deep"}${'}'.repeat(105)}`;
+    f5.readFile.mockResolvedValueOnce(deepJson);
+    const deepRes = await f5.service.refreshProjectWithStatus(projectPath);
+    expect(deepRes.driftReason).toBe('invalid_manifest');
+    expect(deepRes.status).toBe('updated');
+    expect(deepRes.project?.name).toBeNull();
+    expect(parseSpy).not.toHaveBeenCalledWith(deepJson);
+    parseSpy.mockRestore();
+  });
+
+  it('refreshProjectWithStatus distinguishes unchanged vs updated and overlays DiskUsage sizes', async () => {
+    const f = await driftFixture();
+    f.disk.peekCompletedSize.mockReturnValue({
+      sizeBytes: 1024,
+      measuredAt: '2026-11-28T00:05:00.000Z',
+    });
+    const unchanged = await f.service.refreshProjectWithStatus(projectPath);
+    expect(unchanged).toEqual({
+      path: projectPath,
+      status: 'unchanged',
+      driftReason: null,
+      project: {
+        ...f.result.projects[0],
+        nodeModules: {
+          ...f.result.projects[0].nodeModules,
+          sizeBytes: 1024,
+          sizeMeasuredAt: '2026-11-28T00:05:00.000Z',
+        },
+      },
+      scanId,
+    });
+    expect(f.save).not.toHaveBeenCalled();
+
+    f.readFile.mockResolvedValueOnce('{"name":"app-v2"}');
+    const updated = await f.service.refreshProjectWithStatus(projectPath);
+    expect(updated.status).toBe('updated');
+    expect(updated.driftReason).toBeNull();
+    expect(updated.project?.name).toBe('app-v2');
+    expect(updated.project?.nodeModules.sizeBytes).toBe(1024);
+    expect(f.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('verifyLatestScan requires latest scan and probes read-only with bounded concurrency 8', async () => {
+    const empty = fixture();
+    await expect(empty.service.verifyLatestScan()).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+
+    const extras = Array.from({ length: 12 }, (_, idx) => ({
+      path: `D:\\TEST-drift\\extra-${idx}`,
+      name: idx === 0 ? null : `extra-${idx}`,
+      packageManager: null,
+      hasLockfile: false,
+      lastActivityAt: '1970-01-01T00:00:01.000Z',
+      nodeModules: {
+        exists: false,
+        path: `D:\\TEST-drift\\extra-${idx}\\node_modules`,
+        sizeBytes: null,
+      },
+    }));
+    const f = await driftFixture(extras);
+    const latestBefore = structuredClone(f.service.getLatest());
+    let inFlight = 0;
+    let maxInFlight = 0;
+    f.guard.checkMany.mockImplementation((paths: readonly string[]) =>
+      Promise.resolve(
+        paths.map((p): PathCheckResult => {
+          if (p.endsWith('extra-1')) {
+            return { allowed: false, code: 'NOT_FOUND', message: 'gone' };
+          }
+          if (p.endsWith('extra-2')) {
+            return {
+              allowed: true,
+              path: {
+                inputPath: p,
+                resolvedPath: p,
+                realPath: p,
+                isSymbolicLink: true,
+              },
+            };
+          }
+          return {
+            allowed: true,
+            path: {
+              inputPath: p,
+              resolvedPath: p,
+              realPath: p,
+              isSymbolicLink: false,
+            },
+          };
+        }),
+      ),
+    );
+    f.lstat.mockImplementation(async (p) => {
+      const s = String(p);
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await Promise.resolve();
+      await Promise.resolve();
+      inFlight--;
+      if (s.includes('extra-3') && s.endsWith('package.json')) {
+        throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+      }
+      if (s.includes('extra-4') && s.endsWith('package.json')) {
+        throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+      }
+      if (s.includes('extra-5') && s.endsWith('package.json')) {
+        return statEntry('link', 1000, 0);
+      }
+      if (s.includes('extra-6') && s.endsWith('package.json')) {
+        return statEntry('file', 1000, 1024 * 1024 + 5);
+      }
+      if (s.endsWith('package.json') || s.endsWith('package-lock.json')) {
+        return statEntry('file', 1000, 16);
+      }
+      return statEntry('directory', 1000, 0);
+    });
+    f.readFile.mockImplementation((p) => {
+      const s = typeof p === 'string' ? p : '';
+      if (s.includes('extra-0')) return Promise.resolve('{}'); // valid unnamed project
+      if (s.includes('extra-7')) return Promise.resolve('{broken');
+      return Promise.resolve('{"name":"ok"}');
+    });
+
+    const verified = await f.service.verifyLatestScan();
+    expect(f.guard.checkMany).toHaveBeenCalledTimes(1);
+    expect(f.guard.check).not.toHaveBeenCalled();
+    expect(verified.scanId).toBe(scanId);
+    expect(verified.checkedCount).toBe(14);
+    expect(new Date(verified.verifiedAt).toISOString()).toBe(
+      verified.verifiedAt,
+    );
+    expect(verified.drifted).toEqual([
+      { path: 'D:\\TEST-drift\\extra-1', status: 'missing_dir' },
+      { path: 'D:\\TEST-drift\\extra-2', status: 'changed_type' },
+      { path: 'D:\\TEST-drift\\extra-3', status: 'missing_manifest' },
+      { path: 'D:\\TEST-drift\\extra-4', status: 'inaccessible' },
+      { path: 'D:\\TEST-drift\\extra-5', status: 'changed_type' },
+      { path: 'D:\\TEST-drift\\extra-6', status: 'invalid_manifest' },
+      { path: 'D:\\TEST-drift\\extra-7', status: 'invalid_manifest' },
+    ]);
+    expect(maxInFlight).toBeLessThanOrEqual(8);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(f.service.getLatest()).toEqual(latestBefore);
+    expect(f.save).not.toHaveBeenCalled();
+  });
+
+  it('serializes concurrent refreshProjectWithStatus and refreshProject calls without losing mutations and recovers after errors', async () => {
+    const f = await driftFixture();
+    const firstGuard = deferred<PathCheckResult>();
+    f.guard.check.mockReturnValueOnce(firstGuard.promise);
+    f.readFile.mockImplementation((p) => {
+      const s = typeof p === 'string' ? p : '';
+      if (s.startsWith(projectPath)) {
+        return Promise.resolve('{"name":"app-updated"}');
+      }
+      return Promise.resolve('{"name":"other-updated"}');
+    });
+
+    const first = f.service.refreshProjectWithStatus(projectPath);
+    const second = f.service.refreshProject(siblingPath);
+    const third = f.service.refreshProjectWithStatus(siblingPath);
+    await tick();
+    // Second and third calls must wait for the first refresh turn before reading/editing latest.
+    expect(f.readdir).not.toHaveBeenCalled();
+    firstGuard.resolve({
+      allowed: true,
+      path: {
+        inputPath: projectPath,
+        resolvedPath: projectPath,
+        realPath: projectPath,
+        isSymbolicLink: false,
+      },
+    });
+    const [res1, , res3] = await Promise.all([first, second, third]);
+    expect(res1.status).toBe('updated');
+    expect(res1.project?.name).toBe('app-updated');
+    expect(res3.status).toBe('unchanged');
+    expect(res3.project?.name).toBe('other-updated');
+    expect(f.service.getLatest().projects).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: projectPath, name: 'app-updated' }),
+        expect.objectContaining({ path: siblingPath, name: 'other-updated' }),
+      ]),
+    );
+
+    // Rejection in queue does not poison subsequent refreshes.
+    f.guard.check.mockRejectedValueOnce(new Error('unexpected guard error'));
+    await expect(
+      f.service.refreshProjectWithStatus(projectPath),
+    ).rejects.toThrow('unexpected guard error');
+    f.readFile.mockResolvedValueOnce('{"name":"app-recovered"}');
+    const recovered = await f.service.refreshProjectWithStatus(projectPath);
+    expect(recovered.status).toBe('updated');
+    expect(recovered.project?.name).toBe('app-recovered');
+  });
+
+  it('detects ancestor symlink/junction swaps (realPath !== entry.path even with isSymbolicLink=false) in refreshProjectWithStatus and verifyLatestScan', async () => {
+    const f = await driftFixture();
+    const swappedReal = 'D:\\Other\\app';
+    f.guard.check.mockResolvedValueOnce({
+      allowed: true,
+      path: {
+        inputPath: projectPath,
+        resolvedPath: projectPath,
+        realPath: swappedReal,
+        isSymbolicLink: false,
+      },
+    });
+    await expect(
+      f.service.refreshProjectWithStatus(projectPath),
+    ).resolves.toEqual({
+      path: projectPath,
+      status: 'removed',
+      driftReason: 'changed_type',
+      project: null,
+      scanId,
+    });
+    expect(f.save).toHaveBeenCalledTimes(1);
+
+    const f2 = await driftFixture();
+    f2.guard.checkMany.mockResolvedValueOnce([
+      {
+        allowed: true,
+        path: {
+          inputPath: projectPath,
+          resolvedPath: projectPath,
+          realPath: swappedReal,
+          isSymbolicLink: false,
+        },
+      },
+      {
+        allowed: true,
+        path: {
+          inputPath: siblingPath,
+          resolvedPath: siblingPath,
+          realPath: siblingPath,
+          isSymbolicLink: false,
+        },
+      },
+    ]);
+    const verified = await f2.service.verifyLatestScan();
+    expect(verified.drifted).toEqual([
+      { path: projectPath, status: 'changed_type' },
+    ]);
+  });
+
+  it('verifyLatestScan falls back to createOperationChecker when batch checkMany throws InternalServerException', async () => {
+    const f = await driftFixture();
+    f.guard.checkMany.mockRejectedValueOnce(
+      new InternalServerException('Cannot access path'),
+    );
+    const perProject = jest.fn<
+      ReturnType<PathChecker>,
+      Parameters<PathChecker>
+    >((paths) =>
+      paths[0] === projectPath
+        ? Promise.reject(new InternalServerException('Cannot access path'))
+        : Promise.resolve([
+            {
+              allowed: false,
+              code: 'NOT_FOUND',
+              message: 'Missing',
+            },
+          ]),
+    );
+    f.guard.createOperationChecker.mockReturnValueOnce(perProject);
+    f.lstat.mockImplementation((p) => {
+      if (String(p) === projectPath) {
+        return Promise.reject(
+          Object.assign(new Error('locked'), { code: 'EACCES' }),
+        );
+      }
+      return Promise.resolve(statEntry('directory', 1000, 0));
+    });
+
+    const verified = await f.service.verifyLatestScan();
+    expect(f.guard.checkMany).toHaveBeenCalledTimes(1);
+    expect(f.guard.createOperationChecker).toHaveBeenCalledTimes(1);
+    expect(perProject).toHaveBeenCalledTimes(2);
+    expect(verified.drifted).toEqual([
+      { path: projectPath, status: 'inaccessible' },
+      { path: siblingPath, status: 'missing_dir' },
+    ]);
+  });
+
+  it('refreshProjectWithStatus returns 409 SCAN_CHANGED when a new scan replaces latest mid-refresh, and keeps RAM/diskUsage synced on cache.save failure', async () => {
+    const f = await driftFixture();
+    const checking = deferred<PathCheckResult>();
+    f.guard.check.mockReturnValueOnce(checking.promise);
+    const pending = f.service.refreshProjectWithStatus(projectPath);
+    await tick();
+
+    // New scan completes while guard check is in flight
+    const newScan = f.service.startScan();
+    await tick();
+    const nextSnap = snapshot();
+    nextSnap.projects[0].path = projectPath;
+    f.walks[0].task.resolve(nextSnap);
+    await tick();
+    expect(newScan.scanId).not.toBe(scanId);
+
+    checking.resolve({
+      allowed: true,
+      path: {
+        inputPath: projectPath,
+        resolvedPath: projectPath,
+        realPath: projectPath,
+        isSymbolicLink: false,
+      },
+    });
+    await expect(pending).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'CONFLICT',
+      details: { reason: 'SCAN_CHANGED' },
+    });
+
+    // If cache.save fails during refreshProjectWithStatus, this.latest and diskUsage remain unchanged.
+    const f2 = await driftFixture();
+    const beforeLatest = structuredClone(f2.service.getLatest());
+    f2.guard.check.mockResolvedValueOnce({
+      allowed: false,
+      code: 'NOT_FOUND',
+      message: 'Missing',
+    });
+    f2.save.mockRejectedValueOnce(new Error('disk full'));
+    await expect(
+      f2.service.refreshProjectWithStatus(projectPath),
+    ).rejects.toThrow('disk full');
+    expect(f2.service.getLatest()).toEqual(beforeLatest);
+    expect(f2.disk.clearCache).not.toHaveBeenCalled();
   });
 });

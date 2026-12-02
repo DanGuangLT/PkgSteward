@@ -157,7 +157,8 @@
     },
     "trust": {
       "summary": "Lưu ý tin cậy và an toàn trước khi chạy",
-      "projectCode": "Chỉ chạy dự án bạn tin cậy. Lệnh có thể chạy mã dự án và lifecycle với quyền của bạn. npm 12 có thể bỏ qua script của dependency dù lệnh thành công nếu allowScripts ở gốc chưa cho phép; script ở gốc và script được chạy tường minh vẫn thực thi, còn preinstall ở gốc chạy trước khi cài dependency. Hãy tự kiểm tra allowScripts; ứng dụng không phê duyệt script, rebuild package hay khôi phục sản phẩm build bị thiếu.",
+      "projectCode": "Chỉ chạy dự án bạn tin cậy. Lệnh có thể chạy mã dự án và lifecycle với quyền của bạn.",
+      "npm12Scripts": "npm 12 có thể bỏ qua script của dependency dù lệnh thành công nếu allowScripts ở gốc chưa cho phép; script ở gốc và script được chạy tường minh vẫn thực thi, còn preinstall ở gốc chạy trước khi cài dependency. Hãy tự kiểm tra allowScripts; ứng dụng không phê duyệt script, rebuild package hay khôi phục sản phẩm build bị thiếu.",
       "config": "Cấu hình .npmrc, pnpmfile và plugin có thể thực thi mã hoặc ảnh hưởng hành vi công cụ. Cấu hình npm nghiêm ngặt có thể khiến lệnh thất bại; ứng dụng không thêm tùy chọn ghi đè ignore-scripts, allow-scripts hay strict-npmrc và không tự thử lại.",
       "network": "Lệnh có thể dùng mạng, kho dùng chung và truy cập hoặc thay đổi tệp ngoài dự án.",
       "logs": "Log có thể chứa thông tin bí mật; việc lọc không bảo đảm loại bỏ mọi bí mật.",
@@ -225,7 +226,17 @@
       "TOOL_NOT_FOUND": "Không tìm thấy công cụ đã cài. Hãy thiết lập công cụ bên ngoài ứng dụng.",
       "TOOL_LAYOUT_UNSUPPORTED": "Không nhận diện được bản cài công cụ; không tự dùng Corepack hay tải công cụ.",
       "TOOL_VERSION_MISMATCH": "Phiên bản chính của công cụ đã cài chưa được hỗ trợ hoặc không phù hợp với dự án, hoặc Node.js của backend không đáp ứng yêu cầu của công cụ.",
-      "CONFIG_UNSUPPORTED": "Cấu hình dự án chưa được hỗ trợ, bao gồm npm 12 có bất kỳ npm-shrinkwrap.json nào, kể cả khi có package-lock.json. Không chạy lệnh và không chuyển đổi, xóa hay đổi tên lockfile.",
+      "CONFIG_UNSUPPORTED": "Cấu hình dự án chưa được hỗ trợ. Không chạy lệnh và không chuyển đổi, xóa hay đổi tên lockfile.",
+      "SHRINKWRAP_UNSUPPORTED_NPM12": "Dự án npm 12 có bất kỳ npm-shrinkwrap.json nào (kể cả khi có package-lock.json) chưa được hỗ trợ. Không chạy lệnh và không chuyển đổi, xóa hay đổi tên lockfile.",
+      "ANCESTOR_CONFIG_ERROR": "Không đọc hoặc xác minh an toàn được cấu hình ở thư mục cha (.npmrc hoặc cấu hình workspace).",
+      "PROJECT_DIR_MISSING": "Thư mục dự án không còn tồn tại trên đĩa. Hãy quét lại danh sách dự án để cập nhật.",
+      "MANIFEST_MISSING": "Thiếu tệp package.json trong thư mục dự án này. Hãy làm mới hoặc quét lại để kiểm tra.",
+      "MANIFEST_INVALID_JSON": "package.json chứa cú pháp JSON không hợp lệ nên không thể phân tích.",
+      "MANIFEST_UNREADABLE": "Không đọc được package.json do hạn chế quyền truy cập hoặc lỗi đọc tệp.",
+      "PROJECT_SYMLINK_REPLACED": "Thư mục dự án này đã bị thay bằng liên kết tượng trưng hoặc junction, nên ứng dụng chặn chạy lệnh để bảo đảm an toàn.",
+      "DEV_ENGINES_NOT_MANAGED": "package.json có khai báo devEngines; ứng dụng không tự động quản lý trường này.",
+      "DEV_ENGINES_UNSUPPORTED": "Khai báo devEngines trong package.json chưa được hỗ trợ tại đây.",
+      "WORKSPACE_CONFIG_UNSUPPORTED": "Cấu hình workspace của dự án (như pnpm-workspace.yaml) không hợp lệ hoặc chưa được hỗ trợ.",
       "INVALID_PACKAGE_SPEC": "Tên package không hợp lệ. Chỉ thao tác cài cho phép kèm phiên bản chính xác hoặc tag.",
       "SCRIPT_NOT_FOUND": "Không tìm thấy script đã chọn trong dự án.",
       "SCRIPT_NAME_UNSUPPORTED": "Hãy chọn một script có tên được hỗ trợ.",
@@ -459,12 +470,45 @@
       "generic": "Đã xảy ra lỗi. Vui lòng thử lại.",
       "pollFailed": "Chưa kiểm tra được tiến độ quét. Thử kiểm tra lại hoặc huỷ quét.",
       "backendHint": "Hãy bảo đảm backend PkgSteward đang chạy, rồi tải lại trang."
+    },
+    "drift": {
+      "title": "{formattedCount} dự án không còn khớp với lần quét gần nhất",
+      "description": "Một số thư mục dự án hoặc tệp package.json đã thay đổi, bị xoá hoặc không còn hợp lệ trên đĩa.",
+      "morePaths": "Và {formattedCount} đường dẫn khác…",
+      "rescanNow": "Quét lại ngay",
+      "statuses": {
+        "missing_dir": "Thiếu thư mục",
+        "missing_manifest": "Thiếu package.json",
+        "invalid_manifest": "package.json không hợp lệ",
+        "changed_type": "Đã bị thay bằng liên kết",
+        "inaccessible": "Không đọc được"
+      }
     }
   },
   "projectDetail": {
     "title": "Chi tiết dự án",
     "back": "Về danh sách dự án",
     "missingPath": "Chọn một dự án từ danh sách để xem chi tiết. Đường dẫn phải có đúng một giá trị.",
+    "drift": {
+      "title": "Dự án đã thay đổi hoặc không còn trên đĩa",
+      "pathLabel": "Đường dẫn dự án",
+      "scannedAt": "Lần quét gần nhất",
+      "actions": {
+        "refreshProject": "Kiểm tra lại dự án này",
+        "refreshingProject": "Đang kiểm tra lại…",
+        "rescanMachine": "Quét toàn máy lại",
+        "rescanningMachine": "Đang bắt đầu quét…",
+        "backToList": "Về danh sách dự án"
+      },
+      "results": {
+        "unchanged": "Dự án vẫn còn trên đĩa và chưa thay đổi. Đang làm mới trang…",
+        "updated": "Đã cập nhật lại thông tin dự án từ đĩa. Đang làm mới trang…",
+        "removed": "Dự án không còn hợp lệ hoặc đã bị xoá nên đã được gỡ khỏi bộ nhớ quét.",
+        "inaccessible": "Không thể truy cập hoặc xác minh dự án trên đĩa tại thời điểm này.",
+        "error": "Chưa kiểm tra lại được dự án. Hãy thử lại hoặc quét toàn máy.",
+        "rescanError": "Không bắt đầu được lượt quét mới. Kiểm tra backend rồi thử lại."
+      }
+    },
     "tabs": {
       "label": "Các mục chi tiết dự án",
       "overview": "Tổng quan",
@@ -505,7 +549,7 @@
     "audit": { "checkedVersions": "{count, plural, other {Đã kiểm tra {formattedCount} phiên bản}}", "title": "Cảnh báo lỗ hổng", "empty": "Không có cảnh báo được trả về. Chỉ kết quả đầy đủ và còn được xác minh mới cho phép kết luận không tìm thấy lỗ hổng.", "count": "{count, plural, other {{formattedCount} cảnh báo được hiển thị}}", "severity": "Mức độ", "affectedVersions": "Phiên bản bị ảnh hưởng", "range": "Dải phiên bản bị ảnh hưởng", "direct": "Được khai báo trực tiếp ở gốc", "transitive": "Không được khai báo trực tiếp ở gốc", "lockfileCoverage": "Kiểm tra mọi mục package từ npm registry trong lockfile đã chọn, kể cả workspace hoặc importer khác. Trạng thái trực tiếp chỉ dựa vào khai báo ở gốc.", "notInstalledState": "Kết quả mô tả phiên bản trong lockfile, không mô tả những gì đang được cài trong node_modules.", "severities": { "critical": "Nghiêm trọng nhất", "high": "Cao", "moderate": "Trung bình", "low": "Thấp", "info": "Thông tin", "unknown": "Chưa xác định" } },
     "diskUsage": { "title": "Dung lượng node_modules tham khảo", "unknown": "Chưa có số đo được lưu. Giá trị này không phải 0.", "cached": "Số đo đã lưu", "empty": "Số đo đã lưu: thư mục trống (0 byte).", "measuredAt": "Đo lúc", "view": "Xem dung lượng" },
     "errors": {
-      "INPUT_CHANGED": "Dữ liệu đầu vào hoặc lần quét đã thay đổi. Đọc lại dữ liệu trước khi kiểm tra lại.", "PROJECT_NOT_SCANNED": "Dự án không có trong lần quét gần nhất. Về danh sách để quét lại.", "CANCELLED": "Lần kiểm tra đã bị huỷ.", "TIMED_OUT": "Đã hết thời gian kiểm tra được cấu hình.",
+      "INPUT_CHANGED": "Dữ liệu đầu vào hoặc lần quét đã thay đổi. Đọc lại dữ liệu trước khi kiểm tra lại.", "PROJECT_NOT_SCANNED": "Dự án không có trong lần quét gần nhất. Về danh sách để quét lại.", "PROJECT_DIR_MISSING": "Thư mục dự án không còn tồn tại trên đĩa. Về danh sách để quét lại.", "MANIFEST_MISSING": "Thiếu tệp package.json trong thư mục dự án này.", "MANIFEST_INVALID_JSON": "package.json chứa cú pháp JSON không hợp lệ nên không thể phân tích.", "MANIFEST_UNREADABLE": "Không đọc được package.json do hạn chế quyền truy cập hoặc lỗi đọc tệp.", "PROJECT_SYMLINK_REPLACED": "Thư mục dự án này đã bị thay bằng liên kết tượng trưng hoặc junction nên việc kiểm tra bị chặn để bảo đảm an toàn.", "SHRINKWRAP_UNSUPPORTED_NPM12": "Dự án npm 12 có npm-shrinkwrap.json (kể cả khi có package-lock.json) chưa được hỗ trợ.", "ANCESTOR_CONFIG_ERROR": "Không đọc hoặc xác minh an toàn được cấu hình ở thư mục cha (.npmrc hoặc cấu hình workspace).", "DEV_ENGINES_NOT_MANAGED": "package.json có khai báo devEngines; ứng dụng không quản lý trường này.", "DEV_ENGINES_UNSUPPORTED": "Khai báo devEngines trong package.json chưa được hỗ trợ tại đây.", "WORKSPACE_CONFIG_UNSUPPORTED": "Cấu hình workspace của dự án không hợp lệ hoặc chưa được hỗ trợ.", "CANCELLED": "Lần kiểm tra đã bị huỷ.", "TIMED_OUT": "Đã hết thời gian kiểm tra được cấu hình.",
       "UNREADABLE_INPUT": "Không đọc được dữ liệu dự án.", "INVALID_LOCKFILE": "Lockfile không hợp lệ.", "NO_LOCKFILE": "Không có lockfile cục bộ để kiểm tra lỗ hổng.", "UNSUPPORTED_LOCKFILE": "Định dạng lockfile chưa được hỗ trợ để kiểm tra lỗ hổng.", "LOCKFILE_MISMATCH": "Lockfile không khớp với khai báo dự án.", "UNSUPPORTED_MANAGER": "Khai báo trình quản lý gói chưa được hỗ trợ.", "UNSUPPORTED_SPEC": "Không kiểm tra trực tuyến được kiểu khai báo dependency này.",
       "REGISTRY_CONFIG_UNSUPPORTED": "Kiểm tra trực tuyến bị vô hiệu hoá vì cấu hình registry hoặc thông tin xác thực của dự án chưa được hỗ trợ. Dữ liệu trên máy vẫn xem được.", "LIMIT_EXCEEDED": "Đã chạm giới hạn xử lý. Kết quả có thể chưa đầy đủ.", "REGISTRY_AUTH_REQUIRED": "Registry yêu cầu xác thực. PkgSteward không gửi thông tin xác thực.", "REGISTRY_RATE_LIMITED": "Registry đang giới hạn yêu cầu. Bạn có thể thử lại sau.", "REGISTRY_UNAVAILABLE": "Không kết nối được npm registry. Dữ liệu trên máy vẫn được giữ lại.", "PACKAGE_NOT_FOUND": "Không tìm thấy package trên npm registry công khai.", "DEPRECATED_VERSION": "Phiên bản package này đã được đánh dấu ngừng khuyến nghị.", "INVALID_REGISTRY_RESPONSE": "Registry trả về dữ liệu không hợp lệ.", "INTERNAL_SERVER_ERROR": "Có lỗi nội bộ khi xử lý yêu cầu.",
       "ANALYSIS_RUNNING": "Một dự án khác đang được kiểm tra.", "CONFLICT": "Một thao tác khác đang chạy hoặc trạng thái dự án đã thay đổi. Thử lại sau khi kiểm tra trạng thái.", "SCAN_RUNNING": "Đang có lần quét chạy.", "DISK_USAGE_RUNNING": "Đang có phép đo dung lượng chạy.", "PREVIEW_RUNNING": "Đang có lần tính trước thao tác xoá chạy.", "OPERATION_RUNNING": "Đang có thao tác thay đổi dữ liệu chạy.", "SCAN_CHANGED": "Lần quét đã thay đổi.", "TARGET_CHANGED": "Mục tiêu đã thay đổi.", "RISK_CHANGED": "Mức rủi ro đã thay đổi.",
@@ -846,6 +890,11 @@
       "backendUnavailable": "Không kết nối được tới backend trên máy này.",
       "invalidResponse": "Backend trả về dữ liệu không hợp lệ.",
       "internal": "Backend gặp lỗi nội bộ nên chưa xoá gì. Kiểm tra quyền ghi nhật ký rồi thử lại.",
+      "projectDirMissing": "Thư mục dự án không còn tồn tại trên đĩa. Hãy quét lại để cập nhật danh sách dự án.",
+      "manifestMissing": "Thiếu tệp package.json trong thư mục dự án.",
+      "manifestInvalidJson": "package.json chứa cú pháp JSON không hợp lệ.",
+      "manifestUnreadable": "Không đọc được package.json do hạn chế quyền truy cập hoặc lỗi đọc tệp.",
+      "projectSymlinkReplaced": "Thư mục đích đã bị thay bằng liên kết tượng trưng hoặc junction nên thao tác bị chặn để bảo đảm an toàn.",
       "generic": "Yêu cầu chưa thành công. Vui lòng thử lại.",
       "pollPaused": "Đã dừng kiểm tra tiến độ; thao tác trên backend vẫn tiếp tục. Bấm Thử kiểm tra lại, sẽ không gửi lại lệnh xoá."
     },
@@ -1586,7 +1635,16 @@
       "TOOL_NOT_FOUND": "Không tìm thấy công cụ đã cài.",
       "TOOL_LAYOUT_UNSUPPORTED": "Không nhận diện được bản cài của công cụ.",
       "TOOL_VERSION_MISMATCH": "Phiên bản công cụ đã cài chưa được hỗ trợ hoặc Node.js của backend không đáp ứng yêu cầu của công cụ. Hỗ trợ npm 10 bản ổn định, npm 11, npm 12 bản ổn định, pnpm 10 bản ổn định, pnpm 11 và pnpm 12 bản ổn định; phiên bản đích phải cùng major với công cụ đã cài.",
-      "CONFIG_UNSUPPORTED": "Không thể sửa package.json hoặc cấu hình project tại đây, bao gồm npm 12 có bất kỳ npm-shrinkwrap.json nào, kể cả khi có package-lock.json. Không chuyển đổi, xóa hay đổi tên lockfile.",
+      "CONFIG_UNSUPPORTED": "Không thể sửa package.json hoặc cấu hình project tại đây. Không chuyển đổi, xóa hay đổi tên lockfile.",
+      "SHRINKWRAP_UNSUPPORTED_NPM12": "Dự án npm 12 có bất kỳ npm-shrinkwrap.json nào (kể cả khi có package-lock.json) không thể sửa tại đây. Không chuyển đổi, xóa hay đổi tên lockfile.",
+      "ANCESTOR_CONFIG_ERROR": "Không đọc hoặc xác minh an toàn được cấu hình ở thư mục cha (.npmrc hoặc cấu hình workspace).",
+      "PROJECT_DIR_MISSING": "Thư mục dự án không còn tồn tại trên đĩa; hãy quét lại.",
+      "MANIFEST_MISSING": "Thiếu tệp package.json trong thư mục dự án này.",
+      "MANIFEST_INVALID_JSON": "package.json chứa cú pháp JSON không hợp lệ nên không thể phân tích.",
+      "MANIFEST_UNREADABLE": "Không đọc được package.json do hạn chế quyền truy cập hoặc lỗi đọc tệp.",
+      "PROJECT_SYMLINK_REPLACED": "Thư mục dự án này đã bị thay bằng liên kết tượng trưng hoặc junction nên việc chỉnh sửa bị chặn để bảo đảm an toàn.",
+      "DEV_ENGINES_UNSUPPORTED": "Khai báo devEngines trong package.json chưa được hỗ trợ tại đây.",
+      "WORKSPACE_CONFIG_UNSUPPORTED": "Cấu hình workspace của dự án không hợp lệ hoặc chưa được hỗ trợ.",
       "READERS_RUNNING": "Đang có tác vụ đọc dữ liệu chạy; hãy thử lại sau.",
       "RUNNING": "Đang có tác vụ khác chạy; hãy thử lại sau.",
       "CANCELLED": "Đã huỷ.",
@@ -2217,7 +2275,9 @@
       "subtitle": "Đối chiếu chỉ đọc giữa Node.js đang hoạt động trên máy và tệp cấu hình dự án",
       "openOverview": "Xem toàn bộ môi trường Node",
       "loading": "Đang kiểm tra khai báo phiên bản Node của dự án…",
-      "activeNode": "Node.js đang chạy trên máy"
+      "activeNode": "Node.js đang chạy trên máy",
+      "manifestMissing": "Thiếu tệp package.json trong thư mục dự án này. Kết quả tương thích bên dưới chỉ xét .nvmrc hoặc .node-version nếu có.",
+      "manifestInvalid": "Không thể phân tích package.json (lỗi cú pháp JSON). Kết quả tương thích bên dưới không bao gồm engines.node."
     },
     "commands": {
       "heading": "Lệnh gợi ý (sao chép để tự chạy trong terminal)",
@@ -2237,6 +2297,19 @@
       "title": "Không tải được thông tin môi trường Node",
       "backendUnavailable": "Không kết nối được tới dịch vụ Backend cục bộ.",
       "rateLimited": "Bạn thao tác quá nhanh, vui lòng thử lại sau ít giây.",
+      "PROJECT_DIR_MISSING": "Thư mục dự án không còn tồn tại trên đĩa. Hãy quét lại danh sách dự án để cập nhật.",
+      "MANIFEST_MISSING": "Thiếu tệp package.json trong thư mục dự án này.",
+      "MANIFEST_INVALID_JSON": "package.json chứa cú pháp JSON không hợp lệ nên không thể phân tích.",
+      "MANIFEST_UNREADABLE": "Không đọc được package.json do hạn chế quyền truy cập hoặc lỗi đọc tệp.",
+      "PROJECT_SYMLINK_REPLACED": "Thư mục dự án này đã bị thay bằng liên kết tượng trưng hoặc junction nên việc kiểm tra bị chặn để bảo đảm an toàn.",
+      "SHRINKWRAP_UNSUPPORTED_NPM12": "Dự án npm 12 có npm-shrinkwrap.json (kể cả khi có package-lock.json) chưa được hỗ trợ.",
+      "ANCESTOR_CONFIG_ERROR": "Không đọc hoặc xác minh an toàn được cấu hình ở thư mục cha (.npmrc hoặc cấu hình workspace).",
+      "DEV_ENGINES_NOT_MANAGED": "package.json có khai báo devEngines; ứng dụng không quản lý trường này.",
+      "DEV_ENGINES_UNSUPPORTED": "Khai báo devEngines trong package.json chưa được hỗ trợ tại đây.",
+      "WORKSPACE_CONFIG_UNSUPPORTED": "Cấu hình workspace của dự án không hợp lệ hoặc chưa được hỗ trợ.",
+      "FORBIDDEN": "Đường dẫn này được bảo vệ hoặc nằm ngoài phạm vi quét được phép.",
+      "VALIDATION_ERROR": "Đường dẫn dự án không phải là một thư mục hợp lệ.",
+      "NOT_FOUND": "Không tìm thấy thư mục dự án trên đĩa.",
       "generic": "Đã xảy ra lỗi khi kiểm tra môi trường Node.js."
     }
   }

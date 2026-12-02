@@ -62,6 +62,33 @@ export interface ScanResult extends ScanStart {
   orphanNodeModules: OrphanNodeModules[]
 }
 
+export type ScanDriftStatus =
+  | "missing_dir"
+  | "missing_manifest"
+  | "invalid_manifest"
+  | "changed_type"
+  | "inaccessible"
+
+export interface ScanDriftedItem {
+  path: string
+  status: ScanDriftStatus
+}
+
+export interface ScanRefreshProjectResult {
+  path: string
+  status: "unchanged" | "updated" | "removed" | "inaccessible"
+  driftReason: ScanDriftStatus | null
+  project: ScannedProject | null
+  scanId: string
+}
+
+export interface ScanVerifyResult {
+  scanId: string
+  verifiedAt: string
+  checkedCount: number
+  drifted: ScanDriftedItem[]
+}
+
 export type DiskStatus = "running" | "completed" | "cancelled" | "timed_out" | "failed"
 export type DiskView = "directory" | "packages"
 export type DiskStop = "cancelled" | "row_limit" | "identity_limit" | "numeric_limit" | null
@@ -268,7 +295,9 @@ export type RunStatus = "running" | "stopping" | "completed" | "failed" | "cance
 export type RunFailureCode =
   | "PROJECT_NOT_SCANNED" | "INPUT_CHANGED" | "WORKSPACE_LEAF" | "UNSUPPORTED_MANAGER"
   | "LOCKFILE_MISMATCH" | "TOOL_NOT_FOUND" | "TOOL_LAYOUT_UNSUPPORTED" | "TOOL_VERSION_MISMATCH"
-  | "CONFIG_UNSUPPORTED" | "INVALID_PACKAGE_SPEC" | "SCRIPT_NOT_FOUND" | "SCRIPT_NAME_UNSUPPORTED"
+  | "CONFIG_UNSUPPORTED" | "SHRINKWRAP_UNSUPPORTED_NPM12" | "ANCESTOR_CONFIG_ERROR"
+  | "PROJECT_DIR_MISSING" | "MANIFEST_MISSING" | "MANIFEST_INVALID_JSON" | "MANIFEST_UNREADABLE" | "PROJECT_SYMLINK_REPLACED"
+  | "INVALID_PACKAGE_SPEC" | "SCRIPT_NOT_FOUND" | "SCRIPT_NAME_UNSUPPORTED"
   | "READERS_RUNNING" | "RUNNING" | "REQUEST_MISMATCH"
   | "NATIVE_CONSOLE_UNAVAILABLE" | "NATIVE_PROTOCOL_ERROR" | "SESSION_INTERRUPTED" | "RECOVERY_HOLD"
   | "SPAWN_FAILED" | "COMMAND_FAILED" | "CANCELLED" | "TIMED_OUT"
@@ -370,7 +399,9 @@ export type AnalysisSectionState = "pending" | "running" | "complete" | "partial
 export type AnalysisPhase = "reading" | "outdated" | "audit" | "validating" | "done"
 export type DependencyGroup = "dependencies" | "devDependencies" | "optionalDependencies" | "peerDependencies"
 export type ProjectAnalysisCode =
-  | "INPUT_CHANGED" | "PROJECT_NOT_SCANNED" | "CANCELLED" | "TIMED_OUT"
+  | "INPUT_CHANGED" | "PROJECT_NOT_SCANNED" | "PROJECT_DIR_MISSING" | "MANIFEST_MISSING"
+  | "MANIFEST_INVALID_JSON" | "MANIFEST_UNREADABLE" | "PROJECT_SYMLINK_REPLACED"
+  | "CANCELLED" | "TIMED_OUT"
   | "UNREADABLE_INPUT" | "INVALID_LOCKFILE" | "NO_LOCKFILE" | "UNSUPPORTED_LOCKFILE"
   | "LOCKFILE_MISMATCH" | "UNSUPPORTED_MANAGER" | "UNSUPPORTED_SPEC"
   | "REGISTRY_CONFIG_UNSUPPORTED" | "LIMIT_EXCEEDED" | "REGISTRY_AUTH_REQUIRED"

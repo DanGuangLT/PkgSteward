@@ -27,9 +27,11 @@ import {
   ScanStartEntity,
 } from '@/scanner/entities/scan.entity';
 import type {
+  IRefreshProjectResult,
   IScanJob,
   IScanResult,
   IScanStart,
+  IScanVerifyResult,
   IWalkSnapshot,
   ScanWalker,
 } from '@/scanner/interfaces/scanner.types';
@@ -558,4 +560,133 @@ describe('Scanner HTTP flow and cache (e2e)', () => {
       expect((await completed(second)).status).toBe('completed');
     },
   );
+
+  it('verifies drifted projects read-only and refreshes a single project through HTTP', async () => {
+    const app = await openApp();
+    await request(app.getHttpServer()).post('/api/v1/scans/verify').expect(404);
+    await request(app.getHttpServer())
+      .post('/api/v1/scans/refresh-project')
+      .send({ path: join(root, 'app') })
+      .expect(404);
+
+    const initial = await completed(app);
+    const appDir = join(root, 'app');
+    const childDir = join(root, 'packages', 'child');
+    const unnamedDir = join(root, 'unnamed');
+    const brokenDir = join(root, 'broken');
+
+    // Initial verify detects broken/package.json as invalid_manifest without removing it, while unnamed ({}) is healthy.
+    const firstVerify = await request(app.getHttpServer())
+      .post('/api/v1/scans/verify')
+      .expect(200);
+    const verifyData1 = (firstVerify.body as IApiResponse<IScanVerifyResult>)
+      .data!;
+    expect(verifyData1.scanId).toBe(initial.scanId);
+    expect(verifyData1.checkedCount).toBe(initial.projects.length);
+    expect(verifyData1.drifted).toEqual([
+      { path: brokenDir, status: 'invalid_manifest' },
+    ]);
+
+    // Mutate disk: remove child/package.json, delete unnamed dir, edit app/package.json.
+    await rm(join(childDir, 'package.json'));
+    await rm(unnamedDir, { recursive: true, force: true });
+    await writeFile(join(appDir, 'package.json'), '{"name":"app-renamed"}');
+
+    const secondVerify = await request(app.getHttpServer())
+      .post('/api/v1/scans/verify')
+      .expect(200);
+    const verifyData2 = (secondVerify.body as IApiResponse<IScanVerifyResult>)
+      .data!;
+    expect(verifyData2.drifted).toEqual(
+      expect.arrayContaining([
+        { path: childDir, status: 'missing_manifest' },
+        { path: unnamedDir, status: 'missing_dir' },
+        { path: brokenDir, status: 'invalid_manifest' },
+      ]),
+    );
+    // verify is read-only: latest scan still has all projects.
+    expect((await latest(app)).projects).toHaveLength(initial.projects.length);
+
+    // Refresh updated project
+    const refreshedApp = (
+      (
+        await request(app.getHttpServer())
+          .post('/api/v1/scans/refresh-project')
+          .send({ path: appDir })
+          .expect(200)
+      ).body as IApiResponse<IRefreshProjectResult>
+    ).data!;
+    expect(refreshedApp).toMatchObject({
+      path: appDir,
+      status: 'updated',
+      driftReason: null,
+      scanId: initial.scanId,
+      project: { path: appDir, name: 'app-renamed' },
+    });
+
+    // Refresh unchanged project
+    const unchangedApp = (
+      (
+        await request(app.getHttpServer())
+          .post('/api/v1/scans/refresh-project')
+          .send({ path: appDir })
+          .expect(200)
+      ).body as IApiResponse<IRefreshProjectResult>
+    ).data!;
+    expect(unchangedApp.status).toBe('unchanged');
+
+    // Refresh missing_manifest removes it
+    const missingManifest = (
+      (
+        await request(app.getHttpServer())
+          .post('/api/v1/scans/refresh-project')
+          .send({ path: childDir })
+          .expect(200)
+      ).body as IApiResponse<IRefreshProjectResult>
+    ).data!;
+    expect(missingManifest).toEqual({
+      path: childDir,
+      status: 'removed',
+      driftReason: 'missing_manifest',
+      project: null,
+      scanId: initial.scanId,
+    });
+
+    // Refresh missing_dir removes it
+    const missingDir = (
+      (
+        await request(app.getHttpServer())
+          .post('/api/v1/scans/refresh-project')
+          .send({ path: unnamedDir })
+          .expect(200)
+      ).body as IApiResponse<IRefreshProjectResult>
+    ).data!;
+    expect(missingDir).toEqual({
+      path: unnamedDir,
+      status: 'removed',
+      driftReason: 'missing_dir',
+      project: null,
+      scanId: initial.scanId,
+    });
+
+    // Refresh unscanned -> 409 PROJECT_NOT_SCANNED, outside allowlist -> 403, invalid body -> 400
+    await request(app.getHttpServer())
+      .post('/api/v1/scans/refresh-project')
+      .send({ path: join(root, 'not-in-scan') })
+      .expect(409)
+      .expect(({ body }) =>
+        expect(body).toMatchObject({
+          code: 'CONFLICT',
+          details: { reason: 'PROJECT_NOT_SCANNED' },
+        }),
+      );
+    await request(app.getHttpServer())
+      .post('/api/v1/scans/refresh-project')
+      .send({ path: dataDir })
+      .expect(403);
+    await request(app.getHttpServer())
+      .post('/api/v1/scans/refresh-project')
+      .send({ path: '' })
+      .expect(400);
+  });
 });

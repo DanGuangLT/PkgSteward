@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import {
   AppException,
@@ -71,6 +71,7 @@ import { PROCESS_SNAPSHOT } from '@/platform/interfaces/process-snapshot.interfa
 import type { IProcessSnapshot } from '@/platform/interfaces/process-snapshot.interface';
 import { RECYCLE_BIN } from '@/platform/interfaces/recycle-bin.interface';
 import type { IRecycleBin } from '@/platform/interfaces/recycle-bin.interface';
+import { ProjectsService } from '@/projects/projects.service';
 import { ScannerService } from '@/scanner/scanner.service';
 import type {
   IScanResult,
@@ -114,6 +115,7 @@ export class FileOpsService implements IFileOpsService {
     private readonly diskUsage: DiskUsageService,
     private readonly audit: AuditLogService,
     @Inject(RECYCLE_BIN) private readonly recycleBin: IRecycleBin,
+    @Optional() private readonly projects?: ProjectsService,
   ) {}
 
   hasRunningPreview(): boolean {
@@ -783,7 +785,7 @@ export class FileOpsService implements IFileOpsService {
       status = 'failed';
       markNotStarted(operation, null);
     } finally {
-      this.finishOperation(operation, status, removed, gone, token);
+      await this.finishOperation(operation, status, removed, gone, token);
     }
   }
 
@@ -841,24 +843,27 @@ export class FileOpsService implements IFileOpsService {
     }
   }
 
-  private finishOperation(
+  private async finishOperation(
     operation: IFileOpsOperation,
     status: 'completed' | 'cancelled' | 'failed',
     removed: readonly string[],
     gone: readonly string[],
     token: symbol,
-  ): void {
+  ): Promise<void> {
     // Mỗi bước bọc riêng: một bước lỗi không được chặn gate.leave.
-    const attempt = (step: () => void): void => {
+    const attempt = async (step: () => unknown): Promise<void> => {
       try {
-        step();
+        await step();
       } catch {
         this.logger.error('File operation finalization failed');
       }
     };
-    attempt(() => this.scanner.applyDeletions([...removed, ...gone]));
-    attempt(() => this.diskUsage.clearCache());
-    attempt(() => {
+    const deleted = [...removed, ...gone];
+    await attempt(() => this.scanner.applyDeletions(deleted));
+    await attempt(() => this.scanner.flushCache?.());
+    await attempt(() => this.projects?.markStaleForDeletedPaths(deleted));
+    await attempt(() => this.diskUsage.clearCache());
+    await attempt(() => {
       operation.status = status;
       operation.currentPath = null;
       operation.finishedAt = new Date().toISOString();

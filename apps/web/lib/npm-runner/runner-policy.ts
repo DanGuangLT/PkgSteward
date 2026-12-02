@@ -1,3 +1,4 @@
+import { extractApiReason } from "../api/error-reason.ts"
 import { ApiError } from "../api/response.ts"
 import { initialRunnerLogs } from "./runner-log-view.ts"
 import type {
@@ -83,19 +84,16 @@ export function isRunSuccessful(job: RunJob): boolean {
 }
 export function runnerError(cause: unknown): RunnerError {
   if (!(cause instanceof ApiError)) return { code: "UNKNOWN" }
-  const error: RunnerError = { code: cause.code ?? "UNKNOWN", statusCode: cause.statusCode }
+  const { code, reason, statusCode } = extractApiReason(cause)
+  const error: RunnerError = { code, statusCode }
   const details = cause.details
-  if (typeof details === "object" && details !== null) {
-    if (cause.statusCode === 409 && cause.code === "CONFLICT"
-      && "reason" in details && typeof details.reason === "string" && details.reason) {
-      error.code = details.reason
-      if (details.reason === "RUNNING" && "jobId" in details && typeof details.jobId === "string" && details.jobId
-        && "requestPath" in details && typeof details.requestPath === "string" && details.requestPath) {
-        error.conflict = { reason: "RUNNING", jobId: details.jobId, requestPath: details.requestPath }
-      }
-      if (details.reason === "RECOVERY_HOLD" && "recoveryHold" in details && isRecoveryHold(details.recoveryHold)) {
-        error.recoveryHold = details.recoveryHold
-      }
+  if (typeof details === "object" && details !== null && statusCode === 409 && cause.code === "CONFLICT") {
+    if (reason === "RUNNING" && "jobId" in details && typeof details.jobId === "string" && details.jobId
+      && "requestPath" in details && typeof details.requestPath === "string" && details.requestPath) {
+      error.conflict = { reason: "RUNNING", jobId: details.jobId, requestPath: details.requestPath }
+    }
+    if (reason === "RECOVERY_HOLD" && "recoveryHold" in details && isRecoveryHold(details.recoveryHold)) {
+      error.recoveryHold = details.recoveryHold
     }
   }
   return error

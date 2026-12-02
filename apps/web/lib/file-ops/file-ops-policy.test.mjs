@@ -316,3 +316,18 @@ test("errors keep the code and the affected paths from details", () => {
   assert.deepEqual(fileOpsError(new Error("TEST-private")), { code: "UNKNOWN", paths: [] })
   assert.deepEqual(fileOpsError(new ApiError(404, "TEST", "NOT_FOUND"), "start"), { code: "NOT_FOUND", paths: [], source: "start" })
 })
+
+test("fileOpsError promotes drift details.reason on generic API codes while keeping paths and source", () => {
+  for (const [status, code, reason] of [
+    [404, "NOT_FOUND", "PROJECT_DIR_MISSING"],
+    [404, "NOT_FOUND", "MANIFEST_MISSING"],
+    [400, "VALIDATION_ERROR", "MANIFEST_INVALID_JSON"],
+    [403, "FORBIDDEN", "MANIFEST_UNREADABLE"],
+    [403, "FORBIDDEN", "PROJECT_SYMLINK_REPLACED"],
+  ]) {
+    assert.deepEqual(
+      fileOpsError(new ApiError(status, "TEST", code, { reason, paths: ["D:\\TEST\\p"] }), "start"),
+      { code: reason, paths: ["D:\\TEST\\p"], source: "start" },
+    )
+  }
+})

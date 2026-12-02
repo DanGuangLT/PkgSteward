@@ -4,6 +4,34 @@ import type { PathPlatform } from '@/common/utils/path.util';
 export type ScanStatus =
   'running' | 'completed' | 'cancelled' | 'timed_out' | 'failed';
 export type PackageManager = 'pnpm' | 'yarn' | 'npm';
+export type ProjectDriftStatus =
+  | 'missing_dir'
+  | 'missing_manifest'
+  | 'invalid_manifest'
+  | 'changed_type'
+  | 'inaccessible';
+export type RefreshProjectStatus =
+  'unchanged' | 'updated' | 'removed' | 'inaccessible';
+
+export interface IRefreshProjectResult {
+  path: string;
+  status: RefreshProjectStatus;
+  driftReason: ProjectDriftStatus | null;
+  project: IScannedProject | null;
+  scanId: string;
+}
+
+export interface IScanVerifyDriftedItem {
+  path: string;
+  status: ProjectDriftStatus;
+}
+
+export interface IScanVerifyResult {
+  scanId: string;
+  verifiedAt: string;
+  checkedCount: number;
+  drifted: IScanVerifyDriftedItem[];
+}
 
 export interface IScanProgress {
   visitedDirs: number;
@@ -86,10 +114,10 @@ export type IStoredScanResult = Omit<
 
 export interface IScanFs {
   readdir(path: string): Promise<Dirent[]>;
-  lstat(
-    path: string,
-  ): Promise<
-    Pick<Stats, 'mtimeMs' | 'isFile' | 'isDirectory' | 'isSymbolicLink'>
+  lstat(path: string): Promise<
+    Pick<Stats, 'mtimeMs' | 'isFile' | 'isDirectory' | 'isSymbolicLink'> & {
+      size?: number;
+    }
   >;
   realpath(path: string): Promise<string>;
   readFile(path: string, signal: AbortSignal): Promise<string>;

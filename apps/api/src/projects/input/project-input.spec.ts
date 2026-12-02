@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join, win32 as path } from 'node:path';
+import { NotFoundException } from '@/common/exceptions/app.exception';
 import { buildProjectInventory } from '@/projects/analysis/project-inventory';
 import { readProjectInput } from '@/projects/input/project-input';
 import type {
@@ -194,10 +195,19 @@ describe('readProjectInput', () => {
     const { execa } = jest.requireMock<{ execa: jest.Mock }>('execa');
     expect(execa).not.toHaveBeenCalled();
   });
-  it('performs no read when root guard rejects', async () => {
+  it('performs no read when root guard rejects and classifies missing directory as PROJECT_DIR_MISSING', async () => {
     const f = fixture();
     f.assertAllowed.mockRejectedValueOnce(errno('FORBIDDEN'));
     await expect(f.read()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(f.lstat).not.toHaveBeenCalled();
+    expect(f.readChunks).not.toHaveBeenCalled();
+
+    f.assertAllowed.mockRejectedValueOnce(new NotFoundException('Path'));
+    await expect(f.read()).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'NOT_FOUND',
+      details: { reason: 'PROJECT_DIR_MISSING' },
+    });
     expect(f.lstat).not.toHaveBeenCalled();
     expect(f.readChunks).not.toHaveBeenCalled();
   });
@@ -299,15 +309,28 @@ describe('readProjectInput', () => {
     await expect(f.read()).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
     expect(f.readChunks).not.toHaveBeenCalled();
   });
-  it('reports missing required manifest as NOT_FOUND', async () => {
+  it('reports missing required manifest as NOT_FOUND with MANIFEST_MISSING', async () => {
     const f = fixture();
     f.stats.delete(key(path.join(f.root, 'package.json')));
-    await expect(f.read()).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(f.read()).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      details: { reason: 'MANIFEST_MISSING' },
+    });
+  });
+  it('reports ENOTDIR on required manifest lstat as NOT_FOUND with PROJECT_DIR_MISSING', async () => {
+    const f = fixture();
+    f.lstat.mockRejectedValueOnce(errno('ENOTDIR'));
+    await expect(f.read()).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'NOT_FOUND',
+      details: { reason: 'PROJECT_DIR_MISSING' },
+    });
   });
   it.each([
     '{',
     'null',
     '[]',
+    '{"name":123}',
     '{"dependencies":[]}',
     '{"dependencies":{"alpha":5}}',
     '{"scripts":{"test":{}}}',
@@ -318,6 +341,7 @@ describe('readProjectInput', () => {
       f.put('package.json', text);
       await expect(f.read()).rejects.toMatchObject({
         code: 'VALIDATION_ERROR',
+        details: { reason: 'MANIFEST_INVALID_JSON' },
       });
     },
   );

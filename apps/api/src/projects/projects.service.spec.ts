@@ -928,4 +928,72 @@ describe('ProjectsService read-only job lifecycle', () => {
       warningCodes: ['INPUT_CHANGED'],
     });
   });
+
+  describe('markStaleForDeletedPaths', () => {
+    it('does nothing when no job exists or deletedPaths is empty', async () => {
+      const f = fixture();
+      expect(() => f.service.markStaleForDeletedPaths([ROOT])).not.toThrow();
+      const started = await f.service.start({ path: REQUEST });
+      f.pending.resolve(complete());
+      await flush();
+      f.service.markStaleForDeletedPaths([]);
+      expect(f.service.get(started.jobId).stale).toBe(false);
+    });
+
+    it.each([
+      ['exact project path', ROOT],
+      ['case-insensitive requestPath', 'd:\\projects\\app'],
+      ['ancestor directory', 'D:\\projects'],
+      ['project manifest', `${ROOT}\\package.json`],
+      ['package-lock.json', `${ROOT}\\package-lock.json`],
+      ['pnpm-lock.yaml', `${ROOT}\\pnpm-lock.yaml`],
+      ['yarn.lock', `${ROOT}\\yarn.lock`],
+      ['npm-shrinkwrap.json', `${ROOT}\\npm-shrinkwrap.json`],
+      ['.npmrc', `${ROOT}\\.npmrc`],
+      ['.yarnrc', `${ROOT}\\.yarnrc`],
+      ['.yarnrc.yml', `${ROOT}\\.yarnrc.yml`],
+      ['pnpm-workspace.yaml', `${ROOT}\\pnpm-workspace.yaml`],
+    ])(
+      'marks completed job stale when %s is deleted',
+      async (_label, deleted) => {
+        const f = fixture();
+        const started = await f.service.start({ path: REQUEST });
+        f.pending.resolve(complete());
+        await flush();
+        f.service.markStaleForDeletedPaths([deleted]);
+        expect(f.service.get(started.jobId).stale).toBe(true);
+      },
+    );
+
+    it('marks a running job stale without cancelling or failing it, and retains stale on completion', async () => {
+      const f = fixture();
+      const started = await f.service.start({ path: REQUEST });
+      f.service.markStaleForDeletedPaths([ROOT]);
+      const during = f.service.get(started.jobId);
+      expect(during.status).toBe('running');
+      expect(during.stale).toBe(true);
+      expect(f.signal().aborted).toBe(false);
+
+      f.pending.resolve(complete());
+      await flush();
+      expect(f.service.get(started.jobId)).toMatchObject({
+        status: 'completed',
+        stale: true,
+      });
+    });
+
+    it('ignores unrelated paths, sibling prefixes, and child node_modules or nested packages', async () => {
+      const f = fixture();
+      const started = await f.service.start({ path: REQUEST });
+      f.pending.resolve(complete());
+      await flush();
+      f.service.markStaleForDeletedPaths([
+        'D:\\projects\\app-other',
+        `${ROOT}\\node_modules`,
+        `${ROOT}\\packages\\child`,
+        'D:\\unrelated',
+      ]);
+      expect(f.service.get(started.jobId).stale).toBe(false);
+    });
+  });
 });

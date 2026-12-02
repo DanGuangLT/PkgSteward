@@ -95,3 +95,25 @@ test("recoveryHold blocks Run without a job and extracts recovery details withou
     "NATIVE_CONSOLE_UNAVAILABLE",
   )
 })
+
+test("runnerError promotes details.reason on generic 400/403/404/409 errors while preserving conflict and recoveryHold", () => {
+  const cases = [
+    [404, "NOT_FOUND", "PROJECT_DIR_MISSING"],
+    [404, "NOT_FOUND", "MANIFEST_MISSING"],
+    [400, "VALIDATION_ERROR", "MANIFEST_INVALID_JSON"],
+    [403, "FORBIDDEN", "MANIFEST_UNREADABLE"],
+    [403, "FORBIDDEN", "PROJECT_SYMLINK_REPLACED"],
+    [400, "VALIDATION_ERROR", "SHRINKWRAP_UNSUPPORTED_NPM12"],
+    [400, "VALIDATION_ERROR", "ANCESTOR_CONFIG_ERROR"],
+    [409, "CONFLICT", "DEV_ENGINES_NOT_MANAGED"],
+    [400, "VALIDATION_ERROR", "DEV_ENGINES_UNSUPPORTED"],
+    [400, "VALIDATION_ERROR", "WORKSPACE_CONFIG_UNSUPPORTED"],
+  ]
+  for (const [status, code, reason] of cases) {
+    const err = runnerError(new ApiError(status, "TEST", code, { reason }))
+    assert.equal(err.code, reason)
+    assert.equal(err.statusCode, status)
+  }
+  const nonGeneric = runnerError(new ApiError(409, "TEST", "INPUT_CHANGED", { reason: "MANIFEST_MISSING" }))
+  assert.equal(nonGeneric.code, "INPUT_CHANGED")
+})

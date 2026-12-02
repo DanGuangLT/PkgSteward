@@ -1,3 +1,4 @@
+import { extractApiReason } from "../api/error-reason.ts"
 import { ApiError } from "../api/response.ts"
 import {
   initialPmPreviewForm, changePmSelection, displayPmPreview, setPmRiskAcknowledged,
@@ -61,10 +62,8 @@ export interface PmSessionOptions {
 const CODE = /^[A-Z][A-Z0-9_]{0,63}$/
 export function pmError(cause: unknown): PmError {
   if (!(cause instanceof ApiError)) return { code: "UNKNOWN" }
-  const details = cause.details
-  if (typeof details === "object" && details !== null && "reason" in details
-    && typeof details.reason === "string" && CODE.test(details.reason)) return { code: details.reason, statusCode: cause.statusCode }
-  return { code: cause.code && CODE.test(cause.code) ? cause.code : "UNKNOWN", statusCode: cause.statusCode }
+  const { code, statusCode } = extractApiReason(cause)
+  return { code: CODE.test(code) ? code : "UNKNOWN", statusCode }
 }
 // The server reports status before audit/invalidation finish: only phase "done" is final.
 export const pmJobSettling = (job: PmJob): boolean => job.status === "running" || job.phase !== "done"

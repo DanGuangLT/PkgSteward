@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { ApiError } from "../api/response.ts"
-import { createPmSession, pmCleanupPending, pmMutationSucceeded, pmReadFailure } from "./pm-session.ts"
+import { createPmSession, pmCleanupPending, pmError, pmMutationSucceeded, pmReadFailure } from "./pm-session.ts"
 
 // TEST data; not business requirements.
 const PATH = "D:\\TEST\\app"
@@ -332,4 +332,21 @@ test("dispose clears timers and ignores late responses", async () => {
   assert.equal(h.timers.size, 0)
   await h.session.loadContext()
   assert.equal(h.states.length, count)
+})
+
+test("pmError promotes details.reason on generic 400/403/404/409 and preserves specific non-generic codes", () => {
+  for (const [status, code, reason] of [
+    [400, "VALIDATION_ERROR", "SHRINKWRAP_UNSUPPORTED_NPM12"],
+    [403, "FORBIDDEN", "PROJECT_SYMLINK_REPLACED"],
+    [404, "NOT_FOUND", "PROJECT_DIR_MISSING"],
+    [409, "CONFLICT", "DEV_ENGINES_NOT_MANAGED"],
+  ]) {
+    assert.deepEqual(pmError(new ApiError(status, "TEST", code, { reason })), { code: reason, statusCode: status })
+  }
+  assert.deepEqual(
+    pmError(new ApiError(409, "TEST", "PREVIEW_EXPIRED", { reason: "MANIFEST_MISSING" })),
+    { code: "PREVIEW_EXPIRED", statusCode: 409 },
+  )
+  assert.deepEqual(pmError(new ApiError(400, "TEST", "bad-code")), { code: "UNKNOWN", statusCode: 400 })
+  assert.deepEqual(pmError(new Error("private")), { code: "UNKNOWN" })
 })

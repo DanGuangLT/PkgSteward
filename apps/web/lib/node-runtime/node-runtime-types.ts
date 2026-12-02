@@ -4,6 +4,8 @@ export type NodeRequirementSource = ".nvmrc" | ".node-version" | "package.json#e
 
 export type NodeCompatibilityStatus = "compatible" | "mismatch" | "unknown" | "undeclared"
 
+export type ProjectManifestState = "ok" | "missing_manifest" | "invalid_manifest"
+
 export type NodeProjectSort = "priority" | "name"
 
 export interface NodeManagerInfo {
@@ -34,6 +36,7 @@ export interface ProjectNodeCompatibility {
   path: string
   name: string | null
   status: NodeCompatibilityStatus
+  manifestState?: ProjectManifestState
   activeNodeVersion: string
   effectiveRequirement: ProjectNodeRequirement | null
   requirements: ProjectNodeRequirement[]
@@ -55,6 +58,7 @@ export interface NodeRuntimeOverview {
   activeVersionSupported: boolean
   checkedAt: string
   scanId: string | null
+  skippedDriftedCount?: number
   managers: NodeManagerInfo[]
   installedVersions: string[]
   counts: NodeRuntimeSummaryCounts

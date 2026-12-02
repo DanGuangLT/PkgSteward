@@ -402,7 +402,16 @@ describe('NpmRunnerService lifecycle', () => {
     expect(f.launch).not.toHaveBeenCalled();
   });
 
-  it.each(['INPUT_CHANGED', 'CONFIG_UNSUPPORTED'] as const)(
+  it.each([
+    'INPUT_CHANGED',
+    'CONFIG_UNSUPPORTED',
+    'SHRINKWRAP_UNSUPPORTED_NPM12',
+    'ANCESTOR_CONFIG_ERROR',
+    'PROJECT_DIR_MISSING',
+    'MANIFEST_MISSING',
+    'MANIFEST_INVALID_JSON',
+    'PROJECT_SYMLINK_REPLACED',
+  ] as const)(
     'stores preflight %s as a failed job, with no spawn/invalidation',
     async (reason) => {
       const f = fixture();

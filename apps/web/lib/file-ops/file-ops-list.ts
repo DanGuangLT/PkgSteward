@@ -80,6 +80,12 @@ const ERROR_KEYS = {
   BACKEND_UNAVAILABLE: "errors.backendUnavailable",
   INVALID_RESPONSE: "errors.invalidResponse",
   INTERNAL_SERVER_ERROR: "errors.internal",
+  PROJECT_DIR_MISSING: "errors.projectDirMissing",
+  MANIFEST_MISSING: "errors.manifestMissing",
+  MANIFEST_INVALID_JSON: "errors.manifestInvalidJson",
+  MANIFEST_UNREADABLE: "errors.manifestUnreadable",
+  PROJECT_SYMLINK_REPLACED: "errors.projectSymlinkReplaced",
+  PROJECT_NOT_SCANNED: "errors.noScan",
 } as const
 
 type ErrorKey = (typeof ERROR_KEYS)[keyof typeof ERROR_KEYS]
@@ -108,7 +114,7 @@ export function fileOpsErrorKey(error: FileOpsError, state: FileOpsUiState): Err
   }
   // Câu "chưa xoá gì" chỉ đúng khi execute bị từ chối, không đúng cho poll lúc đang xoá.
   if (error.code === "INTERNAL_SERVER_ERROR" && state.phase !== "reviewing") return "errors.generic"
-  return error.code in ERROR_KEYS ? ERROR_KEYS[error.code as keyof typeof ERROR_KEYS] : "errors.generic"
+  return Object.hasOwn(ERROR_KEYS, error.code) ? ERROR_KEYS[error.code as keyof typeof ERROR_KEYS] : "errors.generic"
 }
 
 export function isReviewTarget(target: FileOpsTarget): boolean {

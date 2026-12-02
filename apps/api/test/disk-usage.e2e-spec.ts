@@ -7,6 +7,7 @@ import {
   mkdir,
   realpath,
   rm,
+  stat,
   symlink,
   writeFile,
 } from 'node:fs/promises';
@@ -416,5 +417,35 @@ describe('DiskUsage HTTP flow (e2e)', () => {
     const next = await start(app);
     await poll(app, next.jobId);
     expect(measured).toHaveBeenCalledTimes(2);
+  });
+
+  it('invalidates cached size when nested marker changes even if root directory mtime is unchanged', async () => {
+    const walker = jest.fn(walkDiskUsage);
+    const app = await openApp(walker);
+    await writeFile(join(root, 'package.json'), '{"name":"demo"}');
+    await writeFile(join(root, 'node_modules', '.package-lock.json'), '{}');
+
+    const first = await start(app);
+    await poll(app, first.jobId);
+    expect(walker).toHaveBeenCalledTimes(1);
+
+    const hit = await start(app);
+    expect((await get(app, hit.jobId)).cacheHit).toBe(true);
+    expect(walker).toHaveBeenCalledTimes(1);
+
+    // Update nested marker inside node_modules: root directory mtimeNs stays unchanged on NTFS/ext4.
+    const rootBefore = await stat(root, { bigint: true });
+    await delay(30);
+    await writeFile(
+      join(root, 'node_modules', '.package-lock.json'),
+      '{"lockfileVersion":3,"packages":{"a":{"version":"1.0.0"}}}',
+    );
+    const rootAfter = await stat(root, { bigint: true });
+    expect(rootAfter.mtimeNs).toBe(rootBefore.mtimeNs);
+
+    const miss = await start(app);
+    const measured = await poll(app, miss.jobId);
+    expect(measured.cacheHit).toBe(false);
+    expect(walker).toHaveBeenCalledTimes(2);
   });
 });

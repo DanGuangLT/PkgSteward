@@ -166,3 +166,41 @@ test("per-project runnerShellCodec persists valid cmd/powershell choices and rej
   assert.equal(store.readViewState(makeViewStateKey("npmRunner:consoleShell", "D:\\TEST\\p1"), runnerShellCodec), "powershell")
   assert.equal(store.readViewState(makeViewStateKey("npmRunner:consoleShell", "D:\\TEST\\p2"), runnerShellCodec), null)
 })
+
+test("bumpMutationEpoch distinguishes local mutations from remote updates to prevent cross-tab echo", () => {
+  const storage = memoryStorage()
+  const store = createNavigationStore({ storage })
+  store.hydrate()
+  store.setSnapshot("projects::list", { count: 3 })
+
+  const uiNotifications = []
+  const localMutations = []
+  const remoteMutations = []
+
+  const unsubUi = store.subscribe(() => uiNotifications.push(store.getMutationEpoch()))
+  const unsubLocal = store.subscribeLocalMutation((reason) => localMutations.push(reason))
+  const unsubRemote = store.subscribeRemoteMutation((reason) => remoteMutations.push(reason))
+
+  const epoch1 = store.bumpMutationEpoch("settings")
+  assert.equal(epoch1, 1)
+  assert.deepEqual(localMutations, ["settings"])
+  assert.deepEqual(remoteMutations, [])
+  assert.deepEqual(uiNotifications, [1])
+  assert.equal(store.getSnapshotRecord("projects::list")?.invalid, true)
+
+  store.setSnapshot("projects::list", { count: 4 })
+  const epoch2 = store.bumpMutationEpoch("scan", { remote: true })
+  assert.equal(epoch2, 2)
+  assert.deepEqual(localMutations, ["settings"])
+  assert.deepEqual(remoteMutations, ["scan"])
+  assert.equal(store.getSnapshotRecord("projects::list")?.invalid, true)
+
+  unsubLocal()
+  unsubRemote()
+  unsubUi()
+
+  store.bumpMutationEpoch("manual")
+  store.bumpMutationEpoch("file-ops", { remote: true })
+  assert.deepEqual(localMutations, ["settings"])
+  assert.deepEqual(remoteMutations, ["scan"])
+})

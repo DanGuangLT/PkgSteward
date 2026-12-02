@@ -2,10 +2,13 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { lstat } from 'node:fs/promises';
 import {
+  AppException,
   NotFoundException,
   ValidationException,
 } from '@/common/exceptions/app.exception';
+import { toComparable, toPathPlatform } from '@/common/utils/path.util';
 import { nodeRuntimeNotice } from '@/config/node-runtime';
+import type { IGuardedPath } from '@/core/path-guard/interfaces/path-guard.types';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
 import {
   NodeRuntimeOverviewEntity,
@@ -167,6 +170,29 @@ export class NodeRuntimeService implements INodeRuntimeService {
     return counts;
   }
 
+  private async checkOverviewPaths(
+    paths: readonly string[],
+  ): Promise<
+    Array<Awaited<ReturnType<PathGuardService['checkMany']>>[number] | null>
+  > {
+    try {
+      return await this.pathGuard.checkMany(paths);
+    } catch {
+      return mapWithConcurrency(
+        paths,
+        PROJECT_READ_CONCURRENCY,
+        async (path) => {
+          try {
+            const [result] = await this.pathGuard.checkMany([path]);
+            return result ?? null;
+          } catch {
+            return null;
+          }
+        },
+      );
+    }
+  }
+
   async getOverview(refresh = false): Promise<INodeRuntimeOverview> {
     const activeNodeVersion = process.versions.node;
     const activeVersionSupported =
@@ -178,16 +204,25 @@ export class NodeRuntimeService implements INodeRuntimeService {
     const latest = this.getLatestScanOrNull();
 
     let projects: IProjectNodeCompatibility[] = [];
+    let skippedDriftedCount = 0;
     if (latest && latest.projects.length > 0) {
-      const checks = await this.pathGuard.checkMany(
+      const platform = toPathPlatform();
+      const checks = await this.checkOverviewPaths(
         latest.projects.map((scannedProject) => scannedProject.path),
       );
       const allowedProjects = latest.projects.flatMap(
         (scannedProject, index) => {
           const check = checks[index];
-          return check?.allowed
-            ? [{ scannedProject, realPath: check.path.realPath }]
-            : [];
+          if (
+            !check?.allowed ||
+            check.path.isSymbolicLink ||
+            toComparable(check.path.realPath, platform) !==
+              toComparable(check.path.resolvedPath, platform)
+          ) {
+            skippedDriftedCount += 1;
+            return [];
+          }
+          return [{ scannedProject, realPath: check.path.realPath }];
         },
       );
       const evaluated = await mapWithConcurrency(
@@ -200,6 +235,7 @@ export class NodeRuntimeService implements INodeRuntimeService {
           return evaluateProjectNodeCompatibility({
             projectPath: scannedProject.path,
             projectName: scannedProject.name ?? config.packageName,
+            manifestState: config.manifestState,
             activeVersion: activeNodeVersion,
             requirements: config.requirements,
             installedVersions,
@@ -210,6 +246,7 @@ export class NodeRuntimeService implements INodeRuntimeService {
       projects = evaluated.filter(
         (item): item is IProjectNodeCompatibility => item !== null,
       );
+      skippedDriftedCount += evaluated.length - projects.length;
     }
 
     return plainToInstance(NodeRuntimeOverviewEntity, {
@@ -217,6 +254,7 @@ export class NodeRuntimeService implements INodeRuntimeService {
       activeVersionSupported,
       checkedAt: new Date().toISOString(),
       scanId: latest?.scanId ?? null,
+      skippedDriftedCount,
       managers,
       installedVersions,
       counts: this.summarizeCounts(projects),
@@ -225,7 +263,33 @@ export class NodeRuntimeService implements INodeRuntimeService {
   }
 
   async getProjectDetail(rawPath: string): Promise<IProjectNodeRuntimeDetail> {
-    const guarded = await this.pathGuard.assertAllowed(rawPath);
+    let guarded: IGuardedPath;
+    try {
+      guarded = await this.pathGuard.assertAllowed(rawPath);
+    } catch (error) {
+      if (
+        error instanceof AppException &&
+        error.statusCode === 404 &&
+        error.code === 'NOT_FOUND'
+      ) {
+        const existingDetails =
+          typeof error.details === 'object' &&
+          error.details !== null &&
+          !Array.isArray(error.details)
+            ? (error.details as Record<string, unknown>)
+            : {};
+        const resource =
+          error.message.replace(/(?:^|\s+)not found$/i, '').trim() ||
+          'Project directory';
+        throw new NotFoundException(resource, undefined, {
+          ...existingDetails,
+          path: rawPath,
+          reason: 'PROJECT_DIR_MISSING',
+        });
+      }
+      throw error;
+    }
+
     if (!(await this.isDirectory(guarded.realPath))) {
       throw new ValidationException('Project path must be a directory', {
         path: rawPath,
@@ -246,6 +310,7 @@ export class NodeRuntimeService implements INodeRuntimeService {
     const project = evaluateProjectNodeCompatibility({
       projectPath: guarded.resolvedPath,
       projectName: config.packageName,
+      manifestState: config.manifestState,
       activeVersion: activeNodeVersion,
       requirements: config.requirements,
       installedVersions,

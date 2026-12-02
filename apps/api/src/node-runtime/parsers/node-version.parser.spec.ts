@@ -254,6 +254,7 @@ describe('node-version.parser', () => {
         path: 'D:\\Projects\\app',
         name: 'app',
         status: 'undeclared',
+        manifestState: 'ok',
         activeNodeVersion: '24.19.0',
         effectiveRequirement: null,
         requirements: [],
@@ -261,6 +262,38 @@ describe('node-version.parser', () => {
         suggestedVersion: null,
         commands: [],
       });
+    });
+
+    it('preserves explicit manifestState on evaluated compatibility results', () => {
+      const missing = evaluateProjectNodeCompatibility({
+        projectPath: 'D:\\Projects\\no-pkg',
+        projectName: null,
+        manifestState: 'missing_manifest',
+        activeVersion: '24.19.0',
+        requirements: [],
+        installedVersions: ['24.19.0'],
+        managers,
+      });
+      expect(missing.status).toBe('undeclared');
+      expect(missing.manifestState).toBe('missing_manifest');
+
+      const invalidWithNvmrc = evaluateProjectNodeCompatibility({
+        projectPath: 'D:\\Projects\\bad-pkg',
+        projectName: 'bad-pkg',
+        manifestState: 'invalid_manifest',
+        activeVersion: '24.19.0',
+        requirements: [
+          {
+            source: '.nvmrc',
+            raw: '20.18.1',
+            ...normalizeNodeRequirement('20.18.1'),
+          },
+        ],
+        installedVersions: ['24.19.0', '20.18.1'],
+        managers,
+      });
+      expect(invalidWithNvmrc.status).toBe('mismatch');
+      expect(invalidWithNvmrc.manifestState).toBe('invalid_manifest');
     });
 
     it('applies precedence .nvmrc > .node-version > package.json#engines.node and evaluates mismatch', () => {

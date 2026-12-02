@@ -31,6 +31,18 @@ import {
 export const PROJECT_FS = Symbol('PROJECT_FS');
 export const PROJECT_RUNTIME = Symbol('PROJECT_RUNTIME');
 
+const PROJECT_INPUT_FILENAMES = [
+  'package.json',
+  'package-lock.json',
+  'pnpm-lock.yaml',
+  'yarn.lock',
+  'npm-shrinkwrap.json',
+  '.npmrc',
+  '.yarnrc',
+  '.yarnrc.yml',
+  'pnpm-workspace.yaml',
+] as const;
+
 interface IActiveAnalysis {
   job: IProjectAnalysisJob;
   input: IProjectInput;
@@ -230,6 +242,34 @@ export class ProjectsService implements IProjectsService, OnModuleDestroy {
     this.invalidateActive(active);
   }
 
+  markStaleForDeletedPaths(deletedPaths: readonly string[]): void {
+    const active = this.current;
+    if (!active || deletedPaths.length === 0) return;
+    const platform = this.runtime.input.platform;
+    const api = pathApi(platform);
+    const jobPath = this.comparable(active.job.path);
+    const requestPath = this.comparable(active.job.requestPath);
+    const inputFiles = new Set<string>();
+    for (const filename of PROJECT_INPUT_FILENAMES) {
+      inputFiles.add(this.comparable(api.join(active.job.path, filename)));
+      inputFiles.add(
+        this.comparable(api.join(active.job.requestPath, filename)),
+      );
+    }
+    const matched = deletedPaths.some((deleted) => {
+      if (!deleted) return false;
+      const key = this.comparable(deleted);
+      return (
+        isSameOrInside(jobPath, key, platform) ||
+        isSameOrInside(requestPath, key, platform) ||
+        inputFiles.has(key)
+      );
+    });
+    if (matched) {
+      active.job.stale = true;
+    }
+  }
+
   private invalidateActive(active: IActiveAnalysis): void {
     active.job.stale = true;
     active.job.warningCodes = [
@@ -371,14 +411,15 @@ export class ProjectsService implements IProjectsService, OnModuleDestroy {
       stale = true;
     }
     if (!this.isRunning(active)) return;
+    const combinedStale = active.job.stale || stale;
     active.job.checkedAt = checkedAt;
-    active.job.stale = stale;
+    active.job.stale = combinedStale;
     active.job.partial =
       result.partial ||
-      stale ||
+      combinedStale ||
       active.job.outdated.state !== 'complete' ||
       active.job.audit.state !== 'complete';
-    this.finish(active, 'completed', stale ? 'INPUT_CHANGED' : null);
+    this.finish(active, 'completed', combinedStale ? 'INPUT_CHANGED' : null);
   }
 
   private finish(

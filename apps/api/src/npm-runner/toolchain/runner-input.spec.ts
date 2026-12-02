@@ -5,7 +5,10 @@ import {
   revalidateRunnerInput,
 } from '@/npm-runner/toolchain/runner-input';
 import { buildRunCommand } from '@/npm-runner/execution/runner-command';
-import { ForbiddenException } from '@/common/exceptions/app.exception';
+import {
+  ForbiddenException,
+  NotFoundException,
+} from '@/common/exceptions/app.exception';
 import {
   fileStat,
   fsFixture,
@@ -110,12 +113,54 @@ describe('runner input: guarded current filesystem, scan and hash', () => {
     await expect(f.read()).rejects.toThrow('TEST denied');
     expect(f.open).not.toHaveBeenCalled();
   });
-  it('rejects a missing/malformed manifest', async () => {
+  it('rejects a missing directory, missing manifest, and malformed manifest with specific reason codes', async () => {
+    const fDirGuard = setup();
+    fDirGuard.assertAllowed.mockRejectedValueOnce(
+      new NotFoundException('Path'),
+    );
+    await expect(fDirGuard.read()).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'NOT_FOUND',
+      details: { reason: 'PROJECT_DIR_MISSING' },
+    });
+
+    const fDirLstat = setup();
+    const originalLstat = fDirLstat.lstat.getMockImplementation()!;
+    fDirLstat.lstat.mockImplementationOnce(() =>
+      Promise.reject(Object.assign(new Error('missing'), { code: 'ENOENT' })),
+    );
+    await expect(fDirLstat.read()).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'NOT_FOUND',
+      details: { reason: 'PROJECT_DIR_MISSING' },
+    });
+    fDirLstat.lstat.mockImplementation(originalLstat);
+
+    const fNotDir = setup();
+    fNotDir.stats.set(key(root), {
+      ...fNotDir.stats.get(key(root))!,
+      isDirectory: () => false,
+      isFile: () => true,
+    });
+    await expect(fNotDir.read()).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'NOT_FOUND',
+      details: { reason: 'PROJECT_DIR_MISSING' },
+    });
+
     const f = setup();
     f.remove(path.join(root, 'package.json'));
-    await expect(f.read()).rejects.toThrow();
+    await expect(f.read()).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'NOT_FOUND',
+      details: { reason: 'MANIFEST_MISSING' },
+    });
     f.put(path.join(root, 'package.json'), 'TEST invalid JSON');
-    await expect(f.read()).rejects.toThrow();
+    await expect(f.read()).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      details: { reason: 'MANIFEST_INVALID_JSON' },
+    });
   });
   it.each(['root', 'manifest'] as const)(
     'refuses a visible %s symlink/junction',
@@ -124,12 +169,65 @@ describe('runner input: guarded current filesystem, scan and hash', () => {
       const file = target === 'root' ? root : path.join(root, 'package.json');
       const before = f.stats.get(key(file))!;
       f.stats.set(key(file), { ...before, isSymbolicLink: () => true });
-      await expect(f.read()).rejects.toThrow();
+      await expect(f.read()).rejects.toMatchObject(
+        target === 'root'
+          ? {
+              code: 'CONFLICT',
+              details: { reason: 'PROJECT_SYMLINK_REPLACED' },
+            }
+          : { code: 'CONFLICT', details: { reason: 'CONFIG_UNSUPPORTED' } },
+      );
       expect(f.events).not.toContain(
         `read:${key(path.join(root, 'package.json'))}`,
       );
     },
   );
+  it.each([false, true])(
+    'reports PROJECT_SYMLINK_REPLACED when PathGuard resolves a scanned symlinked root (targetInScan=%s)',
+    async (targetInScan) => {
+      const f = setup();
+      f.directory('D:\\TEST\\other');
+      f.realpaths.set(key(root), 'D:\\TEST\\other');
+      f.stats.set(key(root), {
+        ...f.stats.get(key(root))!,
+        isSymbolicLink: () => true,
+      });
+      if (targetInScan) {
+        f.scan.projects.push({
+          ...f.scan.projects[0],
+          path: 'D:\\TEST\\other',
+        });
+      }
+      await expect(f.read()).rejects.toMatchObject({
+        code: 'CONFLICT',
+        details: { reason: 'PROJECT_SYMLINK_REPLACED' },
+      });
+      expect(f.events).not.toContain(
+        `read:${key(path.join(root, 'package.json'))}`,
+      );
+    },
+  );
+  it('keeps INPUT_CHANGED for non-symlink realpath redirects or unscanned symlink aliases', async () => {
+    const fNonSymlink = setup();
+    fNonSymlink.directory('D:\\TEST\\other');
+    fNonSymlink.realpaths.set(key(root), 'D:\\TEST\\other');
+    await expect(fNonSymlink.read()).rejects.toMatchObject({
+      code: 'CONFLICT',
+      details: { reason: 'INPUT_CHANGED' },
+    });
+
+    const fAlias = setup();
+    fAlias.directory('D:\\TEST\\alias');
+    fAlias.stats.set(key('D:\\TEST\\alias'), {
+      ...fAlias.stats.get(key('D:\\TEST\\alias'))!,
+      isSymbolicLink: () => true,
+    });
+    fAlias.realpaths.set(key('D:\\TEST\\alias'), root);
+    await expect(fAlias.read('D:\\TEST\\alias')).rejects.toMatchObject({
+      code: 'CONFLICT',
+      details: { reason: 'INPUT_CHANGED' },
+    });
+  });
   it('refuses an outside manifest realpath before opening it', async () => {
     const f = setup();
     const file = path.join(root, 'package.json');
@@ -463,7 +561,7 @@ describe('runner npm 12 policy and shrinkwrap refusal', () => {
         f.put(path.join(root, 'npm-shrinkwrap.json'), '{}');
         if (packageLock) f.put(path.join(root, 'package-lock.json'), '{}');
         const input = await f.read();
-        expect(input.reason).toBe('CONFIG_UNSUPPORTED');
+        expect(input.reason).toBe('SHRINKWRAP_UNSUPPORTED_NPM12');
         expect(input.tool?.version).toBe('12.2.2');
         expect(input.lockFiles).toEqual(
           packageLock
@@ -488,7 +586,7 @@ describe('runner npm 12 policy and shrinkwrap refusal', () => {
             buildRunCommand(input, request);
           } catch (error: unknown) {
             expect(error).toMatchObject({
-              details: { reason: 'CONFIG_UNSUPPORTED' },
+              details: { reason: 'SHRINKWRAP_UNSUPPORTED_NPM12' },
             });
           }
         }
@@ -691,7 +789,7 @@ describe('runner bounded ancestors/workspaces and cancellation', () => {
         ? Promise.reject(new Error('TEST guard IO failure'))
         : Promise.resolve(path.resolve(value)),
     );
-    expect((await f.read(request)).reason).toBe('CONFIG_UNSUPPORTED');
+    expect((await f.read(request)).reason).toBe('ANCESTOR_CONFIG_ERROR');
     expect(f.events).not.toContain(`open:${key('D:\\work\\package.json')}`);
   });
   it('recognizes package.json root workspaces and permits root commands', async () => {
@@ -720,6 +818,43 @@ describe('runner bounded ancestors/workspaces and cancellation', () => {
     );
     expect((await f.read()).workspace.kind).toBe('root');
   });
+  it('accepts standalone pnpm-workspace.yaml build settings without packages key', async () => {
+    const f = setup();
+    f.put(path.join(root, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n");
+    f.put(
+      path.join(root, 'pnpm-workspace.yaml'),
+      'onlyBuiltDependencies:\n  - esbuild\nignoredBuiltDependencies:\n  - sharp\n',
+    );
+    const input = await f.read();
+    expect(input.reason).toBeNull();
+    expect(input.workspace).toEqual({ kind: 'standalone', root: null });
+  });
+  it('preserves package.json workspaces when pnpm-workspace.yaml has only build settings', async () => {
+    const f = setup();
+    f.put(
+      path.join(root, 'package.json'),
+      manifest({ workspaces: ['apps/*'] }),
+    );
+    f.put(
+      path.join(root, 'pnpm-workspace.yaml'),
+      'onlyBuiltDependencies:\n  - esbuild\n',
+    );
+    const input = await f.read();
+    expect(input.reason).toBeNull();
+    expect(input.workspace).toEqual({ kind: 'root', root });
+  });
+  it.each([
+    'modules-dir: ../outside\nonlyBuiltDependencies:\n  - esbuild\n',
+    'global: true\n',
+    'managePackageManagerVersions: true\n',
+  ])(
+    'still rejects forbidden keys in standalone pnpm-workspace.yaml without packages: %p',
+    async (yamlText) => {
+      const f = setup();
+      f.put(path.join(root, 'pnpm-workspace.yaml'), yamlText);
+      expect((await f.read()).reason).toBe('CONFIG_UNSUPPORTED');
+    },
+  );
   it('recognizes a matching leaf without redirecting cwd or requiring the ancestor to be scanned', async () => {
     const f = setup();
     f.put(
@@ -789,7 +924,7 @@ describe('runner bounded ancestors/workspaces and cancellation', () => {
           )
         : original(value),
     );
-    expect((await f.read()).reason).toBe('CONFIG_UNSUPPORTED');
+    expect((await f.read()).reason).toBe('ANCESTOR_CONFIG_ERROR');
   });
   it('requires a safe ancestor boundary and refuses an ancestor link', async () => {
     const f = setup();
@@ -801,14 +936,14 @@ describe('runner bounded ancestors/workspaces and cancellation', () => {
         isSymbolicLink: () => true,
       }),
     );
-    expect((await f.read()).reason).toBe('CONFIG_UNSUPPORTED');
+    expect((await f.read()).reason).toBe('ANCESTOR_CONFIG_ERROR');
   });
   it('bounds each ancestor marker at 1MiB and rejects before consuming oversize bytes', async () => {
     const f = setup();
     const marker = 'D:\\TEST\\package.json';
     f.put(marker, '{}');
     f.stats.set(key(marker), fileStat(1024 * 1024 + 1));
-    expect((await f.read()).reason).toBe('CONFIG_UNSUPPORTED');
+    expect((await f.read()).reason).toBe('ANCESTOR_CONFIG_ERROR');
     expect(f.events).not.toContain(`read:${key(marker)}`);
   });
   it('bounds a root manifest at 1MiB, including streaming growth beyond the prechecked size', async () => {
@@ -835,7 +970,7 @@ describe('runner bounded ancestors/workspaces and cancellation', () => {
     ) {
       f.put(path.join(at, 'package.json'), `{${' '.repeat(1024 * 1024 - 2)}}`);
     }
-    expect((await f.read(deep)).reason).toBe('CONFIG_UNSUPPORTED');
+    expect((await f.read(deep)).reason).toBe('ANCESTOR_CONFIG_ERROR');
     const bytesRead =
       f.events.filter((event) => event.startsWith('read:')).length * 65536;
     expect(bytesRead).toBeLessThanOrEqual(8 * 1024 * 1024 + 65536);
@@ -845,7 +980,43 @@ describe('runner bounded ancestors/workspaces and cancellation', () => {
     const deep = `D:\\TEST\\${Array.from({ length: 257 }, () => 'p').join('\\')}`;
     f.put(path.join(deep, 'package.json'), manifest());
     f.scan.projects[0].path = deep;
-    expect((await f.read(deep)).reason).toBe('CONFIG_UNSUPPORTED');
+    expect((await f.read(deep)).reason).toBe('ANCESTOR_CONFIG_ERROR');
+  });
+  it('reports ANCESTOR_CONFIG_ERROR for invalid ancestor config/json and missing scan boundary without masking root CONFIG_UNSUPPORTED or detected manager', async () => {
+    const fBadJson = setup();
+    fBadJson.put(path.join(root, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n");
+    fBadJson.put('D:\\TEST\\package.json', '{invalid');
+    expect(await fBadJson.read()).toMatchObject({
+      reason: 'ANCESTOR_CONFIG_ERROR',
+      manager: 'pnpm',
+    });
+
+    const fBadNpmrc = setup();
+    fBadNpmrc.put(
+      path.join(root, 'pnpm-lock.yaml'),
+      "lockfileVersion: '9.0'\n",
+    );
+    fBadNpmrc.put('D:\\TEST\\.npmrc', 'prefix=C:\\outside');
+    expect(await fBadNpmrc.read()).toMatchObject({
+      reason: 'ANCESTOR_CONFIG_ERROR',
+      manager: 'pnpm',
+    });
+
+    const fNoBoundary = setup();
+    fNoBoundary.put(
+      path.join(root, 'pnpm-lock.yaml'),
+      "lockfileVersion: '9.0'\n",
+    );
+    fNoBoundary.deps.scanRoots = ['E:\\OTHER'];
+    expect(await fNoBoundary.read()).toMatchObject({
+      reason: 'ANCESTOR_CONFIG_ERROR',
+      manager: 'pnpm',
+    });
+
+    const fRootAndAncestor = setup();
+    fRootAndAncestor.put(path.join(root, '.npmrc'), 'prefix=C:\\outside');
+    fRootAndAncestor.put('D:\\TEST\\package.json', '{invalid');
+    expect((await fRootAndAncestor.read()).reason).toBe('CONFIG_UNSUPPORTED');
   });
   it('accepts exactly 1MiB root manifest data', async () => {
     const f = setup();

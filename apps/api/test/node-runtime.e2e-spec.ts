@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import request from 'supertest';
 import type { App } from 'supertest/types';
 import { AppModule } from '@/app.module';
@@ -24,6 +25,7 @@ import type {
   INodeRuntimeOverview,
   IProjectNodeRuntimeDetail,
 } from '@/node-runtime/interfaces/node-runtime.types';
+import type { IScanJob, IScanStart } from '@/scanner/interfaces/scanner.types';
 import { DRIVE_DETECTOR } from '@/platform/interfaces/drive-detector.interface';
 import { createTestAppPaths } from './create-test-app-paths';
 
@@ -145,6 +147,7 @@ describe('NodeRuntimeModule (e2e)', () => {
 
     expect(res.headers['cache-control']).toBe('no-store');
     expect(body.data?.scanId).toBeNull();
+    expect(body.data?.skippedDriftedCount).toBe(0);
     expect(body.data?.projects).toEqual([]);
     expect(body.data?.installedVersions).toEqual(['24.19.0', '18.20.4']);
     expect(probeRunnerMock).toHaveBeenCalledTimes(3);
@@ -165,10 +168,15 @@ describe('NodeRuntimeModule (e2e)', () => {
       .query({ path: outsideDir })
       .expect(403);
 
-    await request(app.getHttpServer())
+    const missingRes = await request(app.getHttpServer())
       .get('/api/v1/node-runtime/project')
       .query({ path: join(allowedRoot, 'does-not-exist') })
       .expect(404);
+    expect(missingRes.body).toMatchObject({
+      statusCode: 404,
+      code: 'NOT_FOUND',
+      details: { reason: 'PROJECT_DIR_MISSING' },
+    });
 
     const res = await request(app.getHttpServer())
       .get('/api/v1/node-runtime/project')
@@ -178,6 +186,7 @@ describe('NodeRuntimeModule (e2e)', () => {
 
     expect(res.headers['cache-control']).toBe('no-store');
     expect(body.data?.project.name).toBe('demo-app');
+    expect(body.data?.project.manifestState).toBe('ok');
     expect(body.data?.project.requirements.map((item) => item.source)).toEqual([
       '.nvmrc',
       'package.json#engines.node',
@@ -198,6 +207,7 @@ describe('NodeRuntimeModule (e2e)', () => {
 
     expect(body.data?.activeNodeVersion).toBe(process.versions.node);
     expect(body.data?.scanId).toBeNull();
+    expect(body.data?.skippedDriftedCount).toBe(0);
     expect(body.data?.projects).toEqual([]);
     expect(body.data?.installedVersions).toEqual([]);
     expect(body.data?.managers).toEqual([
@@ -223,5 +233,89 @@ describe('NodeRuntimeModule (e2e)', () => {
         installedVersions: [],
       },
     ]);
+  });
+
+  it('surfaces skippedDriftedCount and manifestState across overview and project detail after filesystem drift', async () => {
+    const goneProjectDir = join(allowedRoot, 'drift-gone-app');
+    const corruptProjectDir = join(allowedRoot, 'drift-corrupt-app');
+    const noManifestDir = join(allowedRoot, 'no-manifest-app');
+    mkdirSync(goneProjectDir, { recursive: true });
+    mkdirSync(corruptProjectDir, { recursive: true });
+    mkdirSync(noManifestDir, { recursive: true });
+
+    writeFileSync(
+      join(goneProjectDir, 'package.json'),
+      JSON.stringify({ name: 'drift-gone-app' }),
+      'utf8',
+    );
+    writeFileSync(
+      join(corruptProjectDir, 'package.json'),
+      JSON.stringify({ name: 'drift-corrupt-app' }),
+      'utf8',
+    );
+    writeFileSync(join(noManifestDir, '.nvmrc'), '18.20.4\n', 'utf8');
+
+    const startRes = await request(app.getHttpServer())
+      .post('/api/v1/scans')
+      .expect(202);
+    const scanId = (startRes.body as IApiResponse<IScanStart>).data!.scanId;
+
+    const deadline = Date.now() + 5000;
+    let status: IScanJob['status'] = 'running';
+    while (Date.now() < deadline && status === 'running') {
+      const pollRes = await request(app.getHttpServer())
+        .get(`/api/v1/scans/${scanId}`)
+        .expect(200);
+      status = (pollRes.body as IApiResponse<IScanJob>).data!.status;
+      if (status === 'running') await delay(10);
+    }
+    expect(status).toBe('completed');
+
+    // Simulate post-scan drift: remove one project dir and corrupt another's package.json.
+    rmSync(goneProjectDir, { recursive: true, force: true });
+    writeFileSync(
+      join(corruptProjectDir, 'package.json'),
+      '{invalid-json',
+      'utf8',
+    );
+
+    const overviewRes = await request(app.getHttpServer())
+      .get('/api/v1/node-runtime')
+      .expect(200);
+    const overview = (overviewRes.body as IApiResponse<INodeRuntimeOverview>)
+      .data!;
+
+    expect(overview.scanId).toBe(scanId);
+    expect(overview.skippedDriftedCount).toBe(1);
+    expect(
+      overview.projects.map((p) => ({
+        name: p.name,
+        manifestState: p.manifestState,
+      })),
+    ).toEqual(
+      expect.arrayContaining([
+        { name: 'demo-app', manifestState: 'ok' },
+        { name: 'drift-corrupt-app', manifestState: 'invalid_manifest' },
+      ]),
+    );
+
+    const noManifestRes = await request(app.getHttpServer())
+      .get('/api/v1/node-runtime/project')
+      .query({ path: noManifestDir })
+      .expect(200);
+    const noManifestBody =
+      noManifestRes.body as IApiResponse<IProjectNodeRuntimeDetail>;
+    expect(noManifestBody.data?.project.manifestState).toBe('missing_manifest');
+    expect(noManifestBody.data?.project.effectiveRequirement?.source).toBe(
+      '.nvmrc',
+    );
+
+    const corruptRes = await request(app.getHttpServer())
+      .get('/api/v1/node-runtime/project')
+      .query({ path: corruptProjectDir })
+      .expect(200);
+    const corruptBody =
+      corruptRes.body as IApiResponse<IProjectNodeRuntimeDetail>;
+    expect(corruptBody.data?.project.manifestState).toBe('invalid_manifest');
   });
 });
