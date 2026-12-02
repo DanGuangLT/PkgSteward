@@ -145,6 +145,11 @@ test("error messages depend on where the failure happened", () => {
   assert.equal(key("BACKEND_UNAVAILABLE"), "errors.backendUnavailable")
   assert.equal(key("INVALID_RESPONSE"), "errors.invalidResponse")
   assert.equal(key("INTERNAL_SERVER_ERROR", undefined, reviewing), "errors.internal")
+  assert.equal(key("PROJECT_DIR_MISSING"), "errors.projectDirMissing")
+  assert.equal(key("MANIFEST_MISSING"), "errors.manifestMissing")
+  assert.equal(key("MANIFEST_INVALID_JSON"), "errors.manifestInvalidJson")
+  assert.equal(key("MANIFEST_UNREADABLE"), "errors.manifestUnreadable")
+  assert.equal(key("PROJECT_SYMLINK_REPLACED"), "errors.projectSymlinkReplaced")
   assert.equal(key("TEST_NEW_CODE"), "errors.generic")
 })
 

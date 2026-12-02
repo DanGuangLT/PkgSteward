@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { shouldShowNpm12TrustNotice } from "@/lib/api/error-reason"
 import type { ConsoleShell, RunnerContext } from "@/lib/api/types"
 import { runnerUsesPackage } from "@/lib/npm-runner/runner-display"
 import { CONSOLE_SHELLS, normalizeConsoleShell, type RunnerSelection } from "@/lib/npm-runner/runner-policy"
@@ -188,6 +189,7 @@ export function NpmRunnerForm({ context, selection, blockedReason, shellDisabled
         className="space-y-1.5 rounded-md border border-warning/40 bg-warning-soft px-3.5 py-2.5 text-caption font-medium text-warning"
       >
         <p><AlertTriangleIcon aria-hidden="true" className="mr-1.5 inline size-4" />{t("trust.projectCode")}</p>
+        {shouldShowNpm12TrustNotice(context) ? <p>{t("trust.npm12Scripts")}</p> : null}
         <p>{t("trust.noRollback")}</p>
       </div>
 

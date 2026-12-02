@@ -77,7 +77,7 @@ export function ProjectManagerPanel({ path }: { path: string }) {
   const busy = state.phase !== "idle" || state.startUnknown || state.cancelPending || cleanupPending
   const otherRunning = state.otherJob !== null && (pmJobSettling(state.otherJob) || pmCleanupPending(state.otherJob))
   const readFailure = pmReadFailure(state)
-  const blocker = context?.reason ?? context?.pinReason ?? (context?.devEnginesPresent ? "CONFIG_UNSUPPORTED" : null)
+  const blocker = context?.reason ?? context?.pinReason ?? (context?.devEnginesPresent ? "DEV_ENGINES_NOT_MANAGED" : null)
   const blocked = busy || otherRunning || !context || blocker !== null
   const pendingKind = state.phase === "starting" || state.phase === "tracking" ? state.activity?.kind : undefined
   const previewPending = pendingKind === "preview" && state.form.preview === null
