@@ -62,6 +62,33 @@ export interface ScanResult extends ScanStart {
   orphanNodeModules: OrphanNodeModules[]
 }
 
+export type ScanDriftStatus =
+  | "missing_dir"
+  | "missing_manifest"
+  | "invalid_manifest"
+  | "changed_type"
+  | "inaccessible"
+
+export interface ScanDriftedItem {
+  path: string
+  status: ScanDriftStatus
+}
+
+export interface ScanRefreshProjectResult {
+  path: string
+  status: "unchanged" | "updated" | "removed" | "inaccessible"
+  driftReason: ScanDriftStatus | null
+  project: ScannedProject | null
+  scanId: string
+}
+
+export interface ScanVerifyResult {
+  scanId: string
+  verifiedAt: string
+  checkedCount: number
+  drifted: ScanDriftedItem[]
+}
+
 export type DiskStatus = "running" | "completed" | "cancelled" | "timed_out" | "failed"
 export type DiskView = "directory" | "packages"
 export type DiskStop = "cancelled" | "row_limit" | "identity_limit" | "numeric_limit" | null

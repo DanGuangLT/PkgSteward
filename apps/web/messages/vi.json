@@ -470,12 +470,45 @@
       "generic": "Đã xảy ra lỗi. Vui lòng thử lại.",
       "pollFailed": "Chưa kiểm tra được tiến độ quét. Thử kiểm tra lại hoặc huỷ quét.",
       "backendHint": "Hãy bảo đảm backend PkgSteward đang chạy, rồi tải lại trang."
+    },
+    "drift": {
+      "title": "{formattedCount} dự án không còn khớp với lần quét gần nhất",
+      "description": "Một số thư mục dự án hoặc tệp package.json đã thay đổi, bị xoá hoặc không còn hợp lệ trên đĩa.",
+      "morePaths": "Và {formattedCount} đường dẫn khác…",
+      "rescanNow": "Quét lại ngay",
+      "statuses": {
+        "missing_dir": "Thiếu thư mục",
+        "missing_manifest": "Thiếu package.json",
+        "invalid_manifest": "package.json không hợp lệ",
+        "changed_type": "Đã bị thay bằng liên kết",
+        "inaccessible": "Không đọc được"
+      }
     }
   },
   "projectDetail": {
     "title": "Chi tiết dự án",
     "back": "Về danh sách dự án",
     "missingPath": "Chọn một dự án từ danh sách để xem chi tiết. Đường dẫn phải có đúng một giá trị.",
+    "drift": {
+      "title": "Dự án đã thay đổi hoặc không còn trên đĩa",
+      "pathLabel": "Đường dẫn dự án",
+      "scannedAt": "Lần quét gần nhất",
+      "actions": {
+        "refreshProject": "Kiểm tra lại dự án này",
+        "refreshingProject": "Đang kiểm tra lại…",
+        "rescanMachine": "Quét toàn máy lại",
+        "rescanningMachine": "Đang bắt đầu quét…",
+        "backToList": "Về danh sách dự án"
+      },
+      "results": {
+        "unchanged": "Dự án vẫn còn trên đĩa và chưa thay đổi. Đang làm mới trang…",
+        "updated": "Đã cập nhật lại thông tin dự án từ đĩa. Đang làm mới trang…",
+        "removed": "Dự án không còn hợp lệ hoặc đã bị xoá nên đã được gỡ khỏi bộ nhớ quét.",
+        "inaccessible": "Không thể truy cập hoặc xác minh dự án trên đĩa tại thời điểm này.",
+        "error": "Chưa kiểm tra lại được dự án. Hãy thử lại hoặc quét toàn máy.",
+        "rescanError": "Không bắt đầu được lượt quét mới. Kiểm tra backend rồi thử lại."
+      }
+    },
     "tabs": {
       "label": "Các mục chi tiết dự án",
       "overview": "Tổng quan",

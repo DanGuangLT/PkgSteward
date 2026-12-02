@@ -470,10 +470,43 @@
       "generic": "Something went wrong. Please try again.",
       "pollFailed": "Couldn't check scan progress. Retry the check or cancel the scan.",
       "backendHint": "Make sure the PkgSteward backend is running, then reload this page."
+    },
+    "drift": {
+      "title": "{count, plural, one {{formattedCount} project no longer matches the latest scan} other {{formattedCount} projects no longer match the latest scan}}",
+      "description": "Some project folders or package.json files changed, were deleted, or became invalid on disk.",
+      "morePaths": "{count, plural, one {And {formattedCount} more path…} other {And {formattedCount} more paths…}}",
+      "rescanNow": "Rescan now",
+      "statuses": {
+        "missing_dir": "Missing folder",
+        "missing_manifest": "Missing package.json",
+        "invalid_manifest": "Invalid package.json",
+        "changed_type": "Replaced with link",
+        "inaccessible": "Inaccessible"
+      }
     }
   },
   "projectDetail": {
     "title": "Project details", "back": "Back to projects", "missingPath": "Choose a project from the list to view its details. The path must have exactly one value.",
+    "drift": {
+      "title": "Project changed or missing on disk",
+      "pathLabel": "Project path",
+      "scannedAt": "Latest scan",
+      "actions": {
+        "refreshProject": "Re-check this project",
+        "refreshingProject": "Re-checking…",
+        "rescanMachine": "Rescan machine",
+        "rescanningMachine": "Starting rescan…",
+        "backToList": "Back to projects"
+      },
+      "results": {
+        "unchanged": "Project is still on disk and unchanged. Refreshing page…",
+        "updated": "Project metadata was updated from disk. Refreshing page…",
+        "removed": "This project is no longer valid or was deleted, so it was removed from the scan cache.",
+        "inaccessible": "Could not access or verify this project on disk right now.",
+        "error": "Could not re-check the project. Try again or rescan the machine.",
+        "rescanError": "Could not start a new scan. Check the backend and try again."
+      }
+    },
     "tabs": {
       "label": "Project detail sections",
       "overview": "Overview",

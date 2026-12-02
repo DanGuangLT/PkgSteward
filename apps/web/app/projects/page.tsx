@@ -35,6 +35,7 @@ export default async function ProjectPage({ searchParams }: {
   let contextError: string | null = null
   let scannedProject: ScannedProject | null = null
   let activeDiskJob: DiskUsageActiveJob | null = null
+  let scanFinishedAt: string | null = null
   if (path !== null) {
     const [detailResult, contextResult, scanResult, diskResult] = await Promise.allSettled([
       getProjectDetail(path),
@@ -55,6 +56,7 @@ export default async function ProjectPage({ searchParams }: {
       contextError = runnerError(cause).code
     }
     if (scanResult.status === "fulfilled" && scanResult.value) {
+      scanFinishedAt = scanResult.value.finishedAt ?? null
       scannedProject = scanResult.value.projects.find((item) => item.path === path)
         ?? (detail ? scanResult.value.projects.find((item) => item.path === detail?.requestPath) ?? null : null)
     }
@@ -79,6 +81,8 @@ export default async function ProjectPage({ searchParams }: {
           contextError={contextError}
           scannedProject={scannedProject}
           activeDiskJob={activeDiskJob}
+          scanFinishedAt={scanFinishedAt}
+          backHref={backTarget.href}
         />
       ) : (
         <div className="rounded-md border border-border bg-card p-4 text-body-sm">
