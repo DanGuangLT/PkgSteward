@@ -3,7 +3,7 @@
 import { useTranslations } from "next-intl"
 
 import { SettingsWorkspace } from "@/components/features/settings/settings-workspace"
-import { useSettings } from "@/components/settings/settings-provider"
+import { useSettingsModal } from "@/components/settings/settings-provider"
 import {
   Dialog,
   DialogContent,
@@ -20,7 +20,7 @@ function isTargetInsideNestedAlertDialog(target: EventTarget | null): boolean {
 
 export function SettingsWindowModal() {
   const t = useTranslations("settings")
-  const { settingsOpen, setSettingsOpen, closeSettings } = useSettings()
+  const { settingsOpen, setSettingsOpen, closeSettings } = useSettingsModal()
 
   return (
     <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>

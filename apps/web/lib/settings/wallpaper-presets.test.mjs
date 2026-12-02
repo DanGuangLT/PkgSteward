@@ -4,6 +4,7 @@ import {
   inferMediaKindFromUrl,
   normalizeWallpaperMediaUrl,
   resolveActiveWallpaper,
+  resolvedWallpaperEquals,
   resolveWallpaperMediaSource,
 } from "./wallpaper-presets.ts"
 
@@ -220,4 +221,75 @@ test("resolveActiveWallpaper prioritizes enabled external web-sandbox wallpaper 
     assert.equal(res.kind, "sandbox-html")
     assert.equal(res.sourcePluginId, "cyber-rain")
   }
+})
+
+test("resolveActiveWallpaper defaults blurPx to 0 when omitted across image/video/canvas/external plugins while preserving explicit blurPx", () => {
+  const imageSnap = makeSnapshot()
+  imageSnap.document.plugins.entries["wallpaper-engine"] = {
+    enabled: true,
+    source: "builtin",
+    config: { mode: "image", mediaSource: "local", mediaAsset: "assets/bg.png" },
+  }
+  const imageRes = resolveActiveWallpaper(imageSnap)
+  assert.equal(imageRes.active, true)
+  if (imageRes.active) assert.equal(imageRes.blurPx, 0)
+
+  const videoSnap = makeSnapshot()
+  videoSnap.document.plugins.entries["wallpaper-engine"] = {
+    enabled: true,
+    source: "builtin",
+    config: { mode: "video", mediaSource: "url", mediaUrl: "https://cdn.example.com/loop.mp4" },
+  }
+  const videoRes = resolveActiveWallpaper(videoSnap)
+  assert.equal(videoRes.active, true)
+  if (videoRes.active) assert.equal(videoRes.blurPx, 0)
+
+  const canvasSnap = makeSnapshot()
+  canvasSnap.document.plugins.entries["wallpaper-engine"] = {
+    enabled: true,
+    source: "builtin",
+    config: { mode: "waves" },
+  }
+  const canvasRes = resolveActiveWallpaper(canvasSnap)
+  assert.equal(canvasRes.active, true)
+  if (canvasRes.active) assert.equal(canvasRes.blurPx, 0)
+
+  const explicitSnap = makeSnapshot()
+  explicitSnap.document.plugins.entries["wallpaper-engine"] = {
+    enabled: true,
+    source: "builtin",
+    config: { mode: "image", mediaSource: "local", mediaAsset: "assets/bg.png", blurPx: 12 },
+  }
+  const explicitRes = resolveActiveWallpaper(explicitSnap)
+  assert.equal(explicitRes.active, true)
+  if (explicitRes.active) assert.equal(explicitRes.blurPx, 12)
+})
+
+test("resolvedWallpaperEquals compares active/inactive state, scalar fields, and pluginConfig entries", () => {
+  assert.equal(resolvedWallpaperEquals({ active: false }, { active: false }), true)
+
+  const snapA = makeSnapshot()
+  snapA.document.plugins.entries["wallpaper-engine"].config = {
+    mode: "aurora",
+    blurPx: 0,
+    dimOpacity: 20,
+    surfaceOpacity: 86,
+    speed: 100,
+    pauseWhenHidden: true,
+  }
+  const a = resolveActiveWallpaper(snapA)
+  const b = resolveActiveWallpaper(snapA)
+  assert.equal(resolvedWallpaperEquals(a, b), true)
+  assert.equal(resolvedWallpaperEquals(a, { active: false }), false)
+
+  const snapChanged = makeSnapshot()
+  snapChanged.document.plugins.entries["wallpaper-engine"].config = {
+    mode: "aurora",
+    blurPx: 4,
+    dimOpacity: 20,
+    surfaceOpacity: 86,
+    speed: 100,
+    pauseWhenHidden: true,
+  }
+  assert.equal(resolvedWallpaperEquals(a, resolveActiveWallpaper(snapChanged)), false)
 })

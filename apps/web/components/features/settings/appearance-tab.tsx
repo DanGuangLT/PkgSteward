@@ -18,7 +18,7 @@ import {
   TypeIcon,
   UploadIcon,
 } from "lucide-react"
-import { useRef, useState } from "react"
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { CSSProperties } from "react"
 import { toast } from "sonner"
 import { useTranslations } from "next-intl"
@@ -78,6 +78,7 @@ import {
   BUILTIN_WALLPAPER_ANIMATION_MODES,
   BUILTIN_WALLPAPER_MODES,
   type BuiltinWallpaperMode,
+  DEFAULT_WALLPAPER_BLUR_PX,
   DEFAULT_WALLPAPER_PLUGIN_ID,
   inferMediaKindFromAsset,
   inferMediaKindFromUrl,
@@ -108,7 +109,7 @@ import type {
 } from "@/lib/settings/types"
 import { cn } from "@/lib/utils"
 
-function CustomWallpaperMediaPanel({
+const CustomWallpaperMediaPanel = memo(function CustomWallpaperMediaPanel({
   wpConfig,
   activeMode,
   busy,
@@ -315,7 +316,7 @@ function CustomWallpaperMediaPanel({
       )}
     </div>
   )
-}
+})
 
 type WallpaperTuningPayload = {
   blurPx: number
@@ -325,7 +326,7 @@ type WallpaperTuningPayload = {
   pauseWhenHidden: boolean
 }
 
-function WallpaperTuningForm({
+const WallpaperTuningForm = memo(function WallpaperTuningForm({
   wpConfig,
   onSave,
   onFlush,
@@ -337,7 +338,12 @@ function WallpaperTuningForm({
   const t = useTranslations("settings.appearance")
   const tVal = useTranslations("settings.validation")
 
-  const savedBlur = parseIntInBounds(String(wpConfig.blurPx ?? 8), 0, 32, 8)
+  const savedBlur = parseIntInBounds(
+    String(wpConfig.blurPx ?? DEFAULT_WALLPAPER_BLUR_PX),
+    0,
+    32,
+    DEFAULT_WALLPAPER_BLUR_PX
+  )
   const savedDim = parseIntInBounds(String(wpConfig.dimOpacity ?? 30), 0, 85, 30)
   const savedSurface = parseIntInBounds(String(wpConfig.surfaceOpacity ?? 86), 45, 100, 86)
   const savedSpeed = parseIntInBounds(String(wpConfig.speed ?? 100), 25, 250, 100)
@@ -413,7 +419,7 @@ function WallpaperTuningForm({
               setBlurDraft(raw)
               const parsed = Number(raw.trim())
               if (Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= 32) {
-                onSave(buildCurrentTuning({ blurPx: parsed }), { debounceMs: 200 })
+                onSave(buildCurrentTuning({ blurPx: parsed }), { debounceMs: 250 })
               }
             }}
             onBlur={() => {
@@ -443,7 +449,7 @@ function WallpaperTuningForm({
               setDimDraft(raw)
               const parsed = Number(raw.trim())
               if (Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= 85) {
-                onSave(buildCurrentTuning({ dimOpacity: parsed }), { debounceMs: 200 })
+                onSave(buildCurrentTuning({ dimOpacity: parsed }), { debounceMs: 250 })
               }
             }}
             onBlur={() => {
@@ -473,7 +479,7 @@ function WallpaperTuningForm({
               setSurfaceDraft(raw)
               const parsed = Number(raw.trim())
               if (Number.isSafeInteger(parsed) && parsed >= 45 && parsed <= 100) {
-                onSave(buildCurrentTuning({ surfaceOpacity: parsed }), { debounceMs: 200 })
+                onSave(buildCurrentTuning({ surfaceOpacity: parsed }), { debounceMs: 250 })
               }
             }}
             onBlur={() => {
@@ -503,7 +509,7 @@ function WallpaperTuningForm({
               setSpeedDraft(raw)
               const parsed = Number(raw.trim())
               if (Number.isSafeInteger(parsed) && parsed >= 25 && parsed <= 250) {
-                onSave(buildCurrentTuning({ speed: parsed }), { debounceMs: 200 })
+                onSave(buildCurrentTuning({ speed: parsed }), { debounceMs: 250 })
               }
             }}
             onBlur={() => {
@@ -530,6 +536,21 @@ function WallpaperTuningForm({
       </div>
     </form>
   )
+})
+
+const RANGE_COMMIT_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+])
+
+function isRangeCommitKey(key: string): boolean {
+  return RANGE_COMMIT_KEYS.has(key)
 }
 
 function rangeProgressStyle(value: number, min: number, max: number): CSSProperties {
@@ -543,7 +564,7 @@ function parseIntInBounds(raw: string, min: number, max: number, fallback: numbe
   return parsed
 }
 
-function SurfaceMaterialCard({
+const SurfaceMaterialCard = memo(function SurfaceMaterialCard({
   appearance,
   advancedMode,
   onPatchAppearance,
@@ -558,15 +579,29 @@ function SurfaceMaterialCard({
   const tVal = useTranslations("settings.validation")
 
   const isSolid = appearance.surfaceStyle === "solid"
+  const propSig = `${appearance.surfaceStyle}|${appearance.surfaceOpacity}|${appearance.surfaceBlurPx}|${appearance.surfaceSaturation}`
   const [focusedField, setFocusedField] = useState<"opacity" | "blur" | "saturation" | null>(null)
   const [opacityDraft, setOpacityDraft] = useState(String(appearance.surfaceOpacity))
   const [blurDraft, setBlurDraft] = useState(String(appearance.surfaceBlurPx))
   const [saturationDraft, setSaturationDraft] = useState(String(appearance.surfaceSaturation))
+  const [dragState, setDragState] = useState<{
+    sig: string
+    opacity?: number
+    blur?: number
+    saturation?: number
+  } | null>(null)
 
-  const opacityInput = focusedField === "opacity" ? opacityDraft : String(appearance.surfaceOpacity)
-  const blurInput = focusedField === "blur" ? blurDraft : String(appearance.surfaceBlurPx)
+  const activeDrag = dragState && dragState.sig === propSig ? dragState : null
+  const opacityInput =
+    focusedField === "opacity"
+      ? opacityDraft
+      : String(activeDrag?.opacity ?? appearance.surfaceOpacity)
+  const blurInput =
+    focusedField === "blur" ? blurDraft : String(activeDrag?.blur ?? appearance.surfaceBlurPx)
   const saturationInput =
-    focusedField === "saturation" ? saturationDraft : String(appearance.surfaceSaturation)
+    focusedField === "saturation"
+      ? saturationDraft
+      : String(activeDrag?.saturation ?? appearance.surfaceSaturation)
 
   const opacityNum = parseIntInBounds(
     opacityInput,
@@ -610,12 +645,18 @@ function SurfaceMaterialCard({
   const handleAdvancedSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     if (isSolid || hasErrors) return
+    setDragState(null)
     onPatchAppearance({
       surfaceOpacity: Number(opacityInput.trim()),
       surfaceBlurPx: Number(blurInput.trim()),
       surfaceSaturation: Number(saturationInput.trim()),
       surfaceSpecularBorder: appearance.surfaceSpecularBorder,
     })
+    onFlushPreferences()
+  }
+
+  const commitDrag = () => {
+    setDragState(null)
     onFlushPreferences()
   }
 
@@ -628,7 +669,7 @@ function SurfaceMaterialCard({
             <CardTitle>{t("surfaceSectionTitle")}</CardTitle>
           </div>
           <Badge variant={isSolid ? "secondary" : "success"}>
-            {t(`surfaceStyles.${appearance.surfaceStyle}`)} · {appearance.surfaceOpacity}%
+            {t(`surfaceStyles.${appearance.surfaceStyle}`)} · {opacityNum}%
           </Badge>
         </div>
         <CardDescription>{t("surfaceSectionDescription")}</CardDescription>
@@ -645,6 +686,7 @@ function SurfaceMaterialCard({
                 aria-pressed={selected}
                 onClick={() => {
                   setFocusedField(null)
+                  setDragState(null)
                   onPatchAppearance({
                     surfaceStyle: style,
                     ...preset,
@@ -708,25 +750,17 @@ function SurfaceMaterialCard({
               onChange={(e) => {
                 const next = Number(e.target.value)
                 setOpacityDraft(String(next))
-                onPatchAppearance({ surfaceOpacity: next }, { debounceMs: 120 })
+                setDragState({ ...activeDrag, sig: propSig, opacity: next })
+                onPatchAppearance({ surfaceOpacity: next }, { debounceMs: 300, deferReactState: true })
               }}
-              onPointerUp={() => onFlushPreferences()}
-              onTouchEnd={() => onFlushPreferences()}
+              onPointerUp={commitDrag}
+              onTouchEnd={commitDrag}
               onKeyUp={(e) => {
-                if (
-                  e.key === "ArrowLeft" ||
-                  e.key === "ArrowRight" ||
-                  e.key === "ArrowUp" ||
-                  e.key === "ArrowDown" ||
-                  e.key === "Home" ||
-                  e.key === "End" ||
-                  e.key === "PageUp" ||
-                  e.key === "PageDown"
-                ) {
-                  onFlushPreferences()
+                if (isRangeCommitKey(e.key)) {
+                  commitDrag()
                 }
               }}
-              onBlur={() => onFlushPreferences()}
+              onBlur={commitDrag}
             />
             <div className="flex items-center justify-between text-caption text-muted-foreground">
               <span>{t("surfaceOpacityMinLabel")}</span>
@@ -769,7 +803,7 @@ function SurfaceMaterialCard({
                   disabled={isSolid}
                   value={opacityInput}
                   onFocus={() => {
-                    setOpacityDraft(String(appearance.surfaceOpacity))
+                    setOpacityDraft(String(opacityNum))
                     setFocusedField("opacity")
                   }}
                   onChange={(e) => {
@@ -781,12 +815,15 @@ function SurfaceMaterialCard({
                       parsed >= SURFACE_OPACITY_BOUNDS.min &&
                       parsed <= SURFACE_OPACITY_BOUNDS.max
                     ) {
-                      onPatchAppearance({ surfaceOpacity: parsed }, { debounceMs: 200 })
+                      onPatchAppearance(
+                        { surfaceOpacity: parsed },
+                        { debounceMs: 250, deferReactState: true }
+                      )
                     }
                   }}
                   onBlur={() => {
                     setFocusedField(null)
-                    onFlushPreferences()
+                    commitDrag()
                   }}
                   error={glassErrors.surfaceOpacity ? tVal(glassErrors.surfaceOpacity) : null}
                 />
@@ -805,7 +842,7 @@ function SurfaceMaterialCard({
                   disabled={isSolid}
                   value={blurInput}
                   onFocus={() => {
-                    setBlurDraft(String(appearance.surfaceBlurPx))
+                    setBlurDraft(String(blurNum))
                     setFocusedField("blur")
                   }}
                   onChange={(e) => {
@@ -817,12 +854,15 @@ function SurfaceMaterialCard({
                       parsed >= SURFACE_BLUR_BOUNDS.min &&
                       parsed <= SURFACE_BLUR_BOUNDS.max
                     ) {
-                      onPatchAppearance({ surfaceBlurPx: parsed }, { debounceMs: 200 })
+                      onPatchAppearance(
+                        { surfaceBlurPx: parsed },
+                        { debounceMs: 250, deferReactState: true }
+                      )
                     }
                   }}
                   onBlur={() => {
                     setFocusedField(null)
-                    onFlushPreferences()
+                    commitDrag()
                   }}
                   error={glassErrors.surfaceBlurPx ? tVal(glassErrors.surfaceBlurPx) : null}
                 />
@@ -839,12 +879,20 @@ function SurfaceMaterialCard({
                   onChange={(e) => {
                     const next = Number(e.target.value)
                     setBlurDraft(String(next))
-                    onPatchAppearance({ surfaceBlurPx: next }, { debounceMs: 120 })
+                    setDragState({ ...activeDrag, sig: propSig, blur: next })
+                    onPatchAppearance(
+                      { surfaceBlurPx: next },
+                      { debounceMs: 300, deferReactState: true }
+                    )
                   }}
-                  onPointerUp={() => onFlushPreferences()}
-                  onTouchEnd={() => onFlushPreferences()}
-                  onKeyUp={() => onFlushPreferences()}
-                  onBlur={() => onFlushPreferences()}
+                  onPointerUp={commitDrag}
+                  onTouchEnd={commitDrag}
+                  onKeyUp={(e) => {
+                    if (isRangeCommitKey(e.key)) {
+                      commitDrag()
+                    }
+                  }}
+                  onBlur={commitDrag}
                 />
               </div>
 
@@ -861,7 +909,7 @@ function SurfaceMaterialCard({
                   disabled={isSolid}
                   value={saturationInput}
                   onFocus={() => {
-                    setSaturationDraft(String(appearance.surfaceSaturation))
+                    setSaturationDraft(String(saturationNum))
                     setFocusedField("saturation")
                   }}
                   onChange={(e) => {
@@ -873,12 +921,15 @@ function SurfaceMaterialCard({
                       parsed >= SURFACE_SATURATION_BOUNDS.min &&
                       parsed <= SURFACE_SATURATION_BOUNDS.max
                     ) {
-                      onPatchAppearance({ surfaceSaturation: parsed }, { debounceMs: 200 })
+                      onPatchAppearance(
+                        { surfaceSaturation: parsed },
+                        { debounceMs: 250, deferReactState: true }
+                      )
                     }
                   }}
                   onBlur={() => {
                     setFocusedField(null)
-                    onFlushPreferences()
+                    commitDrag()
                   }}
                   error={glassErrors.surfaceSaturation ? tVal(glassErrors.surfaceSaturation) : null}
                 />
@@ -899,12 +950,20 @@ function SurfaceMaterialCard({
                   onChange={(e) => {
                     const next = Number(e.target.value)
                     setSaturationDraft(String(next))
-                    onPatchAppearance({ surfaceSaturation: next }, { debounceMs: 120 })
+                    setDragState({ ...activeDrag, sig: propSig, saturation: next })
+                    onPatchAppearance(
+                      { surfaceSaturation: next },
+                      { debounceMs: 300, deferReactState: true }
+                    )
                   }}
-                  onPointerUp={() => onFlushPreferences()}
-                  onTouchEnd={() => onFlushPreferences()}
-                  onKeyUp={() => onFlushPreferences()}
-                  onBlur={() => onFlushPreferences()}
+                  onPointerUp={commitDrag}
+                  onTouchEnd={commitDrag}
+                  onKeyUp={(e) => {
+                    if (isRangeCommitKey(e.key)) {
+                      commitDrag()
+                    }
+                  }}
+                  onBlur={commitDrag}
                 />
               </div>
             </div>
@@ -941,6 +1000,7 @@ function SurfaceMaterialCard({
                 disabled={isSolid}
                 onClick={() => {
                   setFocusedField(null)
+                  setDragState(null)
                   onPatchAppearance({ ...SURFACE_STYLE_PRESETS[appearance.surfaceStyle] })
                 }}
               >
@@ -956,9 +1016,194 @@ function SurfaceMaterialCard({
       </CardContent>
     </Card>
   )
-}
+})
 
-function TextReadabilityCard({
+const CustomTextColorPicker = memo(function CustomTextColorPicker({
+  savedCustomColor,
+  textColorMode,
+  needsDiscreteSync,
+  onSelectColor,
+  onFlushPreferences,
+  onReportHexDraft,
+}: {
+  savedCustomColor: string | null
+  textColorMode: SettingsTextColorMode
+  needsDiscreteSync: boolean
+  onSelectColor: (hex: string, options?: ScheduleUpdateOptions) => void
+  onFlushPreferences: () => void
+  onReportHexDraft: (rawHex: string, hasError: boolean) => void
+}) {
+  const t = useTranslations("settings.appearance")
+  const tVal = useTranslations("settings.validation")
+
+  const savedInput = savedCustomColor ?? DEFAULT_CUSTOM_TEXT_COLOR
+  const propSig = `${textColorMode}|${savedCustomColor ?? ""}`
+
+  const [focusedHex, setFocusedHex] = useState(false)
+  const [hexDraft, setHexDraft] = useState(savedInput)
+  const [liveDragHex, setLiveDragHex] = useState<{ sig: string; hex: string } | null>(null)
+
+  const customColorInput = focusedHex
+    ? hexDraft
+    : liveDragHex && liveDragHex.sig === propSig
+      ? liveDragHex.hex
+      : savedInput
+
+  const pickerHex = normalizeOptionalHexColor(customColorInput) ?? DEFAULT_CUSTOM_TEXT_COLOR
+  const hexError = validateTextReadabilityDraft({
+    textColorMode,
+    textCustomColor: customColorInput,
+    textShadowBlurPx: "0",
+    textShadowOpacity: "0",
+    textOutlineWidthPx: "0",
+  }).textCustomColor
+
+  const colorInputRef = useRef<HTMLInputElement | null>(null)
+  const isDraggingColorRef = useRef(false)
+  const colorRafRef = useRef<number | null>(null)
+  const pendingColorRef = useRef<string | null>(null)
+  const latestRef = useRef({ needsDiscreteSync, onSelectColor, onReportHexDraft, propSig })
+
+  useEffect(() => {
+    latestRef.current = { needsDiscreteSync, onSelectColor, onReportHexDraft, propSig }
+  }, [needsDiscreteSync, onSelectColor, onReportHexDraft, propSig])
+
+  useEffect(() => {
+    const el = colorInputRef.current
+    if (!el || isDraggingColorRef.current) return
+    if (el.value.toLowerCase() !== pickerHex) {
+      el.value = pickerHex
+    }
+  }, [pickerHex])
+
+  useEffect(() => {
+    const el = colorInputRef.current
+    if (!el) return
+    const handleNativeChange = () => {
+      if (colorRafRef.current !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(colorRafRef.current)
+        colorRafRef.current = null
+      }
+      pendingColorRef.current = null
+      isDraggingColorRef.current = false
+      const finalHex = el.value.toLowerCase()
+      setLiveDragHex(null)
+      setHexDraft(finalHex)
+      latestRef.current.onReportHexDraft(finalHex, false)
+      latestRef.current.onSelectColor(finalHex, { debounceMs: 0, deferReactState: false })
+    }
+    el.addEventListener("change", handleNativeChange)
+    return () => {
+      el.removeEventListener("change", handleNativeChange)
+      if (colorRafRef.current !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(colorRafRef.current)
+        colorRafRef.current = null
+      }
+      pendingColorRef.current = null
+    }
+  }, [])
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Label htmlFor="text-custom-hex">{t("textCustomColorLabel")}</Label>
+      <div className="flex flex-wrap items-center gap-2.5">
+        <input
+          ref={colorInputRef}
+          type="color"
+          aria-label={t("textCustomColorLabel")}
+          defaultValue={pickerHex}
+          onChange={(e) => {
+            const nextHex = e.target.value.toLowerCase()
+            isDraggingColorRef.current = true
+            pendingColorRef.current = nextHex
+            onSelectColor(nextHex, {
+              debounceMs: 300,
+              deferReactState: !needsDiscreteSync,
+            })
+            if (typeof window === "undefined") {
+              setHexDraft(nextHex)
+              setLiveDragHex({ sig: propSig, hex: nextHex })
+              onReportHexDraft(nextHex, false)
+              return
+            }
+            if (colorRafRef.current === null) {
+              colorRafRef.current = window.requestAnimationFrame(() => {
+                colorRafRef.current = null
+                const latestHex = pendingColorRef.current
+                pendingColorRef.current = null
+                if (latestHex) {
+                  setHexDraft(latestHex)
+                  setLiveDragHex({
+                    sig: latestRef.current.propSig,
+                    hex: latestHex,
+                  })
+                  latestRef.current.onReportHexDraft(latestHex, false)
+                }
+              })
+            }
+          }}
+          onBlur={() => {
+            if (colorRafRef.current !== null && typeof window !== "undefined") {
+              window.cancelAnimationFrame(colorRafRef.current)
+              colorRafRef.current = null
+            }
+            const latestHex = pendingColorRef.current
+            pendingColorRef.current = null
+            isDraggingColorRef.current = false
+            if (latestHex) {
+              setHexDraft(latestHex)
+              onReportHexDraft(latestHex, false)
+            }
+            setLiveDragHex(null)
+            onFlushPreferences()
+          }}
+          className="h-10 w-14 cursor-pointer rounded-md border border-input bg-background p-1"
+        />
+        <Input
+          id="text-custom-hex"
+          value={customColorInput}
+          onFocus={() => {
+            setHexDraft(customColorInput)
+            setFocusedHex(true)
+          }}
+          onChange={(e) => {
+            const raw = e.target.value
+            setHexDraft(raw)
+            const normalized = normalizeOptionalHexColor(raw)
+            const invalid = textColorMode === "custom" ? normalized === null : raw.trim() !== "" && normalized === null
+            onReportHexDraft(raw, invalid)
+            if (normalized) {
+              setLiveDragHex({ sig: propSig, hex: normalized })
+              onSelectColor(normalized, {
+                debounceMs: 250,
+                deferReactState: !needsDiscreteSync,
+              })
+            }
+          }}
+          onBlur={() => {
+            setFocusedHex(false)
+            setLiveDragHex(null)
+            if (hexError) {
+              onReportHexDraft(savedInput, false)
+            }
+            onFlushPreferences()
+          }}
+          placeholder={DEFAULT_CUSTOM_TEXT_COLOR}
+          aria-invalid={hexError ? true : undefined}
+          className="w-40 font-mono"
+        />
+      </div>
+      <p className="text-caption text-muted-foreground">{t("textCustomColorHint")}</p>
+      {hexError && (
+        <p role="alert" className="text-caption text-destructive">
+          {tVal(hexError)}
+        </p>
+      )}
+    </div>
+  )
+})
+
+const TextReadabilityCard = memo(function TextReadabilityCard({
   appearance,
   advancedMode,
   isWallpaperActive,
@@ -975,25 +1220,37 @@ function TextReadabilityCard({
   const tVal = useTranslations("settings.validation")
 
   const isOff = appearance.textReadabilityMode === "off"
-  const [focusedField, setFocusedField] = useState<"hex" | "blur" | "opacity" | "outline" | null>(
-    null
-  )
-  const [customColorDraft, setCustomColorDraft] = useState(
-    appearance.textCustomColor ?? DEFAULT_CUSTOM_TEXT_COLOR
-  )
+  const canDefer = appearance.textReadabilityMode === "custom"
+  const propSig = `${appearance.textReadabilityMode}|${appearance.textShadowStrength}|${appearance.textShadowBlurPx}|${appearance.textShadowOpacity}|${appearance.textOutlineWidthPx}`
+
+  const [focusedField, setFocusedField] = useState<"blur" | "opacity" | "outline" | null>(null)
   const [blurDraft, setBlurDraft] = useState(String(appearance.textShadowBlurPx))
   const [opacityDraft, setOpacityDraft] = useState(String(appearance.textShadowOpacity))
   const [outlineDraft, setOutlineDraft] = useState(String(appearance.textOutlineWidthPx))
+  const [dragState, setDragState] = useState<{
+    sig: string
+    blur?: number
+    opacity?: number
+    outline?: number
+  } | null>(null)
+  const [hexInvalid, setHexInvalid] = useState(false)
+  const latestHexRef = useRef(appearance.textCustomColor ?? DEFAULT_CUSTOM_TEXT_COLOR)
 
-  const customColorInput =
-    focusedField === "hex"
-      ? customColorDraft
-      : (appearance.textCustomColor ?? DEFAULT_CUSTOM_TEXT_COLOR)
-  const blurInput = focusedField === "blur" ? blurDraft : String(appearance.textShadowBlurPx)
+  useEffect(() => {
+    latestHexRef.current = appearance.textCustomColor ?? DEFAULT_CUSTOM_TEXT_COLOR
+  }, [appearance.textCustomColor])
+
+  const activeDrag = dragState && dragState.sig === propSig ? dragState : null
+  const blurInput =
+    focusedField === "blur" ? blurDraft : String(activeDrag?.blur ?? appearance.textShadowBlurPx)
   const opacityInput =
-    focusedField === "opacity" ? opacityDraft : String(appearance.textShadowOpacity)
+    focusedField === "opacity"
+      ? opacityDraft
+      : String(activeDrag?.opacity ?? appearance.textShadowOpacity)
   const outlineInput =
-    focusedField === "outline" ? outlineDraft : String(appearance.textOutlineWidthPx)
+    focusedField === "outline"
+      ? outlineDraft
+      : String(activeDrag?.outline ?? appearance.textOutlineWidthPx)
 
   const blurNum = parseIntInBounds(
     blurInput,
@@ -1013,16 +1270,45 @@ function TextReadabilityCard({
     TEXT_OUTLINE_WIDTH_BOUNDS.max,
     appearance.textOutlineWidthPx
   )
-  const pickerHex = normalizeOptionalHexColor(customColorInput) ?? DEFAULT_CUSTOM_TEXT_COLOR
 
   const textErrors = validateTextReadabilityDraft({
     textColorMode: appearance.textColorMode,
-    textCustomColor: customColorInput,
+    textCustomColor: appearance.textCustomColor ?? DEFAULT_CUSTOM_TEXT_COLOR,
     textShadowBlurPx: blurInput,
     textShadowOpacity: opacityInput,
     textOutlineWidthPx: outlineInput,
   })
-  const hasErrors = Object.keys(textErrors).length > 0
+  const hasErrors =
+    hexInvalid ||
+    Boolean(textErrors.textShadowBlurPx || textErrors.textShadowOpacity || textErrors.textOutlineWidthPx)
+
+  const needsCustomColorScopeUpgrade =
+    !isWallpaperActive && appearance.textEffectScope === "wallpaper-only"
+  const needsDiscreteSync =
+    appearance.textReadabilityMode !== "custom" ||
+    appearance.textColorMode !== "custom" ||
+    needsCustomColorScopeUpgrade
+
+  const handleSelectCustomColor = useCallback(
+    (nextHex: string, options?: ScheduleUpdateOptions) => {
+      latestHexRef.current = nextHex
+      onPatchAppearance(
+        {
+          textReadabilityMode: "custom",
+          textColorMode: "custom",
+          textCustomColor: nextHex,
+          ...(needsCustomColorScopeUpgrade ? { textEffectScope: "always" } : {}),
+        },
+        options
+      )
+    },
+    [needsCustomColorScopeUpgrade, onPatchAppearance]
+  )
+
+  const handleReportHexDraft = useCallback((rawHex: string, invalid: boolean) => {
+    latestHexRef.current = rawHex
+    setHexInvalid(invalid)
+  }, [])
 
   const scopePatchForColorMode = (
     nextColorMode: SettingsTextColorMode
@@ -1039,7 +1325,9 @@ function TextReadabilityCard({
 
   const handleModeSelect = (mode: SettingsTextReadabilityMode) => {
     setFocusedField(null)
+    setDragState(null)
     if (mode === "auto") {
+      setHexInvalid(false)
       onPatchAppearance({ ...DEFAULT_TEXT_READABILITY_PRESET })
       return
     }
@@ -1053,10 +1341,12 @@ function TextReadabilityCard({
   const handleAdvancedSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     if (isOff || hasErrors) return
+    setDragState(null)
+    const rawHex = latestHexRef.current
     const normalizedColor =
       appearance.textColorMode === "custom"
-        ? (normalizeOptionalHexColor(customColorInput) ?? DEFAULT_CUSTOM_TEXT_COLOR)
-        : normalizeOptionalHexColor(customColorInput)
+        ? (normalizeOptionalHexColor(rawHex) ?? DEFAULT_CUSTOM_TEXT_COLOR)
+        : normalizeOptionalHexColor(rawHex)
     onPatchAppearance({
       textReadabilityMode: "custom",
       textColorMode: appearance.textColorMode,
@@ -1066,6 +1356,11 @@ function TextReadabilityCard({
       textOutlineWidthPx: Number(outlineInput.trim()),
       textEffectScope: appearance.textEffectScope,
     })
+    onFlushPreferences()
+  }
+
+  const commitDrag = () => {
+    setDragState(null)
     onFlushPreferences()
   }
 
@@ -1141,6 +1436,7 @@ function TextReadabilityCard({
                       val &&
                       TEXT_SHADOW_STRENGTHS.includes(val as SettingsTextShadowStrength)
                     ) {
+                      setDragState(null)
                       const nextShadow = val as SettingsTextShadowStrength
                       const preset = TEXT_SHADOW_PRESETS[nextShadow]
                       onPatchAppearance({
@@ -1172,9 +1468,10 @@ function TextReadabilityCard({
                       const nextColorMode = val as SettingsTextColorMode
                       const nextCustomHex =
                         nextColorMode === "custom"
-                          ? (normalizeOptionalHexColor(customColorInput) ??
+                          ? (normalizeOptionalHexColor(latestHexRef.current) ??
                             DEFAULT_CUSTOM_TEXT_COLOR)
                           : undefined
+                      setHexInvalid(false)
                       onPatchAppearance({
                         textReadabilityMode:
                           nextColorMode === "theme" && appearance.textShadowStrength === "auto"
@@ -1217,70 +1514,14 @@ function TextReadabilityCard({
                 onSubmit={handleAdvancedSubmit}
                 className="flex flex-col gap-4 rounded-md border border-border bg-background p-4"
               >
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="text-custom-hex">{t("textCustomColorLabel")}</Label>
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <input
-                      type="color"
-                      aria-label={t("textCustomColorLabel")}
-                      value={pickerHex}
-                      onChange={(e) => {
-                        const nextHex = e.target.value.toLowerCase()
-                        setCustomColorDraft(nextHex)
-                        onPatchAppearance(
-                          {
-                            textReadabilityMode: "custom",
-                            textColorMode: "custom",
-                            textCustomColor: nextHex,
-                            ...scopePatchForColorMode("custom"),
-                          },
-                          { debounceMs: 120 }
-                        )
-                      }}
-                      onBlur={() => onFlushPreferences()}
-                      className="h-10 w-14 cursor-pointer rounded-md border border-input bg-background p-1"
-                    />
-                    <Input
-                      id="text-custom-hex"
-                      value={customColorInput}
-                      onFocus={() => {
-                        setCustomColorDraft(
-                          appearance.textCustomColor ?? DEFAULT_CUSTOM_TEXT_COLOR
-                        )
-                        setFocusedField("hex")
-                      }}
-                      onChange={(e) => {
-                        const raw = e.target.value
-                        setCustomColorDraft(raw)
-                        const normalized = normalizeOptionalHexColor(raw)
-                        if (normalized) {
-                          onPatchAppearance(
-                            {
-                              textReadabilityMode: "custom",
-                              textColorMode: "custom",
-                              textCustomColor: normalized,
-                              ...scopePatchForColorMode("custom"),
-                            },
-                            { debounceMs: 200 }
-                          )
-                        }
-                      }}
-                      onBlur={() => {
-                        setFocusedField(null)
-                        onFlushPreferences()
-                      }}
-                      placeholder={DEFAULT_CUSTOM_TEXT_COLOR}
-                      aria-invalid={textErrors.textCustomColor ? true : undefined}
-                      className="w-40 font-mono"
-                    />
-                  </div>
-                  <p className="text-caption text-muted-foreground">{t("textCustomColorHint")}</p>
-                  {textErrors.textCustomColor && (
-                    <p role="alert" className="text-caption text-destructive">
-                      {tVal(textErrors.textCustomColor)}
-                    </p>
-                  )}
-                </div>
+                <CustomTextColorPicker
+                  savedCustomColor={appearance.textCustomColor}
+                  textColorMode={appearance.textColorMode}
+                  needsDiscreteSync={needsDiscreteSync}
+                  onSelectColor={handleSelectCustomColor}
+                  onFlushPreferences={onFlushPreferences}
+                  onReportHexDraft={handleReportHexDraft}
+                />
 
                 <div className="grid gap-4 sm:grid-cols-3">
                   <div className="flex flex-col gap-1.5">
@@ -1295,7 +1536,7 @@ function TextReadabilityCard({
                       hint="0–24 px"
                       value={blurInput}
                       onFocus={() => {
-                        setBlurDraft(String(appearance.textShadowBlurPx))
+                        setBlurDraft(String(blurNum))
                         setFocusedField("blur")
                       }}
                       onChange={(e) => {
@@ -1312,13 +1553,13 @@ function TextReadabilityCard({
                               textReadabilityMode: "custom",
                               textShadowBlurPx: parsed,
                             },
-                            { debounceMs: 200 }
+                            { debounceMs: 250, deferReactState: canDefer }
                           )
                         }
                       }}
                       onBlur={() => {
                         setFocusedField(null)
-                        onFlushPreferences()
+                        commitDrag()
                       }}
                       error={textErrors.textShadowBlurPx ? tVal(textErrors.textShadowBlurPx) : null}
                     />
@@ -1338,18 +1579,23 @@ function TextReadabilityCard({
                       onChange={(e) => {
                         const next = Number(e.target.value)
                         setBlurDraft(String(next))
+                        setDragState({ ...activeDrag, sig: propSig, blur: next })
                         onPatchAppearance(
                           {
                             textReadabilityMode: "custom",
                             textShadowBlurPx: next,
                           },
-                          { debounceMs: 120 }
+                          { debounceMs: 300, deferReactState: canDefer }
                         )
                       }}
-                      onPointerUp={() => onFlushPreferences()}
-                      onTouchEnd={() => onFlushPreferences()}
-                      onKeyUp={() => onFlushPreferences()}
-                      onBlur={() => onFlushPreferences()}
+                      onPointerUp={commitDrag}
+                      onTouchEnd={commitDrag}
+                      onKeyUp={(e) => {
+                        if (isRangeCommitKey(e.key)) {
+                          commitDrag()
+                        }
+                      }}
+                      onBlur={commitDrag}
                     />
                   </div>
 
@@ -1365,7 +1611,7 @@ function TextReadabilityCard({
                       hint="0–100 %"
                       value={opacityInput}
                       onFocus={() => {
-                        setOpacityDraft(String(appearance.textShadowOpacity))
+                        setOpacityDraft(String(opacityNum))
                         setFocusedField("opacity")
                       }}
                       onChange={(e) => {
@@ -1382,13 +1628,13 @@ function TextReadabilityCard({
                               textReadabilityMode: "custom",
                               textShadowOpacity: parsed,
                             },
-                            { debounceMs: 200 }
+                            { debounceMs: 250, deferReactState: canDefer }
                           )
                         }
                       }}
                       onBlur={() => {
                         setFocusedField(null)
-                        onFlushPreferences()
+                        commitDrag()
                       }}
                       error={
                         textErrors.textShadowOpacity ? tVal(textErrors.textShadowOpacity) : null
@@ -1410,18 +1656,23 @@ function TextReadabilityCard({
                       onChange={(e) => {
                         const next = Number(e.target.value)
                         setOpacityDraft(String(next))
+                        setDragState({ ...activeDrag, sig: propSig, opacity: next })
                         onPatchAppearance(
                           {
                             textReadabilityMode: "custom",
                             textShadowOpacity: next,
                           },
-                          { debounceMs: 120 }
+                          { debounceMs: 300, deferReactState: canDefer }
                         )
                       }}
-                      onPointerUp={() => onFlushPreferences()}
-                      onTouchEnd={() => onFlushPreferences()}
-                      onKeyUp={() => onFlushPreferences()}
-                      onBlur={() => onFlushPreferences()}
+                      onPointerUp={commitDrag}
+                      onTouchEnd={commitDrag}
+                      onKeyUp={(e) => {
+                        if (isRangeCommitKey(e.key)) {
+                          commitDrag()
+                        }
+                      }}
+                      onBlur={commitDrag}
                     />
                   </div>
 
@@ -1437,7 +1688,7 @@ function TextReadabilityCard({
                       hint="0–3 px"
                       value={outlineInput}
                       onFocus={() => {
-                        setOutlineDraft(String(appearance.textOutlineWidthPx))
+                        setOutlineDraft(String(outlineNum))
                         setFocusedField("outline")
                       }}
                       onChange={(e) => {
@@ -1454,13 +1705,13 @@ function TextReadabilityCard({
                               textReadabilityMode: "custom",
                               textOutlineWidthPx: parsed,
                             },
-                            { debounceMs: 200 }
+                            { debounceMs: 250, deferReactState: canDefer }
                           )
                         }
                       }}
                       onBlur={() => {
                         setFocusedField(null)
-                        onFlushPreferences()
+                        commitDrag()
                       }}
                       error={
                         textErrors.textOutlineWidthPx ? tVal(textErrors.textOutlineWidthPx) : null
@@ -1482,18 +1733,23 @@ function TextReadabilityCard({
                       onChange={(e) => {
                         const next = Number(e.target.value)
                         setOutlineDraft(String(next))
+                        setDragState({ ...activeDrag, sig: propSig, outline: next })
                         onPatchAppearance(
                           {
                             textReadabilityMode: "custom",
                             textOutlineWidthPx: next,
                           },
-                          { debounceMs: 120 }
+                          { debounceMs: 300, deferReactState: canDefer }
                         )
                       }}
-                      onPointerUp={() => onFlushPreferences()}
-                      onTouchEnd={() => onFlushPreferences()}
-                      onKeyUp={() => onFlushPreferences()}
-                      onBlur={() => onFlushPreferences()}
+                      onPointerUp={commitDrag}
+                      onTouchEnd={commitDrag}
+                      onKeyUp={(e) => {
+                        if (isRangeCommitKey(e.key)) {
+                          commitDrag()
+                        }
+                      }}
+                      onBlur={commitDrag}
                     />
                   </div>
                 </div>
@@ -1528,6 +1784,9 @@ function TextReadabilityCard({
                     variant="ghost"
                     onClick={() => {
                       setFocusedField(null)
+                      setDragState(null)
+                      setHexInvalid(false)
+                      latestHexRef.current = DEFAULT_CUSTOM_TEXT_COLOR
                       onPatchAppearance({ ...DEFAULT_TEXT_READABILITY_PRESET })
                     }}
                   >
@@ -1545,7 +1804,9 @@ function TextReadabilityCard({
       </CardContent>
     </Card>
   )
-}
+})
+
+const EMPTY_WP_CONFIG: Record<string, PrimitiveConfigValue> = {}
 
 export function AppearanceTab() {
   const t = useTranslations("settings.appearance")
@@ -1555,12 +1816,16 @@ export function AppearanceTab() {
     useSettings()
   const [wallpaperBusy, setWallpaperBusy] = useState(false)
 
-  const patchAppearance = (
-    patch: Partial<typeof appearance>,
-    options?: ScheduleUpdateOptions
-  ) => {
-    void updatePreferences({ appearance: patch }, options)
-  }
+  const patchAppearance = useCallback(
+    (patch: Partial<AppearanceSettings>, options?: ScheduleUpdateOptions) => {
+      void updatePreferences({ appearance: patch }, options)
+    },
+    [updatePreferences]
+  )
+
+  const handleFlushPreferences = useCallback(() => {
+    void flushPreferences()
+  }, [flushPreferences])
 
   const isWallpaperActive = resolveActiveWallpaper(snapshot).active
 
@@ -1573,10 +1838,15 @@ export function AppearanceTab() {
       plugin.enabled &&
       plugin.capabilities.includes("live-wallpaper")
   )
-  const wpConfig: Record<string, PrimitiveConfigValue> = {
-    ...(wallpaperPlugin?.config ?? {}),
-    ...(snapshot?.document.plugins.entries[DEFAULT_WALLPAPER_PLUGIN_ID]?.config ?? {}),
-  }
+  const savedWpConfig =
+    snapshot?.document.plugins.entries[DEFAULT_WALLPAPER_PLUGIN_ID]?.config ?? EMPTY_WP_CONFIG
+  const wpConfig = useMemo<Record<string, PrimitiveConfigValue>>(
+    () => ({
+      ...(wallpaperPlugin?.config ?? EMPTY_WP_CONFIG),
+      ...savedWpConfig,
+    }),
+    [savedWpConfig, wallpaperPlugin?.config]
+  )
   const rawMode =
     typeof wpConfig.mode === "string" ? wpConfig.mode.trim().toLowerCase() : "off"
   const activeMode: BuiltinWallpaperMode = BUILTIN_WALLPAPER_MODES.includes(
@@ -1585,38 +1855,49 @@ export function AppearanceTab() {
     ? (rawMode as BuiltinWallpaperMode)
     : "off"
 
-  const handleSelectWallpaperMode = (mode: string) => {
-    void updatePreferences({
-      plugins: {
-        enabled: true,
-        entries: {
-          [DEFAULT_WALLPAPER_PLUGIN_ID]: {
-            enabled: mode !== "off",
-            source: "builtin",
-            config: {
-              ...wpConfig,
-              mode,
+  const wpStateRef = useRef({ savedWpConfig, activeMode })
+  useEffect(() => {
+    wpStateRef.current = { savedWpConfig, activeMode }
+  }, [activeMode, savedWpConfig])
+
+  const handleSelectWallpaperMode = useCallback(
+    (mode: string) => {
+      void updatePreferences({
+        plugins: {
+          enabled: true,
+          entries: {
+            [DEFAULT_WALLPAPER_PLUGIN_ID]: {
+              enabled: mode !== "off",
+              source: "builtin",
+              config: {
+                ...wpStateRef.current.savedWpConfig,
+                mode,
+              },
             },
           },
         },
-      },
-    })
-  }
+      })
+    },
+    [updatePreferences]
+  )
 
-  const handleUploadWallpaperMedia = async (file: File) => {
-    setWallpaperBusy(true)
-    try {
-      const next = await uploadBrowserWallpaperMedia(file)
-      applySnapshot(next)
-      toast.success(t("wallpaperMediaUploaded"))
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("wallpaperMediaUploadFailed"))
-    } finally {
-      setWallpaperBusy(false)
-    }
-  }
+  const handleUploadWallpaperMedia = useCallback(
+    async (file: File) => {
+      setWallpaperBusy(true)
+      try {
+        const next = await uploadBrowserWallpaperMedia(file)
+        applySnapshot(next)
+        toast.success(t("wallpaperMediaUploaded"))
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : t("wallpaperMediaUploadFailed"))
+      } finally {
+        setWallpaperBusy(false)
+      }
+    },
+    [applySnapshot, t]
+  )
 
-  const handleRestoreWallpaperPlugin = async () => {
+  const handleRestoreWallpaperPlugin = useCallback(async () => {
     setWallpaperBusy(true)
     try {
       const next = await restoreBrowserDefaultPlugins()
@@ -1627,77 +1908,84 @@ export function AppearanceTab() {
     } finally {
       setWallpaperBusy(false)
     }
-  }
+  }, [applySnapshot, t])
 
-  const handleUseLocalMedia = (assetPath: string) => {
-    const nextMode = inferMediaKindFromAsset(assetPath)
-    void updatePreferences({
-      plugins: {
-        enabled: true,
-        entries: {
-          [DEFAULT_WALLPAPER_PLUGIN_ID]: {
-            enabled: true,
-            source: "builtin",
-            config: {
-              ...wpConfig,
-              mode: nextMode,
-              mediaSource: "local",
-              mediaAsset: assetPath,
-            },
-          },
-        },
-      },
-    })
-  }
-
-  const handleApplyMediaUrl = (url: string) => {
-    const nextMode = inferMediaKindFromUrl(url)
-    void updatePreferences({
-      plugins: {
-        enabled: true,
-        entries: {
-          [DEFAULT_WALLPAPER_PLUGIN_ID]: {
-            enabled: true,
-            source: "builtin",
-            config: {
-              ...wpConfig,
-              mode: nextMode,
-              mediaSource: "url",
-              mediaUrl: url,
-            },
-          },
-        },
-      },
-    })
-  }
-
-  const handleSaveWallpaperTuning = (
-    tuning: WallpaperTuningPayload,
-    options?: ScheduleUpdateOptions
-  ) => {
-    void updatePreferences(
-      {
+  const handleUseLocalMedia = useCallback(
+    (assetPath: string) => {
+      const nextMode = inferMediaKindFromAsset(assetPath)
+      void updatePreferences({
         plugins: {
           enabled: true,
           entries: {
             [DEFAULT_WALLPAPER_PLUGIN_ID]: {
-              enabled: activeMode !== "off",
+              enabled: true,
               source: "builtin",
               config: {
-                ...wpConfig,
-                blurPx: tuning.blurPx,
-                dimOpacity: tuning.dimOpacity,
-                surfaceOpacity: tuning.surfaceOpacity,
-                speed: tuning.speed,
-                pauseWhenHidden: tuning.pauseWhenHidden,
+                ...wpStateRef.current.savedWpConfig,
+                mode: nextMode,
+                mediaSource: "local",
+                mediaAsset: assetPath,
               },
             },
           },
         },
-      },
-      options
-    )
-  }
+      })
+    },
+    [updatePreferences]
+  )
+
+  const handleApplyMediaUrl = useCallback(
+    (url: string) => {
+      const nextMode = inferMediaKindFromUrl(url)
+      void updatePreferences({
+        plugins: {
+          enabled: true,
+          entries: {
+            [DEFAULT_WALLPAPER_PLUGIN_ID]: {
+              enabled: true,
+              source: "builtin",
+              config: {
+                ...wpStateRef.current.savedWpConfig,
+                mode: nextMode,
+                mediaSource: "url",
+                mediaUrl: url,
+              },
+            },
+          },
+        },
+      })
+    },
+    [updatePreferences]
+  )
+
+  const handleSaveWallpaperTuning = useCallback(
+    (tuning: WallpaperTuningPayload, options?: ScheduleUpdateOptions) => {
+      const { savedWpConfig: currentSavedConfig, activeMode: currentMode } = wpStateRef.current
+      void updatePreferences(
+        {
+          plugins: {
+            enabled: true,
+            entries: {
+              [DEFAULT_WALLPAPER_PLUGIN_ID]: {
+                enabled: currentMode !== "off",
+                source: "builtin",
+                config: {
+                  ...currentSavedConfig,
+                  blurPx: tuning.blurPx,
+                  dimOpacity: tuning.dimOpacity,
+                  surfaceOpacity: tuning.surfaceOpacity,
+                  speed: tuning.speed,
+                  pauseWhenHidden: tuning.pauseWhenHidden,
+                },
+              },
+            },
+          },
+        },
+        options
+      )
+    },
+    [updatePreferences]
+  )
 
   return (
     <div className="flex flex-col gap-6">
@@ -1838,7 +2126,7 @@ export function AppearanceTab() {
         appearance={appearance}
         advancedMode={behavior.advancedMode}
         onPatchAppearance={patchAppearance}
-        onFlushPreferences={() => void flushPreferences()}
+        onFlushPreferences={handleFlushPreferences}
       />
 
       {/* Text Readability, Shadow & Custom Ink */}
@@ -1847,7 +2135,7 @@ export function AppearanceTab() {
         advancedMode={behavior.advancedMode}
         isWallpaperActive={isWallpaperActive}
         onPatchAppearance={patchAppearance}
-        onFlushPreferences={() => void flushPreferences()}
+        onFlushPreferences={handleFlushPreferences}
       />
 
       {/* Live Wallpaper Studio (Pre-installed Removable Plugin) */}
@@ -1935,7 +2223,7 @@ export function AppearanceTab() {
                   <WallpaperTuningForm
                     wpConfig={wpConfig}
                     onSave={handleSaveWallpaperTuning}
-                    onFlush={() => void flushPreferences()}
+                    onFlush={handleFlushPreferences}
                   />
                 )}
               </>

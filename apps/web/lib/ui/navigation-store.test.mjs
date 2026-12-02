@@ -205,6 +205,30 @@ test("bumpMutationEpoch distinguishes local mutations from remote updates to pre
   assert.deepEqual(remoteMutations, ["scan"])
 })
 
+test("broadcastLocalMutation notifies cross-tab listeners without bumping mutationEpoch or invalidating snapshots", () => {
+  const storage = memoryStorage()
+  const store = createNavigationStore({ storage })
+  store.hydrate()
+  store.setSnapshot("projects::list", { count: 249 })
+
+  let uiCalls = 0
+  const localMutations = []
+  const unsubUi = store.subscribe(() => {
+    uiCalls += 1
+  })
+  const unsubLocal = store.subscribeLocalMutation((reason) => localMutations.push(reason))
+
+  store.broadcastLocalMutation("settings")
+
+  assert.equal(store.getMutationEpoch(), 0)
+  assert.equal(uiCalls, 0)
+  assert.deepEqual(localMutations, ["settings"])
+  assert.equal(store.getSnapshotRecord("projects::list")?.invalid, false)
+
+  unsubLocal()
+  unsubUi()
+})
+
 test("clearViewStateByPrefix clears matching shell overrides without touching other view state", () => {
   const storage = memoryStorage()
   const store = createNavigationStore({ storage })

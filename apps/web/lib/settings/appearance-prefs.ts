@@ -468,10 +468,16 @@ export function applyAppearanceToDocument(doc: Document, prefs: AppearanceSettin
   const root = doc.documentElement
   const { attributes, fontSizePercent, cssVars } = getHtmlAttributesForAppearance(prefs)
   for (const [attr, value] of Object.entries(attributes)) {
-    root.setAttribute(attr, value)
+    if (root.getAttribute(attr) !== value) {
+      root.setAttribute(attr, value)
+    }
   }
-  root.style.fontSize = fontSizePercent
+  if (root.style.fontSize !== fontSizePercent) {
+    root.style.fontSize = fontSizePercent
+  }
   for (const [cssVar, value] of Object.entries(cssVars)) {
-    root.style.setProperty(cssVar, value)
+    if (root.style.getPropertyValue(cssVar) !== value) {
+      root.style.setProperty(cssVar, value)
+    }
   }
 }

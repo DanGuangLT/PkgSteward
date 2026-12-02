@@ -485,6 +485,10 @@ export function createNavigationStore(options: NavigationStoreOptions = {}) {
     return mutationEpoch
   }
 
+  function broadcastLocalMutation(reason: MutationReason = "manual"): void {
+    for (const listener of localMutationListeners) listener(reason)
+  }
+
   function subscribeLocalMutation(listener: (reason: MutationReason) => void): () => void {
     localMutationListeners.add(listener)
     return () => {
@@ -523,6 +527,7 @@ export function createNavigationStore(options: NavigationStoreOptions = {}) {
     setActiveRouteKey,
     getMutationEpoch: () => mutationEpoch,
     bumpMutationEpoch,
+    broadcastLocalMutation,
     subscribeLocalMutation,
     subscribeRemoteMutation,
     subscribe(listener: () => void) {
@@ -564,6 +569,10 @@ export function invalidateNavigationSnapshots(
   options?: BumpMutationEpochOptions,
 ): number {
   return getDefaultNavigationStore().bumpMutationEpoch(reason, options)
+}
+
+export function broadcastNavigationMutation(reason: MutationReason = "manual"): void {
+  getDefaultNavigationStore().broadcastLocalMutation(reason)
 }
 
 export function clearNavigationViewStateByPrefix(prefix: string): void {

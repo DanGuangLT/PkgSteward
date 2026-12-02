@@ -1,8 +1,8 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useRef, useState } from "react"
 
-import { useSettingsOptional } from "@/components/settings/settings-provider"
+import { useSettingsWallpaperOptional } from "@/components/settings/settings-provider"
 import { getBrowserPluginSandboxDocument } from "@/lib/api/settings/settings-browser"
 import {
   blendLuminanceWithDim,
@@ -10,7 +10,7 @@ import {
   sampleElementAverageLuminance,
   type WallpaperTone,
 } from "@/lib/settings/wallpaper-luminance"
-import { resolveActiveWallpaper } from "@/lib/settings/wallpaper-presets"
+import type { ResolvedWallpaper } from "@/lib/settings/wallpaper-presets"
 
 interface ParticleNode {
   x: number
@@ -248,18 +248,21 @@ function BuiltinWallpaperCanvas({
   )
 }
 
-export function WallpaperStage() {
-  const ctx = useSettingsOptional()
-  const snapshot = ctx?.snapshot ?? null
-  const appearance = ctx?.appearance
+const INACTIVE_WALLPAPER: ResolvedWallpaper = { active: false }
+
+export const WallpaperStage = memo(function WallpaperStage() {
+  const wallpaperCtx = useSettingsWallpaperOptional()
+  const resolved = wallpaperCtx?.resolved ?? INACTIVE_WALLPAPER
+  const themeKey = wallpaperCtx?.themeKey ?? "system:default"
+  const reducedMotionSetting = wallpaperCtx?.reducedMotion ?? "system"
   const prefersReduced = usePrefersReducedMotion()
 
-  const resolved = useMemo(() => resolveActiveWallpaper(snapshot), [snapshot])
   const [hidden, setHidden] = useState(false)
   const [sandboxState, setSandboxState] = useState<{ pluginId: string; html: string } | null>(null)
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const imgRef = useRef<HTMLImageElement | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const sampledLuminanceRef = useRef<{ url: string; lum: number | null } | null>(null)
 
   useEffect(() => {
     const onVisibility = () => {
@@ -273,8 +276,16 @@ export function WallpaperStage() {
   const syncWallpaperTone = useCallback(() => {
     if (typeof document === "undefined") return
     const root = document.documentElement
+    const setToneIfChanged = (nextTone: WallpaperTone) => {
+      if (root.dataset.wallpaperTone !== nextTone) {
+        root.dataset.wallpaperTone = nextTone
+      }
+    }
+
     if (!resolved.active) {
-      delete root.dataset.wallpaperTone
+      if ("wallpaperTone" in root.dataset) {
+        delete root.dataset.wallpaperTone
+      }
       return
     }
 
@@ -282,47 +293,78 @@ export function WallpaperStage() {
     if (resolved.kind === "builtin-canvas") {
       const tone: WallpaperTone =
         resolved.builtinPreset === "matrix" || themeIsDark ? "dark" : "light"
-      root.dataset.wallpaperTone = tone
+      setToneIfChanged(tone)
       return
     }
 
-    if (resolved.kind === "image" && imgRef.current) {
-      const avgLum = sampleElementAverageLuminance(imgRef.current)
+    const mediaEl =
+      resolved.kind === "image"
+        ? imgRef.current
+        : resolved.kind === "video"
+          ? videoRef.current
+          : null
+
+    if (mediaEl) {
+      const mediaUrl = resolved.mediaUrl ?? ""
+      let avgLum: number | null
+      if (sampledLuminanceRef.current?.url === mediaUrl) {
+        avgLum = sampledLuminanceRef.current.lum
+      } else {
+        avgLum = sampleElementAverageLuminance(mediaEl)
+        const hasDims =
+          "naturalWidth" in mediaEl ? mediaEl.naturalWidth > 0 : mediaEl.videoWidth > 0
+        if (hasDims || avgLum !== null) {
+          sampledLuminanceRef.current = { url: mediaUrl, lum: avgLum }
+        }
+      }
+
       if (avgLum === null) {
-        root.dataset.wallpaperTone = "unknown"
+        setToneIfChanged("unknown")
       } else {
         const blended = blendLuminanceWithDim(avgLum, resolved.dimOpacity, themeIsDark)
-        root.dataset.wallpaperTone = classifyWallpaperTone(blended)
+        setToneIfChanged(classifyWallpaperTone(blended))
       }
       return
     }
 
-    if (resolved.kind === "video" && videoRef.current) {
-      const avgLum = sampleElementAverageLuminance(videoRef.current)
-      if (avgLum === null) {
-        root.dataset.wallpaperTone = "unknown"
-      } else {
-        const blended = blendLuminanceWithDim(avgLum, resolved.dimOpacity, themeIsDark)
-        root.dataset.wallpaperTone = classifyWallpaperTone(blended)
-      }
-      return
-    }
-
-    root.dataset.wallpaperTone = "unknown"
+    setToneIfChanged("unknown")
   }, [resolved])
+
+  const isActive = resolved.active
+  const activeSurfaceOpacity = resolved.active ? `${resolved.surfaceOpacity}%` : null
 
   useEffect(() => {
     if (typeof document === "undefined") return
     const root = document.documentElement
-    if (resolved.active) {
+    if (!isActive) {
+      delete root.dataset.wallpaper
+      delete root.dataset.wallpaperTone
+      root.style.removeProperty("--wallpaper-surface-opacity")
+      sampledLuminanceRef.current = null
+      return
+    }
+    if (root.dataset.wallpaper !== "active") {
       root.dataset.wallpaper = "active"
-      root.style.setProperty("--wallpaper-surface-opacity", `${resolved.surfaceOpacity}%`)
-      syncWallpaperTone()
-    } else {
+    }
+    return () => {
       delete root.dataset.wallpaper
       delete root.dataset.wallpaperTone
       root.style.removeProperty("--wallpaper-surface-opacity")
     }
+  }, [isActive])
+
+  useEffect(() => {
+    if (typeof document === "undefined" || !activeSurfaceOpacity) return
+    const root = document.documentElement
+    if (root.style.getPropertyValue("--wallpaper-surface-opacity") !== activeSurfaceOpacity) {
+      root.style.setProperty("--wallpaper-surface-opacity", activeSurfaceOpacity)
+    }
+  }, [activeSurfaceOpacity])
+
+  useEffect(() => {
+    if (typeof document === "undefined" || !isActive) return
+    const root = document.documentElement
+    syncWallpaperTone()
 
     const observer = new MutationObserver(() => {
       syncWallpaperTone()
@@ -331,11 +373,8 @@ export function WallpaperStage() {
 
     return () => {
       observer.disconnect()
-      delete root.dataset.wallpaper
-      delete root.dataset.wallpaperTone
-      root.style.removeProperty("--wallpaper-surface-opacity")
     }
-  }, [resolved, syncWallpaperTone])
+  }, [isActive, syncWallpaperTone])
 
   const sandboxPluginId = resolved.active && resolved.kind === "sandbox-html" ? resolved.sourcePluginId : null
 
@@ -355,8 +394,8 @@ export function WallpaperStage() {
   }, [sandboxPluginId])
 
   const reducedMotion =
-    appearance?.reducedMotion === "reduce" ||
-    (appearance?.reducedMotion !== "normal" && prefersReduced)
+    reducedMotionSetting === "reduce" ||
+    (reducedMotionSetting !== "normal" && prefersReduced)
 
   const paused = !resolved.active || reducedMotion || (resolved.pauseWhenHidden && hidden)
 
@@ -387,8 +426,6 @@ export function WallpaperStage() {
     return null
   }
 
-  const themeKey = `${appearance?.themeMode ?? "system"}:${appearance?.themePreset ?? "default"}`
-
   return (
     <div
       aria-hidden
@@ -415,7 +452,10 @@ export function WallpaperStage() {
             src={resolved.mediaUrl}
             alt=""
             referrerPolicy="no-referrer"
-            onLoad={syncWallpaperTone}
+            onLoad={() => {
+              sampledLuminanceRef.current = null
+              syncWallpaperTone()
+            }}
             className="h-full w-full object-cover"
           />
         )}
@@ -428,7 +468,10 @@ export function WallpaperStage() {
             loop
             muted
             playsInline
-            onLoadedData={syncWallpaperTone}
+            onLoadedData={() => {
+              sampledLuminanceRef.current = null
+              syncWallpaperTone()
+            }}
             className="h-full w-full object-cover"
           />
         )}
@@ -459,4 +502,4 @@ export function WallpaperStage() {
       )}
     </div>
   )
-}
+})

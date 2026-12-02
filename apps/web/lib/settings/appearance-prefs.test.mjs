@@ -2,6 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
   appearanceEquals,
+  applyAppearanceToDocument,
   computeSurfaceGlassCssVars,
   computeTextReadabilityCssVars,
   DEFAULT_APPEARANCE,
@@ -235,4 +236,74 @@ test("getHtmlAttributesForAppearance produces expected attributes, root font-siz
     })["--app-text-custom-color"],
     "currentColor"
   )
+})
+
+test("applyAppearanceToDocument diffs attributes, root fontSize, and CSS vars across updates", () => {
+  const attrs = new Map()
+  const cssProps = new Map()
+  let attrWrites = 0
+  let fontSizeWrites = 0
+  let cssVarWrites = []
+  let fontSizeValue = ""
+
+  const styleObj = {
+    get fontSize() {
+      return fontSizeValue
+    },
+    set fontSize(val) {
+      fontSizeWrites += 1
+      fontSizeValue = val
+    },
+    getPropertyValue(name) {
+      return cssProps.get(name) ?? ""
+    },
+    setProperty(name, value) {
+      cssVarWrites.push([name, value])
+      cssProps.set(name, value)
+    },
+  }
+
+  const mockDoc = {
+    documentElement: {
+      getAttribute(name) {
+        return attrs.get(name) ?? null
+      },
+      setAttribute(name, value) {
+        attrWrites += 1
+        attrs.set(name, value)
+      },
+      style: styleObj,
+    },
+  }
+
+  const initial = sanitizeAppearance({
+    surfaceStyle: "liquid-glass",
+    textReadabilityMode: "custom",
+    textColorMode: "custom",
+    textCustomColor: "#22d3ee",
+  })
+
+  applyAppearanceToDocument(mockDoc, initial)
+  assert.equal(attrWrites, 17)
+  assert.equal(fontSizeWrites, 1)
+  assert.equal(cssVarWrites.length, 11)
+
+  attrWrites = 0
+  fontSizeWrites = 0
+  cssVarWrites = []
+
+  // Identical call -> zero DOM writes
+  applyAppearanceToDocument(mockDoc, sanitizeAppearance(initial))
+  assert.equal(attrWrites, 0)
+  assert.equal(fontSizeWrites, 0)
+  assert.deepEqual(cssVarWrites, [])
+
+  // Changing only textCustomColor -> only 1 CSS property write
+  applyAppearanceToDocument(
+    mockDoc,
+    sanitizeAppearance({ ...initial, textCustomColor: "#f97316" })
+  )
+  assert.equal(attrWrites, 0)
+  assert.equal(fontSizeWrites, 0)
+  assert.deepEqual(cssVarWrites, [["--app-text-custom-color", "#f97316"]])
 })

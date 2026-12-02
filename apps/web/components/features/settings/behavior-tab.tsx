@@ -3,7 +3,7 @@
 import { useTranslations } from "next-intl"
 
 import { IS_DEV_ENVIRONMENT } from "@/components/layout/nav-items"
-import { useSettings } from "@/components/settings/settings-provider"
+import { useSettingsActions, useSettingsBehavior } from "@/components/settings/settings-provider"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
@@ -23,7 +23,8 @@ const DATE_FORMATS: readonly SettingsDateFormat[] = ["relative", "absolute", "is
 
 export function BehaviorTab() {
   const t = useTranslations("settings.behavior")
-  const { behavior, updatePreferences } = useSettings()
+  const behavior = useSettingsBehavior()
+  const { updatePreferences } = useSettingsActions()
 
   const patchBehavior = (patch: Partial<typeof behavior>) => {
     void updatePreferences({ behavior: patch })

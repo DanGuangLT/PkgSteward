@@ -79,6 +79,7 @@ export const SETTINGS_PROCESS_ENV = Symbol('SETTINGS_PROCESS_ENV');
 const PREVIEW_TTL_MS = 10 * 60 * 1000;
 const MAX_STORED_PREVIEWS = 20;
 const MAX_IMPORT_JSON_BYTES = 256 * 1024;
+const AVAILABLE_DRIVES_CACHE_TTL_MS = 30_000;
 
 interface IStoredPreview {
   previewId: string;
@@ -123,6 +124,8 @@ export class SettingsService implements ISettingsService {
   private readonly platform = toPathPlatform();
   private readonly previews = new Map<string, IStoredPreview>();
   private writePending: Promise<void> = Promise.resolve();
+  private cachedDrives: { drives: string[]; fetchedAtMs: number } | null = null;
+  private drivesInFlight: Promise<string[]> | null = null;
 
   constructor(
     private readonly appPaths: AppPathsService,
@@ -156,17 +159,62 @@ export class SettingsService implements ISettingsService {
   }
 
   async getSnapshot(): Promise<ISettingsSnapshot> {
-    const { document, sources } = await this.readCurrentState();
-    const plugins = await this.pluginRegistry.discover(document.plugins);
-    let availableDrives: string[] = [];
-    try {
-      availableDrives = (await this.driveDetector?.listFixedDrives()) ?? [];
-    } catch (error) {
-      this.logger.warn(
-        'Could not detect fixed drives for settings snapshot',
-        error,
-      );
+    return this.buildSnapshot({ reuseCachedDrives: false });
+  }
+
+  private async resolveAvailableDrives(options?: {
+    forceRefresh?: boolean;
+  }): Promise<string[]> {
+    if (!this.driveDetector) {
+      return [];
     }
+    if (
+      !options?.forceRefresh &&
+      this.cachedDrives &&
+      Date.now() - this.cachedDrives.fetchedAtMs < AVAILABLE_DRIVES_CACHE_TTL_MS
+    ) {
+      return [...this.cachedDrives.drives];
+    }
+    if (this.drivesInFlight) {
+      return [...(await this.drivesInFlight)];
+    }
+
+    const detector = this.driveDetector;
+    const probePromise = (async (): Promise<string[]> => {
+      try {
+        const list = await detector.listFixedDrives();
+        const cloned = [...list];
+        this.cachedDrives = { drives: cloned, fetchedAtMs: Date.now() };
+        return [...cloned];
+      } catch (error) {
+        this.logger.warn(
+          'Could not detect fixed drives for settings snapshot',
+          error,
+        );
+        return this.cachedDrives ? [...this.cachedDrives.drives] : [];
+      }
+    })();
+
+    this.drivesInFlight = probePromise;
+    try {
+      return [...(await probePromise)];
+    } finally {
+      if (this.drivesInFlight === probePromise) {
+        this.drivesInFlight = null;
+      }
+    }
+  }
+
+  private async buildSnapshot(options?: {
+    reuseCachedDrives?: boolean;
+  }): Promise<ISettingsSnapshot> {
+    const { document, sources } = await this.readCurrentState();
+    const [plugins, availableDrives] = await Promise.all([
+      this.pluginRegistry.discover(document.plugins),
+      this.resolveAvailableDrives({
+        forceRefresh: !(options?.reuseCachedDrives ?? false),
+      }),
+    ]);
     return {
       document,
       sources,
@@ -481,7 +529,7 @@ export class SettingsService implements ISettingsService {
       await this.writeOverridesAtomic(merged);
     });
 
-    return this.getSnapshot();
+    return this.buildSnapshot({ reuseCachedDrives: true });
   }
 
   async previewUpdate(

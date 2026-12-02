@@ -8,7 +8,7 @@ import { BrandWordmark, Logo } from "@/components/layout/logo"
 import { MobileNav } from "@/components/layout/mobile-nav"
 import { SettingsNavButton } from "@/components/layout/settings-nav-button"
 import { SidebarNav } from "@/components/layout/sidebar-nav"
-import { useSettings } from "@/components/settings/settings-provider"
+import { useSettingsLayout } from "@/components/settings/settings-provider"
 import { ModeToggle } from "@/components/theme/mode-toggle"
 
 export function AppShell({
@@ -21,8 +21,8 @@ export function AppShell({
   children: React.ReactNode
 }) {
   const t = useTranslations("nav")
-  const { appearance } = useSettings()
-  const useSidebar = appearance.navigationLayout === "sidebar"
+  const { navigationLayout } = useSettingsLayout()
+  const useSidebar = navigationLayout === "sidebar"
 
   if (!useSidebar) {
     return (

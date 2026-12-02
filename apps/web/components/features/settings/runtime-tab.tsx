@@ -5,7 +5,7 @@ import { useState } from "react"
 import { useLocale, useTranslations } from "next-intl"
 
 import { UnitNumberInput } from "@/components/features/settings/unit-number-input"
-import { useSettings } from "@/components/settings/settings-provider"
+import { useSettingsBehavior } from "@/components/settings/settings-provider"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -40,7 +40,7 @@ export function RuntimeTab({
   const t = useTranslations("settings.runtime")
   const tVal = useTranslations("settings.validation")
   const locale = useLocale() === "en" ? "en" : "vi"
-  const { behavior } = useSettings()
+  const behavior = useSettingsBehavior()
   const initial = snapshot.document.runtime
   const availableDrives = snapshot.availableDrives ?? []
 

@@ -5,7 +5,7 @@ import { LanguagesIcon } from "lucide-react"
 import { useLocale, useTranslations } from "next-intl"
 import { useRouter } from "next/navigation"
 
-import { useSettingsOptional } from "@/components/settings/settings-provider"
+import { useSettingsActionsOptional } from "@/components/settings/settings-provider"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -23,14 +23,14 @@ export function LocaleSwitcher() {
   const t = useTranslations("locale")
   const locale = useLocale()
   const router = useRouter()
-  const settings = useSettingsOptional()
+  const settingsActions = useSettingsActionsOptional()
   const [isPending, startTransition] = useTransition()
 
   function handleChange(value: string) {
     if (!isLocale(value) || value === locale) return
     startTransition(async () => {
-      if (settings) {
-        await settings.updatePreferences({ behavior: { locale: value } })
+      if (settingsActions) {
+        await settingsActions.updatePreferences({ behavior: { locale: value } })
         return
       }
       await setUserLocale(value)
