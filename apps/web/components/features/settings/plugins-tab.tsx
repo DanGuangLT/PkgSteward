@@ -16,7 +16,7 @@ import { toast } from "sonner"
 import { useTranslations } from "next-intl"
 
 import { UnitNumberInput } from "@/components/features/settings/unit-number-input"
-import { useSettings } from "@/components/settings/settings-provider"
+import { useSettingsBehavior } from "@/components/settings/settings-provider"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -111,7 +111,7 @@ export function PluginsTab({
 }) {
   const t = useTranslations("settings.plugins")
   const tVal = useTranslations("settings.validation")
-  const { behavior } = useSettings()
+  const behavior = useSettingsBehavior()
   const pluginsState = snapshot.document.plugins
   const catalog = snapshot.plugins
 

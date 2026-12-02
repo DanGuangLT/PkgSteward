@@ -17,6 +17,7 @@ export interface PreferencesCoordinatorState {
 
 export interface ScheduleUpdateOptions {
   debounceMs?: number
+  deferReactState?: boolean
 }
 
 export interface PreferencesRollbackInfo {
@@ -32,6 +33,7 @@ export interface PreferencesCoordinatorOptions {
   sendPatch: (patch: PreferencesPatch) => Promise<SettingsSnapshot>
   syncAppearanceCookie?: (prefs: AppearanceSettings) => Promise<void> | void
   syncLocaleCookie?: (locale: BehaviorSettings["locale"]) => Promise<void> | void
+  onLiveAppearancePreview?: (appearance: AppearanceSettings) => void
   onStateChange?: (state: PreferencesCoordinatorState) => void
   onSettled?: (snapshot: SettingsSnapshot) => void
   onError?: (rollback: PreferencesRollbackInfo) => void
@@ -225,6 +227,7 @@ export function createPreferencesCoordinator(
 
   let hydratedYet = options.initialSnapshot !== null
   let confirmedOverridesBeforeHydration: PreferencesPatch | null = null
+  let hasDeferredState = false
 
   let cookieInFlight = false
   let queuedCookieAppearance: AppearanceSettings | null = null
@@ -336,8 +339,15 @@ export function createPreferencesCoordinator(
   }
 
   const emitState = () => {
+    hasDeferredState = false
     const next = recomputeOptimisticState()
     options.onStateChange?.(next)
+  }
+
+  const flushDeferredStateIfNeeded = () => {
+    if (!hasDeferredState) return
+    hasDeferredState = false
+    options.onStateChange?.(currentState)
   }
 
   const resolveWaiters = (
@@ -351,6 +361,7 @@ export function createPreferencesCoordinator(
 
   const drainPending = async (): Promise<SettingsSnapshot | null> => {
     clearDebounce()
+    flushDeferredStateIfNeeded()
     if (inFlightPromise) {
       return inFlightPromise
     }
@@ -362,6 +373,7 @@ export function createPreferencesCoordinator(
 
     const runLoop = async (): Promise<SettingsSnapshot | null> => {
       while (pendingPatch !== null && debounceTimer === null) {
+        flushDeferredStateIfNeeded()
         const batchPatch = pendingPatch
         const batchWaiters = pendingWaiters
         pendingPatch = null
@@ -393,6 +405,7 @@ export function createPreferencesCoordinator(
           resolveWaiters(inFlightWaiters, updatedSnapshot)
         } catch (error) {
           inFlightPatch = null
+          hasDeferredState = false
           const nextState = recomputeOptimisticState()
           options.onStateChange?.(nextState)
           const localeHadChanged = batchPatch.behavior?.locale !== undefined
@@ -433,8 +446,17 @@ export function createPreferencesCoordinator(
       scheduleOptions?: ScheduleUpdateOptions
     ): Promise<SettingsSnapshot | null> {
       const prevLocale = currentState.behavior.locale
+      const debounceMs = scheduleOptions?.debounceMs ?? 0
+      const deferReactState = Boolean(scheduleOptions?.deferReactState) && debounceMs > 0
       pendingPatch = mergePreferencesPatch(pendingPatch, patch)
-      emitState()
+
+      if (deferReactState) {
+        hasDeferredState = true
+        const next = recomputeOptimisticState()
+        options.onLiveAppearancePreview?.(next.appearance)
+      } else {
+        emitState()
+      }
 
       if (patch.behavior?.locale && currentState.behavior.locale !== prevLocale) {
         enqueueLocaleSync(currentState.behavior.locale)
@@ -442,7 +464,6 @@ export function createPreferencesCoordinator(
 
       return new Promise<SettingsSnapshot | null>((resolve) => {
         pendingWaiters.push(resolve)
-        const debounceMs = scheduleOptions?.debounceMs ?? 0
         if (debounceMs > 0) {
           clearDebounce()
           debounceTimer = setTimeout(() => {
@@ -458,6 +479,7 @@ export function createPreferencesCoordinator(
 
     async flush(): Promise<SettingsSnapshot | null> {
       clearDebounce()
+      flushDeferredStateIfNeeded()
       let hadInFlight = false
       let lastInFlightResult: SettingsSnapshot | null = confirmedSnapshot
       if (inFlightPromise) {
@@ -510,6 +532,7 @@ export function createPreferencesCoordinator(
 
     dispose() {
       clearDebounce()
+      hasDeferredState = false
       pendingPatch = null
       const waiters = pendingWaiters
       pendingWaiters = []

@@ -5,7 +5,7 @@ import { SettingsIcon } from "lucide-react"
 import { useTranslations } from "next-intl"
 
 import { getNavCurrent } from "@/components/layout/nav-items"
-import { useSettingsOptional } from "@/components/settings/settings-provider"
+import { useSettingsModalOptional } from "@/components/settings/settings-provider"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
@@ -18,12 +18,12 @@ export function SettingsNavButton({
 }) {
   const t = useTranslations("nav")
   const pathname = usePathname()
-  const settings = useSettingsOptional()
+  const modal = useSettingsModalOptional()
 
   const onSettingsRoute = Boolean(getNavCurrent(pathname, "/settings"))
-  const isOpen = Boolean(settings?.settingsOpen)
+  const isOpen = Boolean(modal?.settingsOpen)
   const isActive = onSettingsRoute || isOpen
-  const hasRestartPending = (settings?.restartRequiredFields.length ?? 0) > 0
+  const hasRestartPending = Boolean(modal?.hasRestartPending)
   const label = t("settings")
   const restartBadge = t("restartBadge")
   const accessibleLabel = hasRestartPending ? `${label} — ${restartBadge}` : label
@@ -41,7 +41,7 @@ export function SettingsNavButton({
           aria-current={onSettingsRoute ? "page" : undefined}
           onClick={() => {
             if (!onSettingsRoute) {
-              settings?.openSettings()
+              modal?.openSettings()
             }
           }}
           className={cn("relative", isActive && "bg-muted text-foreground")}

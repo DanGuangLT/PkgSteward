@@ -14,7 +14,7 @@ import {
   type ReactNode,
 } from "react"
 
-import { useSettingsOptional } from "@/components/settings/settings-provider"
+import { useSettingsBehaviorOptional } from "@/components/settings/settings-provider"
 import { createCrossTabSync, createFocusRefreshGuard } from "@/lib/ui/cross-tab-sync"
 import {
   getDefaultNavigationStore,
@@ -124,8 +124,8 @@ function NavigationRuntimeSync({ store }: { store: NavigationStore }) {
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
   const isPendingRef = useRef(false)
-  const settings = useSettingsOptional()
-  const autoRefreshOnFocus = settings?.behavior.autoRefreshOnFocus === true
+  const behavior = useSettingsBehaviorOptional()
+  const autoRefreshOnFocus = behavior?.autoRefreshOnFocus === true
   const [focusGuard] = useState(() => createFocusRefreshGuard())
 
   useEffect(() => {

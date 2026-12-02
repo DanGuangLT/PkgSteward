@@ -1,6 +1,7 @@
 import type { PrimitiveConfigValue, SettingsSnapshot } from "./types.ts"
 
 export const DEFAULT_WALLPAPER_PLUGIN_ID = "wallpaper-engine"
+export const DEFAULT_WALLPAPER_BLUR_PX = 0
 
 export const BUILTIN_WALLPAPER_MODES = [
   "off",
@@ -136,12 +137,39 @@ function isAllowedMediaRef(
 
 function resolveVisualTuning(config: Record<string, PrimitiveConfigValue>) {
   return {
-    blurPx: clampNumber(config.blurPx, 0, 32, 8),
+    blurPx: clampNumber(config.blurPx, 0, 32, DEFAULT_WALLPAPER_BLUR_PX),
     dimOpacity: clampNumber(config.dimOpacity, 0, 85, 30),
     surfaceOpacity: clampNumber(config.surfaceOpacity, 45, 100, 86),
     speed: clampNumber(config.speed, 25, 250, 100),
     pauseWhenHidden: config.pauseWhenHidden !== false,
   }
+}
+
+export function resolvedWallpaperEquals(a: ResolvedWallpaper, b: ResolvedWallpaper): boolean {
+  if (a === b) return true
+  if (!a.active || !b.active) return a.active === b.active
+  if (
+    a.sourcePluginId !== b.sourcePluginId ||
+    a.kind !== b.kind ||
+    a.builtinPreset !== b.builtinPreset ||
+    a.mediaUrl !== b.mediaUrl ||
+    a.mediaSource !== b.mediaSource ||
+    a.blurPx !== b.blurPx ||
+    a.dimOpacity !== b.dimOpacity ||
+    a.surfaceOpacity !== b.surfaceOpacity ||
+    a.speed !== b.speed ||
+    a.pauseWhenHidden !== b.pauseWhenHidden
+  ) {
+    return false
+  }
+  const aKeys = Object.keys(a.pluginConfig)
+  const bKeys = Object.keys(b.pluginConfig)
+  if (aKeys.length !== bKeys.length) return false
+  for (const key of aKeys) {
+    if (!Object.prototype.hasOwnProperty.call(b.pluginConfig, key)) return false
+    if (a.pluginConfig[key] !== b.pluginConfig[key]) return false
+  }
+  return true
 }
 
 export function resolveActiveWallpaper(snapshot: SettingsSnapshot | null): ResolvedWallpaper {

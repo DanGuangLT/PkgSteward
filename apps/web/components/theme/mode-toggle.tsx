@@ -10,7 +10,7 @@ import {
 import { useTranslations } from "next-intl"
 import { useTheme } from "next-themes"
 
-import { useSettingsOptional } from "@/components/settings/settings-provider"
+import { useSettingsActionsOptional } from "@/components/settings/settings-provider"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -32,14 +32,14 @@ const MODE_ICONS = {
 export function ModeToggle() {
   const t = useTranslations("theme")
   const { theme, setTheme } = useTheme()
-  const settings = useSettingsOptional()
+  const settingsActions = useSettingsActionsOptional()
 
   function handleChange(value: string) {
     if (!themeModes.includes(value as ThemeMode)) return
     const nextMode = value as ThemeMode
     setTheme(nextMode)
-    if (settings) {
-      void settings.updatePreferences({ appearance: { themeMode: nextMode } })
+    if (settingsActions) {
+      void settingsActions.updatePreferences({ appearance: { themeMode: nextMode } })
     }
   }
 

@@ -572,3 +572,116 @@ test("Case 8: overlapping cookie sync recovers after throw, mount skips redundan
   const disposedResult = await debounced
   assert.equal(disposedResult, null)
 })
+
+test("Case 9: deferReactState streams synchronous live appearance previews without React state spam, flushes cleanly, and preserves cross-control Liquid Glass edits (#372)", async () => {
+  const harness = createFakeServerHarness(
+    makeSnapshot({
+      appearance: {
+        surfaceStyle: "liquid-glass",
+        surfaceOpacity: 68,
+        textReadabilityMode: "custom",
+        textColorMode: "custom",
+        textCustomColor: "#111111",
+      },
+    })
+  )
+  const livePreviews = []
+  const baseOptions = harness.createHarnessOptions()
+  const coordinator = createPreferencesCoordinator({
+    ...baseOptions,
+    onLiveAppearancePreview: (prefs) => {
+      livePreviews.push(prefs.textCustomColor)
+    },
+  })
+
+  const colors = Array.from({ length: 50 }, (_, i) => `#${(0x100000 + i).toString(16).padStart(6, "0")}`)
+  const waiters = colors.map((hex) =>
+    coordinator.scheduleUpdate(
+      { appearance: { textCustomColor: hex } },
+      { debounceMs: 300, deferReactState: true }
+    )
+  )
+
+  // Live preview + synchronous getState track all 50 updates with ZERO full React state emissions yet
+  assert.equal(livePreviews.length, 50)
+  assert.equal(livePreviews.at(-1), colors.at(-1))
+  assert.equal(harness.states.length, 0)
+  assert.equal(harness.sentPatches.length, 0)
+  assert.equal(coordinator.getState().appearance.textCustomColor, colors.at(-1))
+
+  // Cross-control (#372): immediately switch to Liquid Glass edit before debounce settles
+  const glassWaiter = coordinator.scheduleUpdate(
+    { appearance: { surfaceOpacity: 44, surfaceBlurPx: 30 } },
+    { debounceMs: 0 }
+  )
+
+  const immediate = coordinator.getState().appearance
+  assert.equal(immediate.textCustomColor, colors.at(-1))
+  assert.equal(immediate.surfaceOpacity, 44)
+  assert.equal(immediate.surfaceBlurPx, 30)
+
+  const settled = await Promise.all([...waiters, glassWaiter])
+  assert.ok(settled.at(-1))
+  assert.equal(harness.sentPatches.length, 1)
+  assert.equal(harness.sentPatches[0].appearance?.textCustomColor, colors.at(-1))
+  assert.equal(harness.sentPatches[0].appearance?.surfaceOpacity, 44)
+  assert.equal(harness.sentPatches[0].appearance?.surfaceBlurPx, 30)
+  assert.equal(coordinator.getState().appearance.textCustomColor, colors.at(-1))
+  assert.equal(coordinator.getState().appearance.surfaceOpacity, 44)
+
+  // Deferred drag followed by explicit flush emits state once and sends 1 PATCH
+  harness.states.length = 0
+  harness.sentPatches.length = 0
+  livePreviews.length = 0
+  const dragP = coordinator.scheduleUpdate(
+    { appearance: { textCustomColor: "#22d3ee" } },
+    { debounceMs: 5000, deferReactState: true }
+  )
+  assert.equal(harness.states.length, 0)
+  assert.equal(livePreviews.at(-1), "#22d3ee")
+  await coordinator.flush()
+  await dragP
+  assert.equal(harness.sentPatches.length, 1)
+  assert.ok(harness.states.length >= 1)
+  assert.equal(coordinator.getState().appearance.textCustomColor, "#22d3ee")
+})
+
+test("Case 10: rollback after deferred drag error restores confirmed appearance and notifies listeners", async () => {
+  const initial = makeSnapshot({
+    appearance: {
+      surfaceStyle: "liquid-glass",
+      textReadabilityMode: "custom",
+      textColorMode: "custom",
+      textCustomColor: "#112233",
+    },
+  })
+  const errors = []
+  const states = []
+  const coordinator = createPreferencesCoordinator({
+    initialAppearance: initial.document.appearance,
+    initialBehavior: initial.document.behavior,
+    initialSnapshot: initial,
+    sendPatch: async () => {
+      throw new Error("PATCH_FAILED")
+    },
+    onStateChange: (state) => {
+      states.push(structuredClone(state))
+    },
+    onError: (info) => {
+      errors.push(info)
+    },
+  })
+
+  const dragP = coordinator.scheduleUpdate(
+    { appearance: { textCustomColor: "#ff0055" } },
+    { debounceMs: 5000, deferReactState: true }
+  )
+  assert.equal(states.length, 0)
+  assert.equal(coordinator.getState().appearance.textCustomColor, "#ff0055")
+
+  await coordinator.flush()
+  assert.equal(await dragP, null)
+  assert.equal(errors.length, 1)
+  assert.equal(coordinator.getState().appearance.textCustomColor, "#112233")
+  assert.equal(states.at(-1)?.appearance.textCustomColor, "#112233")
+})

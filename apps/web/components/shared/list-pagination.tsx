@@ -12,7 +12,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { useSettingsOptional } from "@/components/settings/settings-provider"
+import { useSettingsBehaviorOptional } from "@/components/settings/settings-provider"
 import {
   buildPageTokens,
   computePagination,
@@ -50,11 +50,11 @@ export function useListPagination<T>(
   options: UseListPaginationOptions,
 ): UseListPaginationResult<T> {
   const { resetKey, scrollTargetRef } = options
-  const settings = useSettingsOptional()
-  const paginationEnabled = settings?.behavior.paginationEnabled ?? true
-  const defaultPageSize = normalizePageSize(settings?.behavior.defaultPageSize)
-  const showPageSizeSelector = settings?.behavior.showPageSizeSelector ?? true
-  const scrollToTopOnPageChange = settings?.behavior.scrollToTopOnPageChange ?? true
+  const behavior = useSettingsBehaviorOptional()
+  const paginationEnabled = behavior?.paginationEnabled ?? true
+  const defaultPageSize = normalizePageSize(behavior?.defaultPageSize)
+  const showPageSizeSelector = behavior?.showPageSizeSelector ?? true
+  const scrollToTopOnPageChange = behavior?.scrollToTopOnPageChange ?? true
 
   const [pageState, setPageState] = useState<{ key: string; page: number }>({
     key: resetKey,
