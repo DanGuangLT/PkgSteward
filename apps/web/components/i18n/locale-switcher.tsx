@@ -29,10 +29,11 @@ export function LocaleSwitcher() {
   function handleChange(value: string) {
     if (!isLocale(value) || value === locale) return
     startTransition(async () => {
-      await setUserLocale(value)
       if (settings) {
         await settings.updatePreferences({ behavior: { locale: value } })
+        return
       }
+      await setUserLocale(value)
       router.refresh()
     })
   }

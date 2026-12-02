@@ -115,17 +115,58 @@ export function PluginsTab({
   const pluginsState = snapshot.document.plugins
   const catalog = snapshot.plugins
 
-  const [allowLocalPlugins, setAllowLocalPlugins] = useState(pluginsState.allowLocalPlugins)
-  const [directoryInput, setDirectoryInput] = useState(pluginsState.directory ?? "")
-  const [registriesInput, setRegistriesInput] = useState(pluginsState.trustedRegistries.join(", "))
+  const policySig = JSON.stringify([
+    pluginsState.allowLocalPlugins,
+    pluginsState.directory ?? "",
+    pluginsState.trustedRegistries,
+  ])
+  const [policyDraft, setPolicyDraft] = useState<{
+    sig: string
+    allowLocalPlugins: boolean
+    directoryInput: string
+    registriesInput: string
+  } | null>(null)
+
+  const activePolicy =
+    policyDraft && policyDraft.sig === policySig
+      ? policyDraft
+      : {
+          sig: policySig,
+          allowLocalPlugins: pluginsState.allowLocalPlugins,
+          directoryInput: pluginsState.directory ?? "",
+          registriesInput: pluginsState.trustedRegistries.join(", "),
+        }
+  const allowLocalPlugins = activePolicy.allowLocalPlugins
+  const directoryInput = activePolicy.directoryInput
+  const registriesInput = activePolicy.registriesInput
+
+  const setAllowLocalPlugins = (next: boolean) =>
+    setPolicyDraft({
+      ...activePolicy,
+      sig: policySig,
+      allowLocalPlugins: next,
+    })
+  const setDirectoryInput = (next: string) =>
+    setPolicyDraft({
+      ...activePolicy,
+      sig: policySig,
+      directoryInput: next,
+    })
+  const setRegistriesInput = (next: string) =>
+    setPolicyDraft({
+      ...activePolicy,
+      sig: policySig,
+      registriesInput: next,
+    })
+
   const [installUrlInput, setInstallUrlInput] = useState("")
   const [installUrlSubmitted, setInstallUrlSubmitted] = useState(false)
   const [dragging, setDragging] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [refreshing, setRefreshing] = useState(false)
-  const [draftConfigs, setDraftConfigs] = useState<Record<string, RawPluginDraft>>(() =>
-    Object.fromEntries(catalog.discovered.map((plugin) => [plugin.id, buildInitialPluginDraft(plugin)]))
-  )
+  const [editedConfigs, setEditedConfigs] = useState<
+    Record<string, { sig: string; draft: RawPluginDraft }>
+  >({})
 
   const urlInputError =
     installUrlInput.trim() !== "" || installUrlSubmitted
@@ -469,7 +510,12 @@ export function PluginsTab({
           ) : (
             <ul className="flex flex-col gap-3">
               {catalog.discovered.map((plugin) => {
-                const draft = draftConfigs[plugin.id] ?? buildInitialPluginDraft(plugin)
+                const pluginConfigSig = JSON.stringify(plugin.config)
+                const savedEntry = editedConfigs[plugin.id]
+                const draft =
+                  savedEntry && savedEntry.sig === pluginConfigSig
+                    ? savedEntry.draft
+                    : buildInitialPluginDraft(plugin)
                 const configErrors = validatePluginConfigDraft(
                   plugin.settingsSchema,
                   draft,
@@ -543,13 +589,23 @@ export function PluginsTab({
                             const currentVal = draft[field.key]
                             const fieldError = configErrors[field.key]
                             const setField = (val: string | boolean) =>
-                              setDraftConfigs((prev) => ({
-                                ...prev,
-                                [plugin.id]: {
-                                  ...(prev[plugin.id] ?? buildInitialPluginDraft(plugin)),
-                                  [field.key]: val,
-                                },
-                              }))
+                              setEditedConfigs((prev) => {
+                                const currentEntry = prev[plugin.id]
+                                const baseDraft =
+                                  currentEntry && currentEntry.sig === pluginConfigSig
+                                    ? currentEntry.draft
+                                    : buildInitialPluginDraft(plugin)
+                                return {
+                                  ...prev,
+                                  [plugin.id]: {
+                                    sig: pluginConfigSig,
+                                    draft: {
+                                      ...baseDraft,
+                                      [field.key]: val,
+                                    },
+                                  },
+                                }
+                              })
 
                             if (field.type === "boolean") {
                               return (

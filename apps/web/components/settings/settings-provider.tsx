@@ -11,15 +11,19 @@ import { isLocale } from "@/i18n/config"
 import { getBrowserSettings, updateBrowserPreferences } from "@/lib/api/settings/settings-browser"
 import { setAppearanceCookie } from "@/lib/settings/appearance-cookie"
 import {
-  getDefaultNavigationStore,
-  invalidateNavigationSnapshots,
-} from "@/lib/ui/navigation-store"
-import {
-  appearanceEquals,
   applyAppearanceToDocument,
   DEFAULT_BEHAVIOR,
   sanitizeAppearance,
 } from "@/lib/settings/appearance-prefs"
+import {
+  createPreferencesCoordinator,
+  type PreferencesCoordinator,
+  type ScheduleUpdateOptions,
+} from "@/lib/settings/preferences-coordinator"
+import {
+  getDefaultNavigationStore,
+  invalidateNavigationSnapshots,
+} from "@/lib/ui/navigation-store"
 import type {
   AppearanceSettings,
   BehaviorSettings,
@@ -38,7 +42,11 @@ interface SettingsContextValue {
   setSettingsOpen: (open: boolean) => void
   openSettings: () => void
   closeSettings: () => void
-  updatePreferences: (patch: PreferencesPatch) => Promise<SettingsSnapshot | null>
+  updatePreferences: (
+    patch: PreferencesPatch,
+    options?: ScheduleUpdateOptions
+  ) => Promise<SettingsSnapshot | null>
+  flushPreferences: () => Promise<SettingsSnapshot | null>
   applySnapshot: (next: SettingsSnapshot) => void
   refreshSettings: () => Promise<SettingsSnapshot | null>
 }
@@ -58,64 +66,92 @@ export function SettingsProvider({
   const router = useRouter()
   const { setTheme } = useTheme()
 
-  const [appearance, setAppearance] = useState<AppearanceSettings>(() =>
-    sanitizeAppearance(initialAppearance)
-  )
-  const [behavior, setBehavior] = useState<BehaviorSettings>(() => ({
-    ...DEFAULT_BEHAVIOR,
-    locale: isLocale(initialLocale) ? initialLocale : DEFAULT_BEHAVIOR.locale,
+  const [initialState] = useState<{
+    appearance: AppearanceSettings
+    behavior: BehaviorSettings
+  }>(() => ({
+    appearance: sanitizeAppearance(initialAppearance),
+    behavior: {
+      ...DEFAULT_BEHAVIOR,
+      locale: isLocale(initialLocale) ? initialLocale : DEFAULT_BEHAVIOR.locale,
+    },
   }))
+
+  const [appearance, setAppearance] = useState<AppearanceSettings>(initialState.appearance)
+  const [behavior, setBehavior] = useState<BehaviorSettings>(initialState.behavior)
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null)
   const [restartRequiredFields, setRestartRequiredFields] = useState<(keyof ServerSettings)[]>([])
   const [loading, setLoading] = useState(true)
   const [settingsOpen, setSettingsOpenState] = useState(false)
 
-  const appearanceRef = useRef(appearance)
-  const behaviorRef = useRef(behavior)
-  const snapshotRef = useRef(snapshot)
+  const snapshotRef = useRef<SettingsSnapshot | null>(null)
+  const callbacksRef = useRef({ router, setTheme, t })
+  const coordinatorRef = useRef<PreferencesCoordinator | null>(null)
 
   useEffect(() => {
-    appearanceRef.current = appearance
-    behaviorRef.current = behavior
+    callbacksRef.current = { router, setTheme, t }
+  }, [router, setTheme, t])
+
+  useEffect(() => {
     snapshotRef.current = snapshot
-  }, [appearance, behavior, snapshot])
+  }, [snapshot])
 
-  const applySnapshotInternal = useCallback(
-    (next: SettingsSnapshot) => {
-      const sanitized = sanitizeAppearance(next.document.appearance)
-      setSnapshot(next)
-      setAppearance(sanitized)
-      setBehavior(next.document.behavior)
-      setRestartRequiredFields(next.restartRequiredFields)
+  const getCoordinator = useCallback((): PreferencesCoordinator => {
+    if (!coordinatorRef.current) {
+      coordinatorRef.current = createPreferencesCoordinator({
+        initialAppearance: initialState.appearance,
+        initialBehavior: initialState.behavior,
+        initialSnapshot: null,
+        sendPatch: (patch) => updateBrowserPreferences(patch),
+        syncAppearanceCookie: (prefs) => setAppearanceCookie(prefs),
+        syncLocaleCookie: async (locale) => {
+          await setUserLocale(locale)
+          callbacksRef.current.router.refresh()
+        },
+        onStateChange: (next) => {
+          snapshotRef.current = next.snapshot
+          setAppearance(next.appearance)
+          setBehavior(next.behavior)
+          setSnapshot(next.snapshot)
+          setRestartRequiredFields(next.restartRequiredFields)
 
-      if (typeof document !== "undefined") {
-        applyAppearanceToDocument(document, sanitized)
-      }
-      setTheme(sanitized.themeMode)
-      void setAppearanceCookie(sanitized)
-    },
-    [setTheme]
-  )
+          if (typeof document !== "undefined") {
+            applyAppearanceToDocument(document, next.appearance)
+          }
+          callbacksRef.current.setTheme(next.appearance.themeMode)
+        },
+        onSettled: () => {
+          invalidateNavigationSnapshots("settings")
+        },
+        onError: ({ error }) => {
+          toast.error(
+            error instanceof Error ? error.message : callbacksRef.current.t("saveFailed")
+          )
+        },
+      })
+    }
+    return coordinatorRef.current
+  }, [initialState])
 
   const applySnapshot = useCallback(
     (next: SettingsSnapshot) => {
-      applySnapshotInternal(next)
+      getCoordinator().applyAuthoritativeSnapshot(next)
       invalidateNavigationSnapshots("settings")
     },
-    [applySnapshotInternal]
+    [getCoordinator]
   )
 
   const refreshSettings = useCallback(async (): Promise<SettingsSnapshot | null> => {
     try {
       const next = await getBrowserSettings()
-      applySnapshotInternal(next)
+      getCoordinator().applyAuthoritativeSnapshot(next)
       return next
     } catch {
       return null
     } finally {
       setLoading(false)
     }
-  }, [applySnapshotInternal])
+  }, [getCoordinator])
 
   useEffect(() => {
     return getDefaultNavigationStore().subscribeRemoteMutation((reason) => {
@@ -126,23 +162,12 @@ export function SettingsProvider({
   }, [refreshSettings])
 
   useEffect(() => {
+    const coordinator = getCoordinator()
     const controller = new AbortController()
     getBrowserSettings(controller.signal)
       .then((next) => {
         if (controller.signal.aborted) return
-        setSnapshot(next)
-        setBehavior(next.document.behavior)
-        setRestartRequiredFields(next.restartRequiredFields)
-
-        const serverAppearance = sanitizeAppearance(next.document.appearance)
-        if (!appearanceEquals(appearanceRef.current, serverAppearance)) {
-          setAppearance(serverAppearance)
-          if (typeof document !== "undefined") {
-            applyAppearanceToDocument(document, serverAppearance)
-          }
-          setTheme(serverAppearance.themeMode)
-          void setAppearanceCookie(serverAppearance)
-        }
+        coordinator.applyHydratedSnapshot(next)
       })
       .catch(() => {
         // Khi API tắt hoặc offline, giữ giao diện sạch từ cookie.
@@ -151,65 +176,46 @@ export function SettingsProvider({
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [setTheme])
+  }, [getCoordinator])
+
+  const flushPreferences = useCallback((): Promise<SettingsSnapshot | null> => {
+    return getCoordinator().flush()
+  }, [getCoordinator])
+
+  useEffect(() => {
+    const coordinator = getCoordinator()
+    const onPageHide = () => {
+      void coordinator.flush()
+    }
+    window.addEventListener("pagehide", onPageHide)
+    return () => {
+      window.removeEventListener("pagehide", onPageHide)
+      coordinator.dispose()
+    }
+  }, [getCoordinator])
 
   const updatePreferences = useCallback(
-    async (patch: PreferencesPatch): Promise<SettingsSnapshot | null> => {
-      const prevAppearance = appearanceRef.current
-      const prevBehavior = behaviorRef.current
-
-      const nextAppearance = patch.appearance
-        ? sanitizeAppearance({ ...prevAppearance, ...patch.appearance })
-        : prevAppearance
-      const nextBehavior = patch.behavior ? { ...prevBehavior, ...patch.behavior } : prevBehavior
-
-      if (patch.appearance) {
-        setAppearance(nextAppearance)
-        if (typeof document !== "undefined") {
-          applyAppearanceToDocument(document, nextAppearance)
-        }
-        setTheme(nextAppearance.themeMode)
-        void setAppearanceCookie(nextAppearance)
-      }
-      if (patch.behavior) {
-        setBehavior(nextBehavior)
-        if (patch.behavior.locale && isLocale(patch.behavior.locale) && patch.behavior.locale !== prevBehavior.locale) {
-          await setUserLocale(patch.behavior.locale)
-          router.refresh()
-        }
-      }
-
-      try {
-        const updated = await updateBrowserPreferences(patch)
-        applySnapshot(updated)
-        return updated
-      } catch (error) {
-        if (patch.appearance) {
-          setAppearance(prevAppearance)
-          if (typeof document !== "undefined") {
-            applyAppearanceToDocument(document, prevAppearance)
-          }
-          setTheme(prevAppearance.themeMode)
-          void setAppearanceCookie(prevAppearance)
-        }
-        if (patch.behavior) {
-          setBehavior(prevBehavior)
-        }
-        toast.error(error instanceof Error ? error.message : t("saveFailed"))
-        return null
-      }
+    async (
+      patch: PreferencesPatch,
+      options?: ScheduleUpdateOptions
+    ): Promise<SettingsSnapshot | null> => {
+      return getCoordinator().scheduleUpdate(patch, options)
     },
-    [applySnapshot, router, setTheme, t]
+    [getCoordinator]
   )
 
   const setSettingsOpen = useCallback(
     (open: boolean) => {
       setSettingsOpenState(open)
-      if (open && !snapshotRef.current) {
+      if (!open) {
+        void getCoordinator().flush()
+        return
+      }
+      if (!snapshotRef.current) {
         void refreshSettings()
       }
     },
-    [refreshSettings]
+    [getCoordinator, refreshSettings]
   )
 
   const openSettings = useCallback(() => {
@@ -218,7 +224,8 @@ export function SettingsProvider({
 
   const closeSettings = useCallback(() => {
     setSettingsOpenState(false)
-  }, [])
+    void getCoordinator().flush()
+  }, [getCoordinator])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -229,7 +236,9 @@ export function SettingsProvider({
         event.preventDefault()
         setSettingsOpenState((prev) => {
           const next = !prev
-          if (next && !snapshotRef.current) {
+          if (!next) {
+            void getCoordinator().flush()
+          } else if (!snapshotRef.current) {
             void refreshSettings()
           }
           return next
@@ -238,7 +247,7 @@ export function SettingsProvider({
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [refreshSettings])
+  }, [getCoordinator, refreshSettings])
 
   return (
     <SettingsContext.Provider
@@ -253,6 +262,7 @@ export function SettingsProvider({
         openSettings,
         closeSettings,
         updatePreferences,
+        flushPreferences,
         applySnapshot,
         refreshSettings,
       }}
