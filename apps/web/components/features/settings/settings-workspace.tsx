@@ -268,7 +268,6 @@ export function SettingsWorkspace({
       case "plugins":
         return activeSnapshot ? (
           <PluginsTab
-            key={JSON.stringify(activeSnapshot.document.plugins)}
             snapshot={activeSnapshot}
             busy={busy}
             onUpdatePreferences={updatePreferences}

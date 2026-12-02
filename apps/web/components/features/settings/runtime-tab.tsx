@@ -118,12 +118,27 @@ export function RuntimeTab({
           ? selectedDrives.join(", ")
           : scanPaths.join(", ")
 
+    const depthValid = validateMaxDepthInput(maxScanDepth) === null
+    const scanTimeoutValid = validateTimeoutInput(scanTimeoutEnabled, scanTimeoutMs) === null
+    const npmTimeoutValid = validateTimeoutInput(npmTimeoutEnabled, npmTimeoutMs) === null
+
     await onPreviewUpdate({
       runtime: {
         scanRootPaths: nextScanRootPaths,
-        maxScanDepth: Number(maxScanDepth.trim()),
-        scanTimeoutMs: scanTimeoutEnabled ? Number(scanTimeoutMs.trim()) : null,
-        npmCommandTimeoutMs: npmTimeoutEnabled ? Number(npmTimeoutMs.trim()) : null,
+        maxScanDepth:
+          behavior.advancedMode || depthValid ? Number(maxScanDepth.trim()) : initial.maxScanDepth,
+        scanTimeoutMs:
+          behavior.advancedMode || scanTimeoutValid
+            ? scanTimeoutEnabled
+              ? Number(scanTimeoutMs.trim())
+              : null
+            : initial.scanTimeoutMs,
+        npmCommandTimeoutMs:
+          behavior.advancedMode || npmTimeoutValid
+            ? npmTimeoutEnabled
+              ? Number(npmTimeoutMs.trim())
+              : null
+            : initial.npmCommandTimeoutMs,
       },
     })
   }
