@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { shouldShowNpm12TrustNotice } from "@/lib/api/error-reason"
 import type { ConsoleShell, RunnerContext } from "@/lib/api/types"
 import { runnerUsesPackage } from "@/lib/npm-runner/runner-display"
-import { CONSOLE_SHELLS, normalizeConsoleShell, type RunnerSelection } from "@/lib/npm-runner/runner-policy"
+import { CONSOLE_SHELLS, normalizeConsoleShell, withoutConsoleShell, type RunnerSelection } from "@/lib/npm-runner/runner-policy"
 import type messages from "@/messages/vi.json"
 
 const actions = ["install_all", "install_one", "update_all", "update_one", "uninstall_one", "script"] as const
@@ -58,7 +58,7 @@ export function NpmRunnerForm({ context, selection, blockedReason, shellDisabled
           <Label htmlFor={`${id}-action`}>{t("form.action")}</Label>
           <Select value={selection.action} onValueChange={action => {
             if (actions.some(value => value === action)) {
-              onChange({ action: action as RunnerSelection["action"], consoleShell: currentShell })
+              onChange({ action: action as RunnerSelection["action"] })
             }
           }}>
             <SelectTrigger id={`${id}-action`} className="w-full min-w-0"><SelectValue /></SelectTrigger>
@@ -75,7 +75,7 @@ export function NpmRunnerForm({ context, selection, blockedReason, shellDisabled
             disabled={shellDisabled}
             onValueChange={shell => {
               if (CONSOLE_SHELLS.some(value => value === shell)) {
-                onChange({ ...selection, consoleShell: shell as ConsoleShell })
+                onChange({ ...withoutConsoleShell(selection), consoleShell: shell as ConsoleShell })
               }
             }}
           >
@@ -103,7 +103,7 @@ export function NpmRunnerForm({ context, selection, blockedReason, shellDisabled
               spellCheck={false}
               aria-invalid={blockedReason === "INVALID_PACKAGE_SPEC"}
               aria-describedby={`${id}-package-hint${blockedReason === "INVALID_PACKAGE_SPEC" ? ` ${id}-blocked` : ""}`}
-              onChange={event => onChange({ ...selection, package: event.target.value })}
+              onChange={event => onChange({ ...withoutConsoleShell(selection), package: event.target.value })}
             />
             <p id={`${id}-package-hint`} className="text-caption text-muted-foreground">
               {t(selection.action === "install_one" ? "form.packageHint" : "form.packageNameHint")}
@@ -118,7 +118,7 @@ export function NpmRunnerForm({ context, selection, blockedReason, shellDisabled
               value={selectedScript < 0 ? "" : String(selectedScript)}
               onValueChange={value => {
                 const script = context?.scripts[Number(value)]
-                if (script?.eligible) onChange({ ...selection, script: script.name })
+                if (script?.eligible) onChange({ ...withoutConsoleShell(selection), script: script.name })
               }}
             >
               <SelectTrigger id={`${id}-script`} className="w-full min-w-0">
@@ -155,7 +155,7 @@ export function NpmRunnerForm({ context, selection, blockedReason, shellDisabled
                 variant={active ? "secondary" : "outline"}
                 aria-pressed={active}
                 className="h-auto min-h-8 max-w-full py-1.5 font-mono text-caption whitespace-normal [overflow-wrap:anywhere]"
-                onClick={() => onChange({ action: "script", script: script.name, consoleShell: currentShell })}
+                onClick={() => onChange({ action: "script", script: script.name })}
               >
                 {script.name}
               </Button>

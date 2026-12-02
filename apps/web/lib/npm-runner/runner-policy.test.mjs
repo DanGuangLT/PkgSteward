@@ -10,6 +10,7 @@ import {
   runnerEligibility,
   buildRunRequest,
   runnerFollowHref,
+  withoutConsoleShell,
 } from "./runner-policy.ts"
 
 // TEST data; không phải yêu cầu nghiệp vụ.
@@ -116,4 +117,11 @@ test("runnerError promotes details.reason on generic 400/403/404/409 errors whil
   }
   const nonGeneric = runnerError(new ApiError(409, "TEST", "INPUT_CHANGED", { reason: "MANIFEST_MISSING" }))
   assert.equal(nonGeneric.code, "INPUT_CHANGED")
+})
+
+test("withoutConsoleShell strips consoleShell so non-shell edits never overwrite per-project overrides", () => {
+  const full = { action: "script", script: "dev", package: "pkg", consoleShell: "cmd" }
+  const stripped = withoutConsoleShell(full)
+  assert.deepEqual(stripped, { action: "script", script: "dev", package: "pkg" })
+  assert.equal("consoleShell" in stripped, false)
 })
