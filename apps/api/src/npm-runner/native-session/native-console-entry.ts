@@ -11,6 +11,7 @@ import type {
   NativeBridgeFrame,
 } from '@/npm-runner/native-session/native-protocol';
 import {
+  parseCoordinatorToSupervisorFrame,
   parseSupervisorToBridgeFrame,
   NativeProtocolError,
   sanitizeInitialEnv,
@@ -24,6 +25,7 @@ import {
   nativeCliIdentity,
   nativeProcessPort,
 } from '@/npm-runner/native-session/native-console-supervisor';
+import { createNamedPipeParentPort } from '@/npm-runner/native-session/native-pipe';
 import { buildInteractiveShellEnv } from '@/npm-runner/toolchain/runner-environment';
 import { windowsSystemRoot } from '@/platform/windows/windows-process-snapshot';
 import { toComparable } from '@/common/utils/path.util';
@@ -56,6 +58,7 @@ export interface INativeBridgeDeps {
   identity: INativeSessionIdentity;
   pid: number;
   systemRoot: string | undefined;
+  mode?: 'bridge-owned' | 'hosted-shell';
   parent: INativeParentPort;
   fs: Pick<typeof fs, 'openSync' | 'closeSync'>;
   isatty(fd: number): boolean;
@@ -217,6 +220,12 @@ export function createNativeConsoleBridge(deps: INativeBridgeDeps): {
     );
   };
   const start = (frame: INativeInitCommand, shell: boolean) => {
+    if (shell && deps.mode === 'hosted-shell') {
+      phase = 'shell';
+      send({ ...deps.identity, type: 'shell-handoff' });
+      finish({ exitCode: 0, signal: null });
+      return;
+    }
     try {
       let child: INativeConsoleChild;
       if (shell) {
@@ -361,15 +370,70 @@ export function createNativeConsoleBridge(deps: INativeBridgeDeps): {
   }
   return { settled };
 }
+export interface INativePipeCliConfig {
+  identity: INativeSessionIdentity;
+  pipePath: string;
+  token: string;
+}
+
+export function nativePipeCliConfig(
+  argv: readonly string[],
+  env: NodeJS.ProcessEnv,
+): INativePipeCliConfig | null {
+  const pipePath = env.PKGSTEWARD_PIPE;
+  const token = env.PKGSTEWARD_TOKEN;
+  for (const key of [
+    'PKGSTEWARD_PIPE',
+    'PKGSTEWARD_TOKEN',
+    'PKGSTEWARD_NODE',
+    'PKGSTEWARD_BRIDGE_ARG',
+    'PKGSTEWARD_JOB',
+    'PKGSTEWARD_GEN',
+  ]) {
+    delete env[key];
+  }
+  if (
+    argv.length !== 2 ||
+    typeof pipePath !== 'string' ||
+    !pipePath.startsWith('\\\\.\\pipe\\') ||
+    typeof token !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(token)
+  ) {
+    return null;
+  }
+  const identity = { jobId: argv[0], generation: Number(argv[1]) };
+  if (String(identity.generation) !== argv[1]) return null;
+  try {
+    parseCoordinatorToSupervisorFrame({ ...identity, type: 'stop' }, identity);
+    return { identity, pipePath, token };
+  } catch {
+    return null;
+  }
+}
+
 if (require.main === module) {
-  const identity = nativeCliIdentity(process.argv.slice(2));
-  if (!identity) process.exitCode = 1;
-  else {
+  const args = process.argv.slice(2);
+  const ipcIdentity = nativeCliIdentity(args);
+  const pipeConfig = ipcIdentity
+    ? null
+    : nativePipeCliConfig(args, process.env);
+  if (!ipcIdentity && !pipeConfig) {
+    process.exitCode = 1;
+  } else {
+    const identity = ipcIdentity ?? pipeConfig!.identity;
     const bridge = createNativeConsoleBridge({
       identity,
       pid: process.pid,
       systemRoot: process.env.SystemRoot,
-      parent: nativeProcessPort(),
+      mode: pipeConfig ? 'hosted-shell' : 'bridge-owned',
+      parent: pipeConfig
+        ? createNamedPipeParentPort({
+            pipePath: pipeConfig.pipePath,
+            token: pipeConfig.token,
+            identity,
+            pid: process.pid,
+          })
+        : nativeProcessPort(),
       fs,
       isatty,
       spawnInitial: spawnNativeInitial,

@@ -2045,7 +2045,7 @@
         "cmd": "cmd",
         "powershell": "powershell"
       },
-      "defaultShellHint": "Áp dụng cho các dự án chưa từng lưu lựa chọn shell riêng.",
+      "defaultShellHint": "Áp dụng cho mọi dự án ngay khi thay đổi; bạn vẫn có thể chọn riêng shell trong từng dự án sau đó.",
       "defaultPageSizeLabel": "Số mục mặc định mỗi nhóm / trang",
       "pageSizeOption": "{count} mục",
       "dateFormatLabel": "Định dạng hiển thị thời gian",

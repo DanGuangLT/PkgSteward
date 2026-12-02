@@ -2035,7 +2035,7 @@
         "cmd": "cmd",
         "powershell": "powershell"
       },
-      "defaultShellHint": "Used when a project has not saved a per-project shell choice.",
+      "defaultShellHint": "Applied to projects immediately when changed; you can still override the shell per project afterwards.",
       "defaultPageSizeLabel": "Default items per section / page",
       "pageSizeOption": "{count} items",
       "dateFormatLabel": "Timestamp display format",

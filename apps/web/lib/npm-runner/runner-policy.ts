@@ -19,6 +19,15 @@ export function normalizeConsoleShell(value: unknown): ConsoleShell {
   return value === "powershell" ? "powershell" : "cmd"
 }
 
+export function withoutConsoleShell(
+  selection: RunnerSelection,
+): Omit<RunnerSelection, "consoleShell"> {
+  const next: Omit<RunnerSelection, "consoleShell"> = { action: selection.action }
+  if (selection.package !== undefined) next.package = selection.package
+  if (selection.script !== undefined) next.script = selection.script
+  return next
+}
+
 export function isRecoveryHold(value: unknown): value is RunRecoveryHold {
   return (
     typeof value === "object"

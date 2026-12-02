@@ -228,3 +228,34 @@ test("broadcastLocalMutation notifies cross-tab listeners without bumping mutati
   unsubLocal()
   unsubUi()
 })
+
+test("clearViewStateByPrefix clears matching shell overrides without touching other view state", () => {
+  const storage = memoryStorage()
+  const store = createNavigationStore({ storage })
+  store.hydrate()
+
+  const shellP1 = makeViewStateKey("npmRunner:consoleShell", "D:\\TEST\\p1")
+  const shellP2 = makeViewStateKey("npmRunner:consoleShell", "D:\\TEST\\p2")
+  const queryKey = makeViewStateKey("projects:query", "main")
+
+  store.writeViewState(shellP1, runnerShellCodec, "cmd")
+  store.writeViewState(shellP2, runnerShellCodec, "powershell")
+  store.writeViewState(queryKey, createTextCodec(1), "react")
+
+  let uiNotifications = 0
+  const unsub = store.subscribe(() => {
+    uiNotifications += 1
+  })
+
+  store.clearViewStateByPrefix("npmRunner:consoleShell::")
+
+  assert.equal(store.readViewState(shellP1, runnerShellCodec), null)
+  assert.equal(store.readViewState(shellP2, runnerShellCodec), null)
+  assert.equal(store.readViewState(queryKey, createTextCodec(1)), "react")
+  assert.equal(uiNotifications, 1)
+
+  // Calling again when empty does not redundantly notify listeners
+  store.clearViewStateByPrefix("npmRunner:consoleShell::")
+  assert.equal(uiNotifications, 1)
+  unsub()
+})
