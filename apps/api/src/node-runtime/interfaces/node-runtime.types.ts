@@ -6,6 +6,9 @@ export type NodeRequirementSource =
 export type NodeCompatibilityStatus =
   'compatible' | 'mismatch' | 'unknown' | 'undeclared';
 
+export type ProjectManifestState =
+  'ok' | 'missing_manifest' | 'invalid_manifest';
+
 export interface INodeManagerInfo {
   id: NodeManagerId;
   label: string;
@@ -34,6 +37,7 @@ export interface IProjectNodeCompatibility {
   path: string;
   name: string | null;
   status: NodeCompatibilityStatus;
+  manifestState: ProjectManifestState;
   activeNodeVersion: string;
   effectiveRequirement: IProjectNodeRequirement | null;
   requirements: IProjectNodeRequirement[];
@@ -55,6 +59,7 @@ export interface INodeRuntimeOverview {
   activeVersionSupported: boolean;
   checkedAt: string;
   scanId: string | null;
+  skippedDriftedCount: number;
   managers: INodeManagerInfo[];
   installedVersions: string[];
   counts: INodeRuntimeSummaryCounts;

@@ -46,6 +46,7 @@ describe('project-node-reader', () => {
 
     const config = await readProjectNodeConfig(dir);
 
+    expect(config.manifestState).toBe('ok');
     expect(config.packageName).toBe('sample-app');
     expect(config.requirements).toEqual([
       {
@@ -190,5 +191,182 @@ describe('project-node-reader', () => {
 
     expect(readPaths).toEqual([]);
     expect(requirements).toEqual([]);
+  });
+
+  it('reports manifestState="ok" for valid plain-object package.json without engines.node', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pkgsteward-node-reader-'));
+    tempDirs.push(dir);
+    writeFileSync(
+      join(dir, 'package.json'),
+      JSON.stringify({ name: 'plain-app', version: '1.0.0' }),
+      'utf8',
+    );
+
+    const config = await readProjectNodeConfig(dir);
+
+    expect(config.manifestState).toBe('ok');
+    expect(config.packageName).toBe('plain-app');
+    expect(config.requirements).toEqual([]);
+  });
+
+  it('reports manifestState="missing_manifest" when package.json is absent (ENOENT/ENOTDIR) while preserving .nvmrc', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pkgsteward-node-reader-'));
+    tempDirs.push(dir);
+    writeFileSync(join(dir, '.nvmrc'), '22.18.0\n', 'utf8');
+
+    const realMissing = await readProjectNodeConfig(dir);
+    expect(realMissing.manifestState).toBe('missing_manifest');
+    expect(realMissing.packageName).toBeNull();
+    expect(realMissing.requirements).toHaveLength(1);
+    expect(realMissing.requirements[0]?.source).toBe('.nvmrc');
+
+    const depsEnotdir: IProjectNodeFsDeps = {
+      lstat: () =>
+        Promise.reject(
+          Object.assign(new Error('ENOTDIR'), { code: 'ENOTDIR' }),
+        ),
+      realpath: (p) => Promise.resolve(p),
+      readFile: () => Promise.resolve(''),
+    };
+    const enotdirConfig = await readProjectNodeConfig(
+      'D:\\Projects\\not-a-dir',
+      depsEnotdir,
+    );
+    expect(enotdirConfig.manifestState).toBe('missing_manifest');
+  });
+
+  it('reports manifestState="invalid_manifest" for corrupt JSON, non-plain-object, symlink, non-file, oversize, bad UTF-8, and inaccessible projectDir', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pkgsteward-node-reader-'));
+    tempDirs.push(dir);
+
+    // 1. Corrupt JSON
+    writeFileSync(join(dir, 'package.json'), '{not-valid-json', 'utf8');
+    expect((await readProjectNodeConfig(dir)).manifestState).toBe(
+      'invalid_manifest',
+    );
+
+    // 2. Non-plain-object JSON values
+    for (const raw of ['[]', 'null', '"hello"', '42']) {
+      writeFileSync(join(dir, 'package.json'), raw, 'utf8');
+      expect((await readProjectNodeConfig(dir)).manifestState).toBe(
+        'invalid_manifest',
+      );
+    }
+
+    // 3. Invalid raw bytes / bad UTF-8 causing invalid JSON
+    writeFileSync(
+      join(dir, 'package.json'),
+      Buffer.from([0xff, 0xfe, 0x00, 0x7b]),
+    );
+    expect((await readProjectNodeConfig(dir)).manifestState).toBe(
+      'invalid_manifest',
+    );
+
+    // 4. Symlinked package.json
+    const root = 'D:\\Projects\\app';
+    const symlinkDeps: IProjectNodeFsDeps = {
+      lstat: (filePath) =>
+        filePath.endsWith('package.json')
+          ? Promise.resolve(makeStat({ isFile: false, isSymbolicLink: true }))
+          : Promise.reject(
+              Object.assign(new Error('ENOENT'), { code: 'ENOENT' }),
+            ),
+      realpath: (p) => Promise.resolve(p),
+      readFile: () => Promise.resolve('{}'),
+    };
+    expect((await readProjectNodeConfig(root, symlinkDeps)).manifestState).toBe(
+      'invalid_manifest',
+    );
+
+    // 5. Non-file (e.g. directory named package.json)
+    const dirFileDeps: IProjectNodeFsDeps = {
+      lstat: (filePath) =>
+        filePath.endsWith('package.json')
+          ? Promise.resolve(makeStat({ isFile: false, isSymbolicLink: false }))
+          : Promise.reject(
+              Object.assign(new Error('ENOENT'), { code: 'ENOENT' }),
+            ),
+      realpath: (p) => Promise.resolve(p),
+      readFile: () => Promise.resolve('{}'),
+    };
+    expect((await readProjectNodeConfig(root, dirFileDeps)).manifestState).toBe(
+      'invalid_manifest',
+    );
+
+    // 6. Oversized package.json
+    const oversizeDeps: IProjectNodeFsDeps = {
+      lstat: (filePath) =>
+        filePath.endsWith('package.json')
+          ? Promise.resolve(makeStat({ size: 3 * 1024 * 1024 }))
+          : Promise.reject(
+              Object.assign(new Error('ENOENT'), { code: 'ENOENT' }),
+            ),
+      realpath: (p) => Promise.resolve(p),
+      readFile: () => Promise.resolve('{}'),
+    };
+    expect(
+      (await readProjectNodeConfig(root, oversizeDeps)).manifestState,
+    ).toBe('invalid_manifest');
+
+    // 7. readFile throws (EACCES / decode failure)
+    const readErrorDeps: IProjectNodeFsDeps = {
+      lstat: (filePath) =>
+        filePath.endsWith('package.json')
+          ? Promise.resolve(makeStat({ isFile: true, isSymbolicLink: false }))
+          : Promise.reject(
+              Object.assign(new Error('ENOENT'), { code: 'ENOENT' }),
+            ),
+      realpath: (p) => Promise.resolve(p),
+      readFile: () => Promise.reject(new Error('Invalid UTF-8 sequence')),
+    };
+    expect(
+      (await readProjectNodeConfig(root, readErrorDeps)).manifestState,
+    ).toBe('invalid_manifest');
+
+    // 8. Inaccessible projectDir (realpath throws)
+    const inaccessibleDirDeps: IProjectNodeFsDeps = {
+      lstat: () => Promise.resolve(makeStat({})),
+      realpath: () =>
+        Promise.reject(Object.assign(new Error('EACCES'), { code: 'EACCES' })),
+      readFile: () => Promise.resolve('{}'),
+    };
+    expect(
+      (await readProjectNodeConfig(root, inaccessibleDirDeps)).manifestState,
+    ).toBe('invalid_manifest');
+
+    // 9. lstat throws non-ENOENT/non-ENOTDIR error (e.g. EACCES) on package.json
+    const eaccesLstatDeps: IProjectNodeFsDeps = {
+      lstat: (filePath) =>
+        filePath.endsWith('package.json')
+          ? Promise.reject(
+              Object.assign(new Error('EACCES'), { code: 'EACCES' }),
+            )
+          : Promise.reject(
+              Object.assign(new Error('ENOENT'), { code: 'ENOENT' }),
+            ),
+      realpath: (p) => Promise.resolve(p),
+      readFile: () => Promise.resolve('{}'),
+    };
+    expect(
+      (await readProjectNodeConfig(root, eaccesLstatDeps)).manifestState,
+    ).toBe('invalid_manifest');
+
+    // 10. package.json realpath escapes projectDirReal
+    const escapeDeps: IProjectNodeFsDeps = {
+      lstat: (filePath) =>
+        filePath.endsWith('package.json')
+          ? Promise.resolve(makeStat({ isFile: true, isSymbolicLink: false }))
+          : Promise.reject(
+              Object.assign(new Error('ENOENT'), { code: 'ENOENT' }),
+            ),
+      realpath: (filePath) =>
+        filePath.endsWith('package.json')
+          ? Promise.resolve('C:\\Windows\\System32\\package.json')
+          : Promise.resolve(filePath),
+      readFile: () => Promise.resolve('{}'),
+    };
+    expect((await readProjectNodeConfig(root, escapeDeps)).manifestState).toBe(
+      'invalid_manifest',
+    );
   });
 });

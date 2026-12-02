@@ -6,6 +6,7 @@ import type {
   IProjectNodeRequirement,
   NodeCompatibilityStatus,
   NodeRequirementSource,
+  ProjectManifestState,
 } from '@/node-runtime/interfaces/node-runtime.types';
 
 const SAFE_VERSION_RE = /^[0-9]+(?:\.[0-9]+(?:\.[0-9]+)?)?$/;
@@ -251,11 +252,13 @@ export function buildSafeManagerCommands(
 export function evaluateProjectNodeCompatibility(input: {
   projectPath: string;
   projectName: string | null;
+  manifestState?: ProjectManifestState;
   activeVersion: string;
   requirements: readonly IProjectNodeRequirement[];
   installedVersions: readonly string[];
   managers: readonly INodeManagerInfo[];
 }): IProjectNodeCompatibility {
+  const manifestState: ProjectManifestState = input.manifestState ?? 'ok';
   const orderedRequirements = [...input.requirements].sort(
     (a, b) =>
       REQUIREMENT_PRECEDENCE.indexOf(a.source) -
@@ -268,6 +271,7 @@ export function evaluateProjectNodeCompatibility(input: {
       path: input.projectPath,
       name: input.projectName,
       status: 'undeclared',
+      manifestState,
       activeNodeVersion: input.activeVersion,
       effectiveRequirement: null,
       requirements: [],
@@ -282,6 +286,7 @@ export function evaluateProjectNodeCompatibility(input: {
       path: input.projectPath,
       name: input.projectName,
       status: 'unknown',
+      manifestState,
       activeNodeVersion: input.activeVersion,
       effectiveRequirement,
       requirements: orderedRequirements,
@@ -317,6 +322,7 @@ export function evaluateProjectNodeCompatibility(input: {
     path: input.projectPath,
     name: input.projectName,
     status,
+    manifestState,
     activeNodeVersion: input.activeVersion,
     effectiveRequirement,
     requirements: orderedRequirements,
