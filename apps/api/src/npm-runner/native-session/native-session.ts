@@ -135,6 +135,7 @@ export function createNativeSession(
   options: INativeSessionOptions,
 ): INativeSession {
   const identity = { ...options.identity };
+  const hostedShell = options.preflight.shell === 'powershell';
   const initFrame = parseCoordinatorToSupervisorFrame(options.init, identity);
   if (
     initFrame.type !== 'init' ||
@@ -174,6 +175,7 @@ export function createNativeSession(
   let initSent = false;
   let shellGoSent = false;
   let initialPid: number | null = null;
+  let launcherIdentity: INativeProcessIdentity | null = null;
   let initialResultSeen = false;
   let cleanupRunning = false;
   let queue = Promise.resolve();
@@ -229,17 +231,19 @@ export function createNativeSession(
       ids.shell,
     ].filter((id): id is INativeProcessIdentity => !!id);
   };
+  const dedupeIdentities = (
+    ids: readonly INativeProcessIdentity[],
+  ): INativeProcessIdentity[] => [
+    ...new Map(ids.map((id) => [`${id.pid}:${id.creationTime}`, id])).values(),
+  ];
   const allOwned = (): INativeProcessIdentity[] => {
     const ids = [
       state.identities.supervisor,
+      launcherIdentity,
       ...liveSeeds(),
       ...state.tracked,
     ].filter((id): id is INativeProcessIdentity => !!id);
-    return [
-      ...new Map(
-        ids.map((id) => [`${id.pid}:${id.creationTime}`, id]),
-      ).values(),
-    ];
+    return dedupeIdentities(ids);
   };
   const unretiredInitialSeed = (): INativeProcessIdentity | null => {
     if (
@@ -263,7 +267,8 @@ export function createNativeSession(
         ([ownedRole, owned]) =>
           !(ownedRole === 'initial' && state.initialRetired) &&
           owned.pid === pid,
-      )
+      ) ||
+      state.tracked.some((owned) => owned.pid === pid)
     )
       fault('protocol_error');
   };
@@ -292,19 +297,29 @@ export function createNativeSession(
       const tree = await deps.platform.descendants(
         [
           ...(supervisor ? [supervisor] : []),
+          ...(launcherIdentity ? [launcherIdentity] : []),
           ...liveSeeds(),
           ...(initialSeed ? [initialSeed] : []),
         ],
         state.tracked,
       );
       if (tree.status !== 'ok') return false;
-      state.tracked = tree.identities;
+      state.tracked = dedupeIdentities([
+        ...(launcherIdentity ? [launcherIdentity] : []),
+        ...tree.identities,
+      ]);
       try {
         await persist();
       } catch {
         /* no launch/go allowed after this point */
       }
-      const attempt = await deps.platform.stopTree(liveSeeds(), state.tracked);
+      const attempt = await deps.platform.stopTree(
+        dedupeIdentities([
+          ...liveSeeds(),
+          ...(launcherIdentity ? [launcherIdentity] : []),
+        ]),
+        state.tracked,
+      );
       return (
         (!child || !!supervisor) &&
         attempt === 'attempted' &&
@@ -342,7 +357,8 @@ export function createNativeSession(
     const base =
       rawTermination === 'window_closed' &&
       state.sessionOutcome &&
-      state.identities.shell
+      state.identities.shell &&
+      (!hostedShell || shellGoSent)
         ? 'session_exit'
         : rawTermination;
     originalTermination ??= base;
@@ -429,11 +445,23 @@ export function createNativeSession(
     await persist();
     if (stopped) return;
     spawnBridgeSent = true;
-    send({
-      ...identity,
-      type: 'spawn-bridge',
-      execPath: state.entries.execPath,
-    });
+    send(
+      hostedShell
+        ? {
+            ...identity,
+            type: 'spawn-bridge',
+            execPath: state.entries.execPath,
+            shell: 'powershell',
+            shellFile: options.preflight.shellFile,
+            cwd: initFrame.cwd,
+            shellEnv: initFrame.shellEnv,
+          }
+        : {
+            ...identity,
+            type: 'spawn-bridge',
+            execPath: state.entries.execPath,
+          },
+    );
   };
   const maybeInit = async () => {
     if (stopped || initSent || !bridgeReady || !state.identities.bridge) return;
@@ -522,7 +550,10 @@ export function createNativeSession(
         const tree = await deps.platform.descendants([seed], []);
         if (tree.status !== 'ok') fault('termination_unconfirmed');
         // Children left by the initial command cannot overlap the manual prompt.
-        state.tracked = tree.identities;
+        state.tracked = dedupeIdentities([
+          ...(launcherIdentity ? [launcherIdentity] : []),
+          ...tree.identities,
+        ]);
         await persist();
         if (stopped) return;
         const stopTargets = initial ? [initial] : [];
@@ -537,7 +568,7 @@ export function createNativeSession(
         )
           fault('termination_unconfirmed');
         state.initialRetired = true;
-        state.tracked = [];
+        state.tracked = launcherIdentity ? [launcherIdentity] : [];
         await persist();
         try {
           deps.callbacks?.onInitialOutcome?.({ ...state.initialOutcome });
@@ -561,6 +592,27 @@ export function createNativeSession(
         return;
       }
       case 'shell-spawned':
+        if (hostedShell) {
+          if (
+            !shellGoSent ||
+            !state.identities.shell ||
+            frame.pid !== state.identities.shell.pid ||
+            !state.initialRetired
+          )
+            fault('protocol_error');
+          if (state.identities.bridge) {
+            const bridgeGone = await deps.platform.verifyGone([
+              state.identities.bridge,
+            ]);
+            if (bridgeGone !== 'verified') fault('termination_unconfirmed');
+            if (stopped) return;
+            delete state.identities.bridge;
+          }
+          state.phase = 'shell_running';
+          await persist();
+          clearHandshake();
+          return;
+        }
         if (
           !shellGoSent ||
           state.identities.shell ||
@@ -602,21 +654,50 @@ export function createNativeSession(
         supervisorReady = true;
         await maybeSpawnBridge();
         return;
-      case 'bridge-spawned':
+      case 'shell-host-spawned': {
         if (
+          !hostedShell ||
           !spawnBridgeSent ||
-          state.identities.bridge ||
+          state.identities.shell ||
           !state.identities.supervisor
         )
           fault('protocol_error');
-        await capture(
-          'bridge',
-          frame.pid,
-          state.entries.execPath,
+        const launcherCapture = await deps.platform.capture(
+          frame.launcherPid,
+          options.preflight.shellFile,
           state.identities.supervisor.pid,
+        );
+        if (launcherCapture.status !== 'ok') fault('start_failed');
+        assertUniquePid(launcherCapture.identity.pid);
+        launcherIdentity = launcherCapture.identity;
+        state.tracked = dedupeIdentities([
+          ...state.tracked,
+          launcherCapture.identity,
+        ]);
+        await capture(
+          'shell',
+          frame.pid,
+          options.preflight.shellFile,
+          frame.launcherPid,
         );
         await persist();
         return;
+      }
+      case 'bridge-spawned': {
+        if (
+          !spawnBridgeSent ||
+          state.identities.bridge ||
+          !state.identities.supervisor ||
+          (hostedShell && !state.identities.shell)
+        )
+          fault('protocol_error');
+        const parentPid = hostedShell
+          ? state.identities.shell!.pid
+          : state.identities.supervisor.pid;
+        await capture('bridge', frame.pid, state.entries.execPath, parentPid);
+        await persist();
+        return;
+      }
       case 'bridge-frame':
         await handleBridge(frame.payload);
         return;
@@ -690,7 +771,9 @@ export function createNativeSession(
                 signal: frame.payload.signal,
               };
               void stop(
-                state.identities.shell ? 'session_exit' : 'window_closed',
+                state.identities.shell && (!hostedShell || shellGoSent)
+                  ? 'session_exit'
+                  : 'window_closed',
               );
             } else
               void stop(
