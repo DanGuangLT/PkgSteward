@@ -1,5 +1,6 @@
 import {
   createNativeConsoleBridge,
+  nativePipeCliConfig,
   spawnNativeInitial,
   spawnNativeShell,
   type INativeConsoleChild,
@@ -46,7 +47,11 @@ const init: INativeInitCommand = {
 const flush = async () => {
   for (let i = 0; i < 8; i++) await Promise.resolve();
 };
-function setup(tty = true, parent?: INativeParentPort) {
+function setup(
+  tty = true,
+  parent?: INativeParentPort,
+  mode?: 'bridge-owned' | 'hosted-shell',
+) {
   let message!: (raw: unknown) => void;
   let disconnect!: () => void;
   let initialDone!: (outcome: {
@@ -111,6 +116,7 @@ function setup(tty = true, parent?: INativeParentPort) {
     },
     spawnInitial,
     spawnShell,
+    ...(mode ? { mode } : {}),
   });
   return {
     bridge,
@@ -471,5 +477,80 @@ describe('native console bridge', () => {
         message: 'Native console bridge failed',
       });
     }
+  });
+  it('in hosted-shell mode, emits shell-handoff and settles cleanly with exitCode 0 on open-shell-go without spawning a nested shell', async () => {
+    const s = setup(true, undefined, 'hosted-shell');
+    const psInit: INativeInitCommand = {
+      ...init,
+      shell: 'powershell',
+      shellFile:
+        'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+      shellArgs: ['-NoLogo', '-NoProfile'],
+    };
+    s.message(psInit);
+    expect(s.spawnInitial).toHaveBeenCalledTimes(1);
+    s.initialDone({ exitCode: 0, signal: null });
+    await flush();
+    expect(s.send).toHaveBeenLastCalledWith({
+      ...identity,
+      type: 'initial-result',
+      exitCode: 0,
+      signal: null,
+    });
+
+    s.message({ ...identity, type: 'open-shell-go' });
+    const outcome = await s.bridge.settled;
+    expect(outcome).toEqual({ exitCode: 0, signal: null });
+    expect(s.spawnShell).not.toHaveBeenCalled();
+    expect(s.send).toHaveBeenLastCalledWith({
+      ...identity,
+      type: 'shell-handoff',
+    });
+    expect(s.fs.closeSync).toHaveBeenCalledTimes(2);
+  });
+  it('in hosted-shell mode, settles with null exitCode (CLI 1) on stop so outer host closes without interactive prompt', async () => {
+    const s = setup(true, undefined, 'hosted-shell');
+    const psInit: INativeInitCommand = {
+      ...init,
+      shell: 'powershell',
+      shellFile:
+        'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+      shellArgs: ['-NoLogo', '-NoProfile'],
+    };
+    s.message(psInit);
+    s.message({ ...identity, type: 'stop' });
+    const outcome = await s.bridge.settled;
+    expect(outcome).toEqual({ exitCode: null, signal: null });
+    expect(s.initial.kill).toHaveBeenCalledTimes(1);
+    expect(s.send.mock.calls.some(([f]) => f.type === 'shell-handoff')).toBe(
+      false,
+    );
+  });
+  it('validates nativePipeCliConfig and scrubs PKGSTEWARD_* launcher variables from env', () => {
+    const validToken = 'a'.repeat(64);
+    const validPipe = `\\\\.\\pipe\\pkgsteward-native-${identity.jobId}-1-0123456789abcdef`;
+    const env: NodeJS.ProcessEnv = {
+      PATH: 'C:\\Windows\\System32',
+      PKGSTEWARD_PIPE: validPipe,
+      PKGSTEWARD_TOKEN: validToken,
+      PKGSTEWARD_NODE: 'C:\\node\\node.exe',
+      PKGSTEWARD_BRIDGE_ARG: 'bridge.js',
+      PKGSTEWARD_JOB: identity.jobId,
+      PKGSTEWARD_GEN: '1',
+    };
+    const cfg = nativePipeCliConfig([identity.jobId, '1'], env);
+    expect(cfg).toEqual({
+      identity,
+      pipePath: validPipe,
+      token: validToken,
+    });
+    expect(env).toEqual({ PATH: 'C:\\Windows\\System32' });
+
+    const badEnv: NodeJS.ProcessEnv = {
+      PKGSTEWARD_PIPE: 'D:\\not-a-pipe',
+      PKGSTEWARD_TOKEN: 'short',
+    };
+    expect(nativePipeCliConfig([identity.jobId, '1'], badEnv)).toBeNull();
+    expect(badEnv).toEqual({});
   });
 });

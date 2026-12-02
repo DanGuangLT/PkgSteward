@@ -256,4 +256,71 @@ describe('native session protocol', () => {
     expect(() => sequence.accept(init())).toThrow();
     expect(() => sequence.accept(frame('stop'))).toThrow();
   });
+  it('supports hosted PowerShell spawn-bridge, shell-host-spawned, and shell-handoff frames with strict validation', () => {
+    const hostedSpawn = frame('spawn-bridge', {
+      execPath: 'C:\\node\\node.exe',
+      shell: 'powershell',
+      shellFile:
+        'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+      cwd: 'D:\\TEST\\project',
+      shellEnv: { USERPROFILE: 'C:\\Users\\TEST', NPM_TOKEN: 'secret' },
+    });
+    const parsedSpawn = parseCoordinatorToSupervisorFrame(
+      hostedSpawn,
+      identity,
+    );
+    expect(parsedSpawn).toEqual({
+      ...hostedSpawn,
+      shellEnv: { USERPROFILE: 'C:\\Users\\TEST' },
+    });
+    expect(() => parseSupervisorToBridgeFrame(hostedSpawn, identity)).toThrow();
+    expect(() =>
+      parseCoordinatorToSupervisorFrame(
+        frame('spawn-bridge', {
+          execPath: 'C:\\node\\node.exe',
+          shell: 'cmd',
+          shellFile: 'C:\\Windows\\System32\\cmd.exe',
+          cwd: 'D:\\TEST',
+          shellEnv: {},
+        }),
+        identity,
+      ),
+    ).toThrow();
+    expect(() =>
+      parseCoordinatorToSupervisorFrame(
+        frame('spawn-bridge', {
+          execPath: 'C:\\node\\node.exe',
+          shell: 'powershell',
+        }),
+        identity,
+      ),
+    ).toThrow();
+
+    const hostSpawned = frame('shell-host-spawned', {
+      pid: 410,
+      launcherPid: 405,
+    });
+    expect(parseSupervisorToCoordinatorFrame(hostSpawned, identity)).toEqual(
+      hostSpawned,
+    );
+    expect(() => parseBridgeToSupervisorFrame(hostSpawned, identity)).toThrow();
+    expect(() =>
+      parseSupervisorToCoordinatorFrame(
+        frame('shell-host-spawned', { pid: 0, launcherPid: 405 }),
+        identity,
+      ),
+    ).toThrow();
+
+    const handoff = frame('shell-handoff');
+    expect(parseBridgeToSupervisorFrame(handoff, identity)).toEqual(handoff);
+    expect(() =>
+      parseSupervisorToCoordinatorFrame(handoff, identity),
+    ).toThrow();
+    expect(
+      parseSupervisorToCoordinatorFrame(
+        frame('bridge-frame', { payload: handoff }),
+        identity,
+      ),
+    ).toEqual(frame('bridge-frame', { payload: handoff }));
+  });
 });

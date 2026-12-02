@@ -366,6 +366,26 @@ export function createNavigationStore(options: NavigationStoreOptions = {}) {
     notify()
   }
 
+  function clearViewStateByPrefix(prefix: string): void {
+    if (!prefix) return
+    let removed = false
+    for (const key of Object.keys(envelope.entries)) {
+      if (key.startsWith(prefix)) {
+        delete envelope.entries[key]
+        removed = true
+      }
+    }
+    for (const key of decodedCache.keys()) {
+      if (key.startsWith(prefix)) {
+        decodedCache.delete(key)
+        removed = true
+      }
+    }
+    if (!removed) return
+    persist()
+    notify()
+  }
+
   function scrollKey(entryId: string, routeKey: string): string {
     return `${entryId}@@${routeKey}`
   }
@@ -514,6 +534,7 @@ export function createNavigationStore(options: NavigationStoreOptions = {}) {
     readViewState,
     writeViewState,
     clearViewState,
+    clearViewStateByPrefix,
     setScroll,
     getScroll,
     setPendingReturnScroll,
@@ -543,4 +564,8 @@ export function invalidateNavigationSnapshots(
   options?: BumpMutationEpochOptions,
 ): number {
   return getDefaultNavigationStore().bumpMutationEpoch(reason, options)
+}
+
+export function clearNavigationViewStateByPrefix(prefix: string): void {
+  getDefaultNavigationStore().clearViewStateByPrefix(prefix)
 }

@@ -16,7 +16,10 @@ const created = '2026-11-17T00:00:00.000Z';
 const flush = async () => {
   for (let i = 0; i < 50; i++) await Promise.resolve();
 };
-function setup(overrides?: { beforeInit?: () => Promise<void> }) {
+function setup(overrides?: {
+  beforeInit?: () => Promise<void>;
+  shell?: 'cmd' | 'powershell';
+}) {
   let receive!: (raw: unknown) => void;
   let disconnect!: () => void;
   let exit!: (code: number | null, signal: string | null) => void;
@@ -42,15 +45,21 @@ function setup(overrides?: { beforeInit?: () => Promise<void> }) {
       return remove;
     },
   } satisfies INativeChild;
+  const shell = overrides?.shell ?? 'cmd';
+  const shellFile =
+    shell === 'powershell'
+      ? 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+      : 'C:\\Windows\\System32\\cmd.exe';
+  const shellArgs = shell === 'powershell' ? ['-NoLogo', '-NoProfile'] : ['/d'];
   const preflight = {
     execPath: 'C:\\node\\node.exe',
     supervisorFile:
       'C:\\api\\dist\\npm-runner\\native-session\\native-console-supervisor.js',
     bridgeFile:
       'C:\\api\\dist\\npm-runner\\native-session\\native-console-entry.js',
-    shell: 'cmd' as const,
-    shellFile: 'C:\\Windows\\System32\\cmd.exe',
-    shellArgs: ['/d'],
+    shell,
+    shellFile,
+    shellArgs,
     systemRoot: 'C:\\Windows',
     files: [],
   };
@@ -135,10 +144,10 @@ function setup(overrides?: { beforeInit?: () => Promise<void> }) {
         initialArgs: ['C:\\npm\\npm-cli.js'],
         cwd: 'C:\\project',
         env: { SECRET: 'never journal' },
-        shell: 'cmd',
+        shell,
         shellFile: preflight.shellFile,
-        shellArgs: ['/d'],
-        shellEnv: {},
+        shellArgs,
+        shellEnv: shell === 'powershell' ? { USERPROFILE: 'C:\\user' } : {},
       },
     },
   );
@@ -696,5 +705,91 @@ describe('native session coordinator barriers', () => {
       termination: 'protocol_error',
     });
     expect(dup.platform.capture).toHaveBeenCalledTimes(2);
+  });
+
+  it('supports powershell hosted-shell lifecycle: shell-host-spawned, bridge parented by shell, bridge retirement on handoff, and session-exit', async () => {
+    const s = setup({ shell: 'powershell' });
+    await s.session.start();
+    await s.message({ type: 'supervisor-ready' });
+
+    expect(s.child.send).toHaveBeenCalledWith({
+      ...identity,
+      type: 'spawn-bridge',
+      execPath: 'C:\\node\\node.exe',
+      shell: 'powershell',
+      shellFile:
+        'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+      cwd: 'C:\\project',
+      shellEnv: { USERPROFILE: 'C:\\user' },
+    });
+
+    await s.message({ type: 'shell-host-spawned', pid: 41, launcherPid: 15 });
+    expect(s.platform.capture).toHaveBeenCalledWith(
+      15,
+      'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+      10,
+    );
+    expect(s.platform.capture).toHaveBeenCalledWith(
+      41,
+      'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+      15,
+    );
+    expect(s.session.snapshot().identities.shell?.pid).toBe(41);
+    expect(s.session.snapshot().tracked).toContainEqual(
+      expect.objectContaining({ pid: 15, parentPid: 10 }),
+    );
+
+    await s.message({ type: 'bridge-spawned', pid: 20 });
+    expect(s.platform.capture).toHaveBeenCalledWith(
+      20,
+      'C:\\node\\node.exe',
+      41,
+    );
+
+    await s.bridgeFrame({ type: 'bridge-ready', pid: 20 });
+    await s.bridgeFrame({ type: 'initial-spawned', pid: 30 });
+    await s.bridgeFrame({ type: 'initial-result', exitCode: 0, signal: null });
+    expect(s.child.send).toHaveBeenCalledWith({
+      ...identity,
+      type: 'open-shell-go',
+    });
+
+    await s.bridgeFrame({ type: 'shell-spawned', pid: 41 });
+    // Bridge identity must be verified gone & retired after handoff so OS PID reuse cannot happen.
+    expect(s.platform.verifyGone).toHaveBeenCalledWith([
+      expect.objectContaining({ pid: 20, parentPid: 41 }),
+    ]);
+    expect(s.session.snapshot().identities.bridge).toBeUndefined();
+    expect(s.session.snapshot().phase).toBe('shell_running');
+
+    await s.bridgeFrame({ type: 'session-exit', exitCode: 0, signal: null });
+    expect(await s.session.settled).toMatchObject({
+      phase: 'closed',
+      termination: 'session_exit',
+      cleanupVerified: true,
+    });
+  });
+
+  it('in powershell hosted-shell mode, treats bridge-exit during initial_running as window_closed and includes tracked launcher on verifyGone', async () => {
+    const s = setup({ shell: 'powershell' });
+    await s.session.start();
+    await s.message({ type: 'supervisor-ready' });
+    await s.message({ type: 'shell-host-spawned', pid: 41, launcherPid: 15 });
+    await s.message({ type: 'bridge-spawned', pid: 20 });
+    await s.bridgeFrame({ type: 'bridge-ready', pid: 20 });
+    await s.bridgeFrame({ type: 'initial-spawned', pid: 30 });
+
+    await s.message({ type: 'bridge-exit', exitCode: 1, signal: null });
+    expect(await s.session.settled).toMatchObject({
+      phase: 'closed',
+      termination: 'window_closed',
+      cleanupVerified: true,
+    });
+    const finalVerifyCall = (
+      s.platform.verifyGone.mock.calls.at(-1) as [{ pid: number }[]] | undefined
+    )?.[0];
+    expect(finalVerifyCall?.map((id) => id.pid)).toEqual(
+      expect.arrayContaining([10, 15, 20, 30, 41]),
+    );
   });
 });

@@ -1,3 +1,4 @@
+import 'reflect-metadata';
 import { execa } from 'execa';
 import { win32 } from 'node:path';
 import * as fs from 'node:fs/promises';
@@ -13,13 +14,30 @@ import {
   NativeCommandSequence,
   parseBridgeToSupervisorFrame,
   parseCoordinatorToSupervisorFrame,
+  sanitizeShellEnv,
 } from '@/npm-runner/native-session/native-protocol';
+import {
+  createNamedPipeBridgeServer,
+  generatePipeCredentials,
+  type INamedPipeBridgeServer,
+} from '@/npm-runner/native-session/native-pipe';
+import { buildInteractiveShellEnv } from '@/npm-runner/toolchain/runner-environment';
 import {
   runnerIdentity,
   sameRunnerIdentity,
 } from '@/npm-runner/toolchain/runner-tool';
 import { isFullyQualifiedPath, toComparable } from '@/common/utils/path.util';
 import { windowsSystemRoot } from '@/platform/windows/windows-process-snapshot';
+
+export const POWERSHELL_BRIDGE_BOOTSTRAP_COMMAND =
+  '$p = New-Object System.Diagnostics.Process; $p.StartInfo.FileName = $env:PKGSTEWARD_NODE; $p.StartInfo.Arguments = $env:PKGSTEWARD_BRIDGE_ARG; $p.StartInfo.UseShellExecute = $false; $started = $false; try { $started = $p.Start(); if ($started) { $p.WaitForExit() } } finally { $c = if ($started -and $p.HasExited) { $p.ExitCode } else { 1 }; Remove-Item Env:PKGSTEWARD_* -ErrorAction SilentlyContinue; $p.Dispose(); if ($c -ne 0) { exit $c } }';
+
+export const POWERSHELL_HOST_LAUNCHER_COMMAND =
+  "$psi = New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName = $env:PKGSTEWARD_HOST_FILE; $psi.Arguments = $env:PKGSTEWARD_HOST_ARGS; $psi.WorkingDirectory = $env:PKGSTEWARD_HOST_CWD; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $false; $psi.EnvironmentVariables.Remove('PKGSTEWARD_HOST_FILE'); $psi.EnvironmentVariables.Remove('PKGSTEWARD_HOST_ARGS'); $psi.EnvironmentVariables.Remove('PKGSTEWARD_HOST_CWD'); $p = [System.Diagnostics.Process]::Start($psi); if (-not $p) { exit 1 }; [Console]::Out.WriteLine($p.Id); [Console]::Out.Flush(); $p.WaitForExit(); $code = $p.ExitCode; $p.Dispose(); exit $code";
+
+function encodePowerShellCommand(script: string): string {
+  return Buffer.from(script, 'utf16le').toString('base64');
+}
 
 export interface INativeExitOutcome {
   exitCode: number | null;
@@ -134,6 +152,130 @@ export function nativeLaunchOptions(
     env: { SystemRoot: systemRoot, Path: win32.join(systemRoot, 'System32') },
   };
 }
+export interface IPowerShellHostChild {
+  readonly pid: number | undefined;
+  readonly hostPid: Promise<number>;
+  onExit(
+    listener: (exitCode: number | null, signal: string | null) => void,
+  ): () => void;
+  kill(): void;
+}
+export type SpawnPowerShellHost = (
+  file: string,
+  args: string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number },
+) => IPowerShellHostChild;
+
+export function spawnPowerShellHost(
+  file: string,
+  args: string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number },
+): IPowerShellHostChild {
+  const child = execa(file, args, {
+    cwd: options.cwd,
+    env: options.env,
+    detached: true,
+    windowsHide: true,
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'ignore',
+    shell: false,
+    extendEnv: false,
+    cleanup: false,
+    killDescendants: false,
+    preferLocal: false,
+    buffer: false,
+    reject: false,
+    verbose: 'none',
+  });
+  void child.catch(() => undefined);
+  const native = child.nodeChildProcess;
+
+  const hostPid = new Promise<number>((resolve, reject) => {
+    let settled = false;
+    let buf = '';
+    const timeoutMs = options.timeoutMs ?? 10_000;
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error('Timed out waiting for PowerShell host PID'));
+    }, timeoutMs);
+
+    const onData = (chunk: string | Buffer) => {
+      if (settled) return;
+      buf += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+      if (Buffer.byteLength(buf, 'utf8') > 64) {
+        cleanup();
+        reject(new Error('PowerShell host PID output exceeded limit'));
+        return;
+      }
+      const nl = buf.indexOf('\n');
+      if (nl === -1) return;
+      const line = buf.slice(0, nl).trim();
+      cleanup();
+      if (!/^[1-9]\d{0,9}$/.test(line)) {
+        reject(new Error('Invalid PowerShell host PID'));
+        return;
+      }
+      const pid = Number(line);
+      if (!Number.isSafeInteger(pid) || pid <= 0) {
+        reject(new Error('Unsafe PowerShell host PID'));
+        return;
+      }
+      resolve(pid);
+    };
+    const onEarlyExit = () => {
+      if (settled) return;
+      cleanup();
+      reject(new Error('PowerShell launcher exited before reporting host PID'));
+    };
+    const cleanup = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      native.stdout?.off('data', onData);
+      native.off('exit', onEarlyExit);
+      native.off('error', onEarlyExit);
+    };
+
+    if (!native.stdout) {
+      cleanup();
+      reject(new Error('Missing PowerShell launcher stdout pipe'));
+      return;
+    }
+    native.stdout.setEncoding('utf8');
+    native.stdout.on('data', onData);
+    native.on('exit', onEarlyExit);
+    native.on('error', onEarlyExit);
+  });
+  void hostPid.catch(() => undefined);
+
+  return {
+    get pid() {
+      return child.pid;
+    },
+    hostPid,
+    onExit(listener) {
+      let sent = false;
+      const done = (code: number | null, signal: string | null) => {
+        if (!sent) {
+          sent = true;
+          listener(code, signal);
+        }
+      };
+      const onError = () => done(null, null);
+      native.on('exit', done);
+      native.on('error', onError);
+      return () => {
+        native.off('exit', done);
+        native.off('error', onError);
+      };
+    },
+    kill() {
+      native.kill();
+    },
+  };
+}
+
 export interface INativeSupervisorDeps {
   identity: INativeSessionIdentity;
   execPath: string;
@@ -143,6 +285,13 @@ export interface INativeSupervisorDeps {
   parent: INativeParentPort;
   spawn: NativeNodeSpawn;
   taskkill(file: string, args: string[], timeoutMs: number): Promise<void>;
+  spawnPowerShellHost?: SpawnPowerShellHost;
+  createPipeServer?: typeof createNamedPipeBridgeServer;
+  setTimer?: (
+    callback: () => void,
+    ms: number,
+  ) => ReturnType<typeof setTimeout>;
+  clearTimer?: (handle: ReturnType<typeof setTimeout>) => void;
 }
 export function createNativeConsoleSupervisor(deps: INativeSupervisorDeps): {
   settled: Promise<void>;
@@ -150,8 +299,24 @@ export function createNativeConsoleSupervisor(deps: INativeSupervisorDeps): {
   const sequence = new NativeCommandSequence(deps.identity);
   const root = windowsSystemRoot(deps.systemRoot);
   const bridgeFile = win32.join(deps.entryDir, 'native-console-entry.js');
+  const setTimerFn = deps.setTimer ?? ((cb, ms) => setTimeout(cb, ms));
+  const clearTimerFn = deps.clearTimer ?? ((h) => clearTimeout(h));
+  const spawnPsHostFn = deps.spawnPowerShellHost ?? spawnPowerShellHost;
+  const createPipeServerFn =
+    deps.createPipeServer ?? createNamedPipeBridgeServer;
+
   let child: INativeChild | null = null;
   let childLive = false;
+  let disconnectTimer: ReturnType<typeof setTimeout> | undefined;
+
+  let pipeServer: INamedPipeBridgeServer | null = null;
+  let psLauncher: IPowerShellHostChild | null = null;
+  let launcherLive = false;
+  let hostPidValue: number | null = null;
+  let openShellGoSent = false;
+  let shellHandoffDone = false;
+  let pipeDisconnectTimer: ReturnType<typeof setTimeout> | undefined;
+
   let bridgeSessionEnded = false;
   let stopping = false;
   let finished = false;
@@ -162,6 +327,16 @@ export function createNativeConsoleSupervisor(deps: INativeSupervisorDeps): {
   const settled = new Promise<void>((done) => {
     resolve = done;
   });
+  const clearGraceTimers = () => {
+    if (disconnectTimer !== undefined) {
+      clearTimerFn(disconnectTimer);
+      disconnectTimer = undefined;
+    }
+    if (pipeDisconnectTimer !== undefined) {
+      clearTimerFn(pipeDisconnectTimer);
+      pipeDisconnectTimer = undefined;
+    }
+  };
   const send = (frame: NativeSupervisorFrame) => {
     try {
       deps.parent.send(frame);
@@ -172,10 +347,61 @@ export function createNativeConsoleSupervisor(deps: INativeSupervisorDeps): {
   const finish = () => {
     if (finished) return;
     finished = true;
+    clearGraceTimers();
+    if (pipeServer) {
+      try {
+        pipeServer.close();
+      } catch {
+        /* pipe already closed */
+      }
+    }
     for (const remove of removers.splice(0)) remove();
     resolve();
   };
   const stopChild = async () => {
+    if (pipeServer || psLauncher) {
+      if (pipeServer) {
+        if (!shellHandoffDone) {
+          try {
+            pipeServer.send({ ...deps.identity, type: 'stop' });
+          } catch {
+            /* pipe may not be authenticated yet */
+          }
+        }
+        try {
+          pipeServer.close();
+        } catch {
+          /* pipe already closed */
+        }
+      }
+      if (!root) return;
+      const taskkillPath = win32.join(root, 'System32', 'taskkill.exe');
+      let firstError: Error | undefined;
+      if (hostPidValue !== null) {
+        try {
+          await deps.taskkill(
+            taskkillPath,
+            ['/PID', String(hostPidValue), '/T', '/F'],
+            10_000,
+          );
+        } catch (err) {
+          firstError ??= err instanceof Error ? err : new Error(String(err));
+        }
+      }
+      if (psLauncher && launcherLive && psLauncher.pid) {
+        try {
+          await deps.taskkill(
+            taskkillPath,
+            ['/PID', String(psLauncher.pid), '/T', '/F'],
+            10_000,
+          );
+        } catch (err) {
+          firstError ??= err instanceof Error ? err : new Error(String(err));
+        }
+      }
+      if (firstError !== undefined) throw firstError;
+      return;
+    }
     if (!child || !childLive) return;
     try {
       child.send({ ...deps.identity, type: 'stop' });
@@ -203,6 +429,7 @@ export function createNativeConsoleSupervisor(deps: INativeSupervisorDeps): {
     return cleanup;
   };
   const fail = (code: 'START_FAILED' | 'PROTOCOL_ERROR') => {
+    if (finished) return;
     stopping = true;
     send({
       ...deps.identity,
@@ -245,6 +472,244 @@ export function createNativeConsoleSupervisor(deps: INativeSupervisorDeps): {
         await shutdown();
         return;
       }
+      if (frame.shell === 'powershell') {
+        const expectedShellFile = win32.join(
+          root,
+          'System32',
+          'WindowsPowerShell',
+          'v1.0',
+          'powershell.exe',
+        );
+        if (
+          toComparable(frame.shellFile, 'win32') !==
+            toComparable(expectedShellFile, 'win32') ||
+          !isFullyQualifiedPath(frame.cwd, 'win32') ||
+          bridgeFile.includes('"') ||
+          /[\r\n\0]/.test(bridgeFile) ||
+          !(await checkFile(frame.shellFile))
+        ) {
+          fail('START_FAILED');
+          return;
+        }
+        if (stopping) {
+          await shutdown();
+          return;
+        }
+        const creds = generatePipeCredentials(deps.identity);
+        const server = createPipeServerFn({
+          pipePath: creds.pipePath,
+          token: creds.token,
+          identity: deps.identity,
+          setTimer: setTimerFn,
+          clearTimer: clearTimerFn,
+        });
+        pipeServer = server;
+        await server.ready;
+        if (stopping) {
+          await shutdown();
+          return;
+        }
+
+        const baseShellEnv = sanitizeShellEnv(
+          buildInteractiveShellEnv(frame.shellEnv),
+        );
+        const launcherEnv: NodeJS.ProcessEnv = Object.create(
+          null,
+        ) as NodeJS.ProcessEnv;
+        for (const [k, v] of Object.entries(baseShellEnv)) {
+          if (!k.toUpperCase().startsWith('PKGSTEWARD_') && v !== undefined) {
+            launcherEnv[k] = v;
+          }
+        }
+        launcherEnv.PKGSTEWARD_HOST_FILE = frame.shellFile;
+        launcherEnv.PKGSTEWARD_HOST_ARGS = `-NoProfile -NoExit -EncodedCommand ${encodePowerShellCommand(
+          POWERSHELL_BRIDGE_BOOTSTRAP_COMMAND,
+        )}`;
+        launcherEnv.PKGSTEWARD_HOST_CWD = frame.cwd;
+        launcherEnv.PKGSTEWARD_NODE = deps.execPath;
+        launcherEnv.PKGSTEWARD_BRIDGE_ARG = `"${bridgeFile}" ${deps.identity.jobId} ${String(deps.identity.generation)}`;
+        launcherEnv.PKGSTEWARD_PIPE = creds.pipePath;
+        launcherEnv.PKGSTEWARD_TOKEN = creds.token;
+
+        let pendingBridgeAuthPid: number | null = null;
+        const pendingBridgeMessages: unknown[] = [];
+
+        const forwardBridgeMessage = (raw: unknown) => {
+          if (stopping || finished) return;
+          try {
+            const payload = parseBridgeToSupervisorFrame(raw, deps.identity);
+            if (payload.type === 'shell-handoff') {
+              if (
+                !openShellGoSent ||
+                hostPidValue === null ||
+                shellHandoffDone
+              ) {
+                fail('PROTOCOL_ERROR');
+                return;
+              }
+              shellHandoffDone = true;
+              server.close();
+              send({
+                ...deps.identity,
+                type: 'bridge-frame',
+                payload: {
+                  ...deps.identity,
+                  type: 'shell-spawned',
+                  pid: hostPidValue,
+                },
+              });
+              return;
+            }
+            send({
+              ...deps.identity,
+              type: 'bridge-frame',
+              payload,
+            });
+          } catch {
+            fail('PROTOCOL_ERROR');
+          }
+        };
+
+        removers.push(
+          server.onAuthenticated((bridgePid) => {
+            if (stopping || finished) return;
+            if (hostPidValue === null) {
+              pendingBridgeAuthPid = bridgePid;
+              return;
+            }
+            send({
+              ...deps.identity,
+              type: 'bridge-spawned',
+              pid: bridgePid,
+            });
+          }),
+        );
+        removers.push(
+          server.onMessage((raw) => {
+            if (stopping || finished) return;
+            if (hostPidValue === null) {
+              if (pendingBridgeMessages.length >= 16) {
+                fail('PROTOCOL_ERROR');
+                return;
+              }
+              pendingBridgeMessages.push(raw);
+              return;
+            }
+            forwardBridgeMessage(raw);
+          }),
+        );
+        removers.push(
+          server.onDisconnect(() => {
+            if (
+              !shellHandoffDone &&
+              launcherLive &&
+              !stopping &&
+              !bridgeSessionEnded &&
+              pipeDisconnectTimer === undefined
+            ) {
+              pipeDisconnectTimer = setTimerFn(() => {
+                pipeDisconnectTimer = undefined;
+                if (
+                  !shellHandoffDone &&
+                  launcherLive &&
+                  !stopping &&
+                  !bridgeSessionEnded
+                ) {
+                  fail('START_FAILED');
+                }
+              }, 150);
+            }
+          }),
+        );
+
+        const launcherArgs = [
+          '-NoLogo',
+          '-NoProfile',
+          '-NonInteractive',
+          '-EncodedCommand',
+          encodePowerShellCommand(POWERSHELL_HOST_LAUNCHER_COMMAND),
+        ];
+        const launcher = spawnPsHostFn(frame.shellFile, launcherArgs, {
+          cwd: frame.cwd,
+          env: launcherEnv,
+        });
+        psLauncher = launcher;
+        launcherLive = true;
+        removers.push(
+          launcher.onExit((exitCode, signal) => {
+            launcherLive = false;
+            clearGraceTimers();
+            try {
+              server.close();
+            } catch {
+              /* pipe already closed */
+            }
+            if (!stopping && !finished) {
+              if (shellHandoffDone) {
+                bridgeSessionEnded = true;
+                send({
+                  ...deps.identity,
+                  type: 'bridge-frame',
+                  payload: {
+                    ...deps.identity,
+                    type: 'session-exit',
+                    exitCode,
+                    signal,
+                  },
+                });
+              }
+              send({ ...deps.identity, type: 'bridge-exit', exitCode, signal });
+              finish();
+            }
+          }),
+        );
+        if (
+          !Number.isSafeInteger(launcher.pid) ||
+          !launcher.pid ||
+          launcher.pid <= 0
+        ) {
+          fail('START_FAILED');
+          return;
+        }
+        let hostPid: number;
+        try {
+          hostPid = await launcher.hostPid;
+        } catch {
+          if (stopping) await shutdown();
+          else if (!finished) fail('START_FAILED');
+          return;
+        }
+        if (Number.isSafeInteger(hostPid) && hostPid > 0) {
+          hostPidValue = hostPid;
+        }
+        if (stopping || finished) {
+          if (stopping) await shutdown();
+          return;
+        }
+        if (hostPidValue === null) {
+          fail('START_FAILED');
+          return;
+        }
+        send({
+          ...deps.identity,
+          type: 'shell-host-spawned',
+          pid: hostPidValue,
+          launcherPid: launcher.pid,
+        });
+        if (pendingBridgeAuthPid !== null && !stopping && !finished) {
+          send({
+            ...deps.identity,
+            type: 'bridge-spawned',
+            pid: pendingBridgeAuthPid,
+          });
+        }
+        while (pendingBridgeMessages.length > 0 && !stopping && !finished) {
+          forwardBridgeMessage(pendingBridgeMessages.shift());
+        }
+        if (stopping) await shutdown();
+        return;
+      }
+
       // Store the returned handle even if spawn synchronously triggers disconnect.
       child = deps.spawn(
         deps.execPath,
@@ -255,6 +720,10 @@ export function createNativeConsoleSupervisor(deps: INativeSupervisorDeps): {
       removers.push(
         child.onExit((exitCode, signal) => {
           childLive = false;
+          if (disconnectTimer !== undefined) {
+            clearTimerFn(disconnectTimer);
+            disconnectTimer = undefined;
+          }
           send({ ...deps.identity, type: 'bridge-exit', exitCode, signal });
           if (!stopping) finish();
         }),
@@ -267,9 +736,12 @@ export function createNativeConsoleSupervisor(deps: INativeSupervisorDeps): {
               ...deps.identity,
               type: 'bridge-frame',
               payload: (() => {
-                const frame = parseBridgeToSupervisorFrame(raw, deps.identity);
-                if (frame.type === 'session-exit') bridgeSessionEnded = true;
-                return frame;
+                const payload = parseBridgeToSupervisorFrame(
+                  raw,
+                  deps.identity,
+                );
+                if (payload.type === 'session-exit') bridgeSessionEnded = true;
+                return payload;
               })(),
             });
           } catch {
@@ -279,8 +751,19 @@ export function createNativeConsoleSupervisor(deps: INativeSupervisorDeps): {
       );
       removers.push(
         child.onDisconnect(() => {
-          if (childLive && !stopping && !bridgeSessionEnded)
-            fail('START_FAILED');
+          if (
+            childLive &&
+            !stopping &&
+            !bridgeSessionEnded &&
+            disconnectTimer === undefined
+          ) {
+            disconnectTimer = setTimerFn(() => {
+              disconnectTimer = undefined;
+              if (childLive && !stopping && !bridgeSessionEnded) {
+                fail('START_FAILED');
+              }
+            }, 150);
+          }
         }),
       );
       if (!Number.isSafeInteger(child.pid) || !child.pid || child.pid <= 0) {
@@ -289,6 +772,15 @@ export function createNativeConsoleSupervisor(deps: INativeSupervisorDeps): {
       }
       send({ ...deps.identity, type: 'bridge-spawned', pid: child.pid });
       if (stopping) await shutdown();
+    } else if (pipeServer) {
+      if (!launcherLive || stopping) {
+        fail('PROTOCOL_ERROR');
+        return;
+      }
+      if (frame.type === 'open-shell-go') {
+        openShellGoSent = true;
+      }
+      pipeServer.send(frame);
     } else {
       if (!child || !childLive) {
         fail('PROTOCOL_ERROR');

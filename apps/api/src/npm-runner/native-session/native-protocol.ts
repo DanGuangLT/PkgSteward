@@ -39,17 +39,33 @@ export interface INativeInitCommand extends IFrame<'init'> {
 export type NativeBridgeCommand =
   INativeInitCommand | IFrame<'open-shell-go'> | IFrame<'stop'>;
 export type NativeCoordinatorCommand =
-  (IFrame<'spawn-bridge'> & { execPath: string }) | NativeBridgeCommand;
+  | (IFrame<'spawn-bridge'> & {
+      execPath: string;
+      shell?: never;
+      shellFile?: never;
+      cwd?: never;
+      shellEnv?: never;
+    })
+  | (IFrame<'spawn-bridge'> & {
+      execPath: string;
+      shell: 'powershell';
+      shellFile: string;
+      cwd: string;
+      shellEnv: NodeJS.ProcessEnv;
+    })
+  | NativeBridgeCommand;
 export type NativeBridgeErrorCode =
   'CONSOLE_UNAVAILABLE' | 'START_FAILED' | 'PROTOCOL_ERROR' | 'WORKER_FAILED';
 export type NativeBridgeFrame =
   | (IFrame<'bridge-ready' | 'initial-spawned' | 'shell-spawned'> & {
       pid: number;
     })
+  | IFrame<'shell-handoff'>
   | (IFrame<'initial-result' | 'session-exit'> & IExitResult)
   | (IFrame<'bridge-error'> & { code: NativeBridgeErrorCode; message: string });
 export type NativeSupervisorFrame =
   | IFrame<'supervisor-ready'>
+  | (IFrame<'shell-host-spawned'> & { pid: number; launcherPid: number })
   | (IFrame<'bridge-spawned'> & { pid: number })
   | (IFrame<'bridge-frame'> & { payload: NativeBridgeFrame })
   | (IFrame<'bridge-exit'> & IExitResult)
@@ -297,6 +313,20 @@ export function parseCoordinatorToSupervisorFrame(
   const base = identity(value);
   switch (value.type) {
     case 'spawn-bridge':
+      if ('shell' in value) {
+        fields(value, ['execPath', 'shell', 'shellFile', 'cwd', 'shellEnv']);
+        if (value.shell !== 'powershell') return invalid();
+        string(value.shell, 16, budget);
+        return {
+          ...base,
+          type: 'spawn-bridge',
+          execPath: path(value.execPath, budget),
+          shell: 'powershell',
+          shellFile: path(value.shellFile, budget),
+          cwd: path(value.cwd, budget),
+          shellEnv: env(value.shellEnv, true, budget),
+        };
+      }
       fields(value, ['execPath']);
       return {
         ...base,
@@ -363,6 +393,9 @@ function bridge(
         type: value.type,
         pid: integer(value.pid, budget, true),
       };
+    case 'shell-handoff':
+      fields(value, []);
+      return { ...base, type: 'shell-handoff' };
     case 'initial-result':
     case 'session-exit':
       return { ...base, type: value.type, ...outcome(value, budget) };
@@ -402,6 +435,14 @@ export function parseSupervisorToCoordinatorFrame(
     case 'supervisor-ready':
       fields(value, []);
       return { ...base, type: 'supervisor-ready' };
+    case 'shell-host-spawned':
+      fields(value, ['pid', 'launcherPid']);
+      return {
+        ...base,
+        type: 'shell-host-spawned',
+        pid: integer(value.pid, budget, true),
+        launcherPid: integer(value.launcherPid, budget, true),
+      };
     case 'bridge-spawned':
       fields(value, ['pid']);
       return {
