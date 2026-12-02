@@ -424,4 +424,74 @@ describe('SettingsService', () => {
     ).toBe(true);
     expect(restored.plugins.preinstalledAvailable).toBe(false);
   });
+
+  it('caches availableDrives across preference updates, refreshes on getSnapshot, deduplicates concurrent probes, and recovers after probe failure', async () => {
+    const f = createFixture();
+    const listMock = jest.spyOn(f.driveDetector, 'listFixedDrives');
+
+    // 1. Initial getSnapshot populates availableDrives via listFixedDrives
+    const snap1 = await f.service.getSnapshot();
+    expect(snap1.availableDrives).toEqual(['C:\\', 'D:\\']);
+    expect(listMock).toHaveBeenCalledTimes(1);
+
+    // 2. Repeated preference PATCHes reuse cached availableDrives without re-spawning PowerShell
+    const pref1 = await f.service.updatePreferences({
+      appearance: { surfaceOpacity: 60 },
+    });
+    const pref2 = await f.service.updatePreferences({
+      appearance: { textCustomColor: '#22d3ee', textColorMode: 'custom' },
+    });
+    expect(pref1.availableDrives).toEqual(['C:\\', 'D:\\']);
+    expect(pref2.availableDrives).toEqual(['C:\\', 'D:\\']);
+    expect(listMock).toHaveBeenCalledTimes(1);
+
+    // 3. Explicit getSnapshot refreshes availableDrives
+    listMock.mockResolvedValueOnce(['C:\\', 'D:\\', 'E:\\']);
+    const snap2 = await f.service.getSnapshot();
+    expect(snap2.availableDrives).toEqual(['C:\\', 'D:\\', 'E:\\']);
+    expect(listMock).toHaveBeenCalledTimes(2);
+
+    // 4. Concurrent getSnapshot calls share one in-flight probe
+    let resolvePending!: (value: string[]) => void;
+    listMock.mockImplementationOnce(
+      () =>
+        new Promise<string[]>((resolve) => {
+          resolvePending = resolve;
+        }),
+    );
+    const pA = f.service.getSnapshot();
+    const pB = f.service.getSnapshot();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(listMock).toHaveBeenCalledTimes(3);
+    resolvePending(['C:\\', 'F:\\']);
+    const [concurrentA, concurrentB] = await Promise.all([pA, pB]);
+    expect(concurrentA.availableDrives).toEqual(['C:\\', 'F:\\']);
+    expect(concurrentB.availableDrives).toEqual(['C:\\', 'F:\\']);
+
+    // 5. Probe failure falls back to previous cache without poisoning later probes
+    listMock.mockRejectedValueOnce(new Error('WMI timeout'));
+    const failedRefresh = await f.service.getSnapshot();
+    expect(failedRefresh.availableDrives).toEqual(['C:\\', 'F:\\']);
+    expect(listMock).toHaveBeenCalledTimes(4);
+
+    listMock.mockResolvedValueOnce(['C:\\', 'G:\\']);
+    const recovered = await f.service.getSnapshot();
+    expect(recovered.availableDrives).toEqual(['C:\\', 'G:\\']);
+    expect(listMock).toHaveBeenCalledTimes(5);
+
+    // 6. Expired cache TTL triggers a fresh probe even on updatePreferences
+    const baseNow = Date.now();
+    const nowSpy = jest.spyOn(Date, 'now');
+    try {
+      nowSpy.mockReturnValue(baseNow + 31_000);
+      listMock.mockResolvedValueOnce(['C:\\', 'H:\\']);
+      const expiredPref = await f.service.updatePreferences({
+        appearance: { surfaceOpacity: 65 },
+      });
+      expect(expiredPref.availableDrives).toEqual(['C:\\', 'H:\\']);
+      expect(listMock).toHaveBeenCalledTimes(6);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
 });

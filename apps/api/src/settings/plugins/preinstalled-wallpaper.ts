@@ -1,17 +1,79 @@
-import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { IPluginManifest } from '@/settings/plugins/interfaces/plugin.types';
 import { PLUGIN_API_VERSION } from '@/settings/plugins/interfaces/plugin.types';
 
 export const DEFAULT_WALLPAPER_PLUGIN_ID = 'wallpaper-engine';
 
+export const PREINSTALLED_WALLPAPER_VERSION = '1.0.1';
+
 export const WALLPAPER_INSTALL_MARKER_FILE = '.pkgsteward-install.json';
+
+function buildManifestFilePayload(): Record<string, unknown> {
+  return {
+    $schema: 'pkgsteward-plugin-v1',
+    id: DEFAULT_WALLPAPER_PLUGIN_ID,
+    name: 'Live Wallpaper Engine',
+    version: PREINSTALLED_WALLPAPER_VERSION,
+    apiVersion: PLUGIN_API_VERSION,
+    description:
+      'Built-in animated canvas shaders (Aurora, Particles, Waves, Matrix, Mesh) and custom image/video wallpaper engine.',
+    author: 'PkgSteward',
+    capabilities: ['live-wallpaper'],
+    entry: { kind: 'builtin-wallpaper', file: null },
+    settingsSchema: buildPreinstalledWallpaperManifest().settingsSchema,
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+async function isStockLegacyPreinstalledManifest(
+  manifestPath: string,
+  markerPath: string,
+): Promise<boolean> {
+  try {
+    const [markerRaw, manifestRaw] = await Promise.all([
+      readFile(markerPath, 'utf8'),
+      readFile(manifestPath, 'utf8'),
+    ]);
+    const marker = JSON.parse(markerRaw.replace(/^\uFEFF/, '')) as unknown;
+    if (
+      !isRecord(marker) ||
+      (marker.preinstalled !== true && marker.sourceKind !== 'preinstalled')
+    ) {
+      return false;
+    }
+
+    const manifest = JSON.parse(manifestRaw.replace(/^\uFEFF/, '')) as unknown;
+    if (!isRecord(manifest)) return false;
+    if (
+      manifest.id !== DEFAULT_WALLPAPER_PLUGIN_ID ||
+      manifest.version !== '1.0.0' ||
+      manifest.author !== 'PkgSteward' ||
+      !isRecord(manifest.entry) ||
+      manifest.entry.kind !== 'builtin-wallpaper'
+    ) {
+      return false;
+    }
+
+    const schema = manifest.settingsSchema;
+    if (!Array.isArray(schema)) return false;
+    return schema.some(
+      (field) =>
+        isRecord(field) && field.key === 'blurPx' && field.defaultValue === 8,
+    );
+  } catch {
+    return false;
+  }
+}
 
 export function buildPreinstalledWallpaperManifest(): IPluginManifest {
   return {
     id: DEFAULT_WALLPAPER_PLUGIN_ID,
     name: 'Live Wallpaper Engine',
-    version: '1.0.0',
+    version: PREINSTALLED_WALLPAPER_VERSION,
     apiVersion: PLUGIN_API_VERSION,
     format: 'manifest.json',
     entry: { kind: 'builtin-wallpaper', file: null },
@@ -51,7 +113,7 @@ export function buildPreinstalledWallpaperManifest(): IPluginManifest {
         key: 'blurPx',
         label: 'Backdrop Blur',
         type: 'number',
-        defaultValue: 8,
+        defaultValue: 0,
         unit: 'px',
       },
       {
@@ -99,6 +161,13 @@ export async function ensurePreinstalledWallpaperPlugin(
 
   try {
     await stat(manifestPath);
+    if (await isStockLegacyPreinstalledManifest(manifestPath, markerPath)) {
+      await writeFile(
+        manifestPath,
+        `${JSON.stringify(buildManifestFilePayload(), null, 2)}\n`,
+        'utf8',
+      );
+    }
     return;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -107,19 +176,7 @@ export async function ensurePreinstalledWallpaperPlugin(
   }
 
   await mkdir(pluginFolder, { recursive: true });
-  const manifestPayload = {
-    $schema: 'pkgsteward-plugin-v1',
-    id: DEFAULT_WALLPAPER_PLUGIN_ID,
-    name: 'Live Wallpaper Engine',
-    version: '1.0.0',
-    apiVersion: PLUGIN_API_VERSION,
-    description:
-      'Built-in animated canvas shaders (Aurora, Particles, Waves, Matrix, Mesh) and custom image/video wallpaper engine.',
-    author: 'PkgSteward',
-    capabilities: ['live-wallpaper'],
-    entry: { kind: 'builtin-wallpaper', file: null },
-    settingsSchema: buildPreinstalledWallpaperManifest().settingsSchema,
-  };
+  const manifestPayload = buildManifestFilePayload();
   await writeFile(
     manifestPath,
     `${JSON.stringify(manifestPayload, null, 2)}\n`,
