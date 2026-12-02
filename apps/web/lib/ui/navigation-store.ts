@@ -7,13 +7,21 @@ export const NAV_MAX_BYTES = 128 * 1024
 export const NAV_MAX_QUERY_LENGTH = MAX_QUERY_LENGTH
 export const NAV_MAX_MEMORY_SNAPSHOTS = 32
 
-export type MutationReason =
-  | "scan"
-  | "runner"
-  | "package-manager"
-  | "file-ops"
-  | "global-packages"
-  | "manual"
+export const MUTATION_REASONS = [
+  "scan",
+  "runner",
+  "package-manager",
+  "file-ops",
+  "global-packages",
+  "settings",
+  "manual",
+] as const
+
+export type MutationReason = (typeof MUTATION_REASONS)[number]
+
+export interface BumpMutationEpochOptions {
+  remote?: boolean
+}
 
 export interface StorageLike {
   getItem(key: string): string | null
@@ -184,6 +192,8 @@ export function createNavigationStore(options: NavigationStoreOptions = {}) {
   let currentUrl = "/"
   let activeRouteKey: string | null = null
   const listeners = new Set<() => void>()
+  const localMutationListeners = new Set<(reason: MutationReason) => void>()
+  const remoteMutationListeners = new Set<(reason: MutationReason) => void>()
   const decodedCache = new Map<string, DecodedCacheEntry>()
   const memorySnapshots = new Map<string, MemoryEntry>()
   const ephemeralState = new Map<string, { value: unknown; epoch: number }>()
@@ -444,11 +454,29 @@ export function createNavigationStore(options: NavigationStoreOptions = {}) {
     ephemeralState.delete(key)
   }
 
-  function bumpMutationEpoch(_reason?: MutationReason): number {
-    void _reason
+  function bumpMutationEpoch(
+    reason: MutationReason = "manual",
+    bumpOptions?: BumpMutationEpochOptions,
+  ): number {
     mutationEpoch += 1
     notify()
+    const targets = bumpOptions?.remote ? remoteMutationListeners : localMutationListeners
+    for (const listener of targets) listener(reason)
     return mutationEpoch
+  }
+
+  function subscribeLocalMutation(listener: (reason: MutationReason) => void): () => void {
+    localMutationListeners.add(listener)
+    return () => {
+      localMutationListeners.delete(listener)
+    }
+  }
+
+  function subscribeRemoteMutation(listener: (reason: MutationReason) => void): () => void {
+    remoteMutationListeners.add(listener)
+    return () => {
+      remoteMutationListeners.delete(listener)
+    }
   }
 
   function setActiveNavigation(entryId: string | null, url: string, routeKey?: string | null): void {
@@ -475,6 +503,8 @@ export function createNavigationStore(options: NavigationStoreOptions = {}) {
     setActiveRouteKey,
     getMutationEpoch: () => mutationEpoch,
     bumpMutationEpoch,
+    subscribeLocalMutation,
+    subscribeRemoteMutation,
     subscribe(listener: () => void) {
       listeners.add(listener)
       return () => {
@@ -508,6 +538,9 @@ export function getDefaultNavigationStore(): NavigationStore {
   return defaultStore
 }
 
-export function invalidateNavigationSnapshots(reason: MutationReason = "manual"): number {
-  return getDefaultNavigationStore().bumpMutationEpoch(reason)
+export function invalidateNavigationSnapshots(
+  reason: MutationReason = "manual",
+  options?: BumpMutationEpochOptions,
+): number {
+  return getDefaultNavigationStore().bumpMutationEpoch(reason, options)
 }

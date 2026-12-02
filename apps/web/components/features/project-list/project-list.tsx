@@ -219,7 +219,7 @@ export function ProjectList({ initial, activeScan, referenceTime }: ProjectListP
     }
     if (currentScanId !== null && currentScanId !== observedScanIdRef.current) {
       observedScanIdRef.current = currentScanId
-      bumpMutationEpoch("scan")
+      bumpMutationEpoch("scan", { remote: true })
     }
   }, [snapshot?.scanId, bumpMutationEpoch])
 

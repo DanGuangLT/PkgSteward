@@ -1,6 +1,6 @@
 "use client"
 
-import { usePathname, useSearchParams } from "next/navigation"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import {
   Suspense,
   createContext,
@@ -10,11 +10,15 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  useTransition,
   type ReactNode,
 } from "react"
 
+import { useSettingsOptional } from "@/components/settings/settings-provider"
+import { createCrossTabSync, createFocusRefreshGuard } from "@/lib/ui/cross-tab-sync"
 import {
   getDefaultNavigationStore,
+  type BumpMutationEpochOptions,
   type MemorySnapshotRecord,
   type MutationReason,
   type NavigationStore,
@@ -95,7 +99,7 @@ export interface NavigationContinuityApi {
   entryId: string | null
   currentUrl: string
   mutationEpoch: number
-  bumpMutationEpoch: (reason?: MutationReason) => number
+  bumpMutationEpoch: (reason?: MutationReason, options?: BumpMutationEpochOptions) => number
   getMemorySnapshot: <T>(key: string) => MemorySnapshotRecord<T> | null
   setMemorySnapshot: <T>(key: string, value: T) => void
   clearMemorySnapshot: (key?: string) => void
@@ -117,6 +121,67 @@ function NavigationRuntimeSync({ store }: { store: NavigationStore }) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const searchString = searchParams.toString()
+  const router = useRouter()
+  const [isPending, startTransition] = useTransition()
+  const isPendingRef = useRef(false)
+  const settings = useSettingsOptional()
+  const autoRefreshOnFocus = settings?.behavior.autoRefreshOnFocus === true
+  const [focusGuard] = useState(() => createFocusRefreshGuard())
+
+  useEffect(() => {
+    isPendingRef.current = isPending
+  }, [isPending])
+
+  useEffect(() => {
+    const sync = createCrossTabSync({
+      onRemoteMutation(reason) {
+        store.bumpMutationEpoch(reason, { remote: true })
+        startTransition(() => {
+          router.refresh()
+        })
+      },
+    })
+    const unsubscribeLocal = store.subscribeLocalMutation((reason) => {
+      sync.publish(reason)
+    })
+    return () => {
+      unsubscribeLocal()
+      sync.dispose()
+    }
+  }, [router, store])
+
+  useEffect(() => {
+    if (!autoRefreshOnFocus || typeof document === "undefined" || typeof window === "undefined") {
+      return
+    }
+    const handleFocusOrVisible = () => {
+      if (
+        !focusGuard.tryTrigger({
+          enabled: autoRefreshOnFocus,
+          visible: document.visibilityState === "visible",
+          busy: isPendingRef.current,
+          now: Date.now(),
+        })
+      ) {
+        return
+      }
+      store.bumpMutationEpoch("manual", { remote: true })
+      startTransition(() => {
+        router.refresh()
+      })
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        handleFocusOrVisible()
+      }
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange)
+    window.addEventListener("focus", handleFocusOrVisible)
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+      window.removeEventListener("focus", handleFocusOrVisible)
+    }
+  }, [autoRefreshOnFocus, focusGuard, router, store])
 
   useEffect(() => {
     store.hydrate()
@@ -189,7 +254,8 @@ export function useNavigationContinuity(): NavigationContinuityApi {
   const mutationEpoch = useSyncExternalStore(store.subscribe, store.getMutationEpoch, serverZero)
 
   const bumpMutationEpoch = useCallback(
-    (reason: MutationReason = "manual") => store.bumpMutationEpoch(reason),
+    (reason: MutationReason = "manual", options?: BumpMutationEpochOptions) =>
+      store.bumpMutationEpoch(reason, options),
     [store],
   )
   const getMemorySnapshot = useCallback(

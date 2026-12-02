@@ -11,6 +11,10 @@ import { isLocale } from "@/i18n/config"
 import { getBrowserSettings, updateBrowserPreferences } from "@/lib/api/settings/settings-browser"
 import { setAppearanceCookie } from "@/lib/settings/appearance-cookie"
 import {
+  getDefaultNavigationStore,
+  invalidateNavigationSnapshots,
+} from "@/lib/ui/navigation-store"
+import {
   appearanceEquals,
   applyAppearanceToDocument,
   DEFAULT_BEHAVIOR,
@@ -76,7 +80,7 @@ export function SettingsProvider({
     snapshotRef.current = snapshot
   }, [appearance, behavior, snapshot])
 
-  const applySnapshot = useCallback(
+  const applySnapshotInternal = useCallback(
     (next: SettingsSnapshot) => {
       const sanitized = sanitizeAppearance(next.document.appearance)
       setSnapshot(next)
@@ -93,17 +97,33 @@ export function SettingsProvider({
     [setTheme]
   )
 
+  const applySnapshot = useCallback(
+    (next: SettingsSnapshot) => {
+      applySnapshotInternal(next)
+      invalidateNavigationSnapshots("settings")
+    },
+    [applySnapshotInternal]
+  )
+
   const refreshSettings = useCallback(async (): Promise<SettingsSnapshot | null> => {
     try {
       const next = await getBrowserSettings()
-      applySnapshot(next)
+      applySnapshotInternal(next)
       return next
     } catch {
       return null
     } finally {
       setLoading(false)
     }
-  }, [applySnapshot])
+  }, [applySnapshotInternal])
+
+  useEffect(() => {
+    return getDefaultNavigationStore().subscribeRemoteMutation((reason) => {
+      if (reason === "settings") {
+        void refreshSettings()
+      }
+    })
+  }, [refreshSettings])
 
   useEffect(() => {
     const controller = new AbortController()
