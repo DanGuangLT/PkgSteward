@@ -480,4 +480,16 @@ describe('SettingsModule (e2e)', () => {
       .expect(400);
     expect(JSON.stringify(rawRes.body)).toContain('Unsupported plugin package');
   });
+
+  it('rejects tampered JSON array request bodies on binary upload endpoints', async () => {
+    await request(app.getHttpServer())
+      .post('/api/v1/settings/plugins/install/preview')
+      .send(['tampered'])
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/settings/plugins/wallpaper-media')
+      .send(['tampered'])
+      .expect(400);
+  });
 });
