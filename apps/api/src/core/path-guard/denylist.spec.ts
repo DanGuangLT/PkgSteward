@@ -123,6 +123,21 @@ describe('Windows system environment', () => {
         'd:\\tools\\pkgsteward\\apps\\api',
         'd:\\tools\\pkgsteward',
         'c:\\users\\alice\\appdata\\local\\pkgsteward',
+        'c:\\users\\alice\\appdata\\roaming',
+        'c:\\users\\alice\\appdata\\local',
+        'c:\\users\\alice\\.ssh',
+        'c:\\users\\alice\\.gnupg',
+        'c:\\users\\alice\\.aws',
+        'c:\\users\\alice\\.kube',
+        'c:\\users\\alice\\.azure',
+        'c:\\users\\default',
+        'c:\\users\\public',
+        'c:\\users\\alice\\desktop',
+        'c:\\users\\alice\\documents',
+        'c:\\users\\alice\\downloads',
+        'c:\\users\\alice\\pictures',
+        'c:\\users\\alice\\videos',
+        'c:\\users\\alice\\music',
       ]);
       for (const folder of [
         'E:\\Windows',
@@ -132,6 +147,15 @@ describe('Windows system environment', () => {
         'E:\\$Recycle.Bin',
         'E:\\System Volume Information',
         'E:\\Recovery',
+        'E:\\Boot',
+        'E:\\EFI',
+        'E:\\Windows.old',
+        'E:\\PerfLogs',
+        'E:\\MSOCache',
+        'E:\\Config.Msi',
+        'E:\\pagefile.sys',
+        'E:\\hiberfil.sys',
+        'E:\\swapfile.sys',
       ]) {
         for (const target of [folder, `${folder}\\child`]) {
           const comparable = toComparable(target, 'win32');
@@ -162,19 +186,104 @@ describe('findDenyMatch (win32)', () => {
     'D:\\$Recycle.Bin\\S-1-5',
     'D:\\System Volume Information',
     'C:\\Recovery\\x',
-  ])('blocks system folder %s and its contents', (p) =>
+    'E:\\Boot\\BCD',
+    'C:\\EFI\\Microsoft',
+    'C:\\Windows.old\\Users',
+    'C:\\PerfLogs\\Admin',
+    'C:\\MSOCache\\All',
+    'C:\\Config.Msi\\abc',
+    'C:\\pagefile.sys',
+    'C:\\hiberfil.sys',
+    'C:\\swapfile.sys',
+    'C:\\Users\\alice\\AppData\\Roaming\\npm',
+    'C:\\Users\\alice\\AppData\\Local\\Temp\\foo',
+    'C:\\Users\\alice\\.ssh\\id_rsa',
+    'C:\\Users\\alice\\.gnupg\\pubring.kbx',
+    'C:\\Users\\alice\\.aws\\credentials',
+    'C:\\Users\\alice\\.kube\\config',
+    'C:\\Users\\alice\\.azure\\accessTokens.json',
+    'C:\\Users\\Default\\NTUSER.DAT',
+    'C:\\Users\\Public\\Desktop',
+  ])('blocks system/protected subtree %s and its contents', (p) =>
     expect(deny(p)).not.toBeNull(),
   );
-  it.each(['C:\\Users', 'E:\\Users', 'C:\\Users\\alice'])(
-    'blocks %s itself',
-    (p) => expect(deny(p)).not.toBeNull(),
-  );
+  it.each([
+    'C:\\Users',
+    'E:\\Users',
+    'C:\\Users\\alice',
+    'C:\\Users\\alice\\Desktop',
+    'C:\\Users\\alice\\Documents',
+    'C:\\Users\\alice\\Downloads',
+    'C:\\Users\\alice\\Pictures',
+    'C:\\Users\\alice\\Videos',
+    'C:\\Users\\alice\\Music',
+  ])('blocks %s itself', (p) => expect(deny(p)).not.toBeNull());
   it.each([
     'C:\\Users\\alice\\Projects\\app',
-    'C:\\Users\\alice\\AppData\\Roaming\\npm',
+    'C:\\Users\\alice\\Documents\\my-app',
+    'C:\\Users\\alice\\Desktop\\scratch',
     'C:\\Users\\bob\\code',
     'D:\\Tools\\other',
   ])('allows %s', (p) => expect(deny(p)).toBeNull());
+  it('deduplicates AppData entries when env matches fallback and protects both when redirected', () => {
+    const sameEnv = buildDenylist({
+      platform: 'win32',
+      env: {
+        APPDATA: 'C:\\Users\\alice\\AppData\\Roaming',
+        LOCALAPPDATA: 'C:\\Users\\alice\\AppData\\Local',
+      },
+      homeDir: 'C:\\Users\\alice',
+      appInstallDir: 'D:\\Tools\\PkgSteward\\apps\\api',
+      sourceCheckoutDir: null,
+      dataDir: 'C:\\Users\\alice\\AppData\\Local\\PkgSteward',
+    });
+    expect(
+      sameEnv.filter((e) => e.path === 'c:\\users\\alice\\appdata\\roaming'),
+    ).toHaveLength(1);
+    expect(
+      sameEnv.filter((e) => e.path === 'c:\\users\\alice\\appdata\\local'),
+    ).toHaveLength(1);
+
+    const redirected = buildDenylist({
+      platform: 'win32',
+      env: {
+        APPDATA: 'E:\\Redirected\\Roaming',
+        LOCALAPPDATA: 'E:\\Redirected\\Local',
+      },
+      homeDir: 'C:\\Users\\alice',
+      appInstallDir: 'D:\\Tools\\PkgSteward\\apps\\api',
+      sourceCheckoutDir: null,
+      dataDir: 'E:\\Redirected\\Local\\PkgSteward',
+    });
+    expect(
+      findDenyMatch(
+        toComparable('E:\\Redirected\\Roaming\\npm', 'win32'),
+        redirected,
+        'win32',
+      ),
+    ).toBe('user AppData Roaming folder');
+    expect(
+      findDenyMatch(
+        toComparable('C:\\Users\\alice\\AppData\\Roaming\\npm', 'win32'),
+        redirected,
+        'win32',
+      ),
+    ).toBe('user AppData Roaming folder');
+    expect(
+      findDenyMatch(
+        toComparable('E:\\Redirected\\Local\\Temp\\x', 'win32'),
+        redirected,
+        'win32',
+      ),
+    ).toBe('user AppData Local folder');
+    expect(
+      findDenyMatch(
+        toComparable('C:\\Users\\alice\\AppData\\Local\\Temp\\x', 'win32'),
+        redirected,
+        'win32',
+      ),
+    ).toBe('user AppData Local folder');
+  });
   it.each([
     'D:\\Tools\\PkgSteward\\apps\\api\\src',
     'D:\\Tools\\PkgSteward\\apps\\web',
@@ -201,10 +310,14 @@ describe('isInsideProtectedTree (Scanner pruning)', () => {
     'D:\\Tools\\PkgSteward\\apps\\api',
     'C:\\Users\\alice\\AppData\\Local\\PkgSteward\\cache',
   ])('prunes %s', (p) => expect(inside(p)).toBe(true));
-  it.each(['C:\\', 'C:\\Users', 'C:\\Users\\alice', 'D:\\Tools', 'D:\\Scan'])(
-    'still walks into %s',
-    (p) => expect(inside(p)).toBe(false),
-  );
+  it.each([
+    'C:\\',
+    'C:\\Users',
+    'C:\\Users\\alice',
+    'C:\\Users\\alice\\Documents',
+    'D:\\Tools',
+    'D:\\Scan',
+  ])('still walks into %s', (p) => expect(inside(p)).toBe(false));
 });
 
 describe('POSIX (CI only)', () => {

@@ -456,6 +456,7 @@ describe('readTreeLevel', () => {
   it.each<[PathCheckFailureCode, ExceptionClass, number]>([
     ['INVALID_PATH', ValidationException, 400],
     ['NOT_FOUND', NotFoundException, 404],
+    ['BROKEN_SYMLINK', ForbiddenException, 403],
     ['DENYLISTED', ForbiddenException, 403],
     ['OUTSIDE_ALLOWLIST', ForbiddenException, 403],
   ])(

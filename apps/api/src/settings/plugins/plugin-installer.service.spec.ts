@@ -1,15 +1,36 @@
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
+import * as fsPromises from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateRawSync, gzipSync } from 'node:zlib';
+
+jest.mock('node:fs/promises', () => {
+  const actual =
+    jest.requireActual<typeof import('node:fs/promises')>('node:fs/promises');
+  return {
+    ...actual,
+    lstat: jest.fn(actual.lstat),
+    mkdir: jest.fn(actual.mkdir),
+    realpath: jest.fn(actual.realpath),
+    rm: jest.fn(actual.rm),
+  };
+});
 import { ValidationException } from '@/common/exceptions/app.exception';
+import type { PathPlatform } from '@/common/utils/path.util';
 import type { AppPathsService } from '@/core/app-paths/app-paths.service';
 import type { AuditLogService } from '@/core/audit-log/audit-log.service';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import type { PathGuardService } from '@/core/path-guard/path-guard.service';
+import { PLUGIN_API_VERSION } from '@/settings/plugins/interfaces/plugin.types';
 import {
   hasMatchingMediaMagic,
   isForbiddenIpAddress,
@@ -535,5 +556,187 @@ describe('PluginInstallerService', () => {
         join(pluginsDir, 'wallpaper-engine', 'assets', 'custom-wallpaper.png'),
       ),
     ).toBe(true);
+  });
+
+  it('rejects executeUninstall when targetDir is a symlink without removing target', async () => {
+    const victimDir = join(pluginsDir, 'victim-plugin');
+    mkdirSync(victimDir, { recursive: true });
+    const zip = makeSimpleZip([
+      {
+        name: 'symlink-plugin/package.json',
+        content: Buffer.from(
+          JSON.stringify({ name: 'symlink-plugin', version: '1.0.0' }),
+        ),
+      },
+    ]);
+    const installPreview = await installer.previewInstallFromFile(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      'symlink-plugin.zip',
+      zip,
+    );
+    await installer.executeInstall(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      { previewId: installPreview.previewId, confirm: true },
+      () => Promise.resolve(),
+    );
+    const uninstallPreview = await installer.previewUninstall(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      'symlink-plugin',
+    );
+    const targetDir = join(pluginsDir, 'symlink-plugin');
+    rmSync(targetDir, { recursive: true, force: true });
+    symlinkSync(
+      victimDir,
+      targetDir,
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    const rmMock = fsPromises.rm as jest.MockedFunction<typeof fsPromises.rm>;
+    rmMock.mockClear();
+
+    await expect(
+      installer.executeUninstall(
+        { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+        { previewId: uninstallPreview.previewId, confirm: true },
+        () => Promise.resolve(),
+      ),
+    ).rejects.toThrow(
+      'Plugin target directory must be a non-symlink directory',
+    );
+    expect(rmMock).not.toHaveBeenCalled();
+    expect(existsSync(victimDir)).toBe(true);
+  });
+
+  it('handles Windows casing differences in executeUninstall and findFolderRealByPluginId', async () => {
+    const syntheticRoot = 'C:/Data/Plugins';
+    const syntheticManifest = 'C:/Data/Plugins/case-plugin/package.json';
+    const upperPluginsReal = 'C:\\DATA\\PLUGINS';
+    const lowerTargetReal = 'c:\\data\\plugins\\case-plugin';
+
+    const actual =
+      jest.requireActual<typeof import('node:fs/promises')>('node:fs/promises');
+    const lstatMock = fsPromises.lstat as jest.MockedFunction<
+      typeof fsPromises.lstat
+    >;
+    const mkdirMock = fsPromises.mkdir as jest.MockedFunction<
+      typeof fsPromises.mkdir
+    >;
+    const realpathMock = fsPromises.realpath as jest.MockedFunction<
+      typeof fsPromises.realpath
+    >;
+    const rmMock = fsPromises.rm as jest.MockedFunction<typeof fsPromises.rm>;
+
+    const normalizeKey = (p: Parameters<typeof fsPromises.lstat>[0]) =>
+      String(p).replace(/\\/g, '/').toLowerCase();
+
+    const installerInternal = installer as unknown as {
+      platform: PathPlatform;
+    };
+    const prevPlatform = installerInternal.platform;
+    installerInternal.platform = 'win32';
+
+    const resolvePluginsDirSpy = jest
+      .spyOn(registry, 'resolvePluginsDir')
+      .mockReturnValue(syntheticRoot);
+    const discoverSpy = jest.spyOn(registry, 'discover').mockResolvedValue({
+      apiVersion: PLUGIN_API_VERSION,
+      runtimeMode: 'sandboxed-web',
+      pluginsEnabled: true,
+      allowLocalPlugins: true,
+      preinstalledAvailable: false,
+      pluginsDir: syntheticRoot,
+      extensionPoints: [],
+      discovered: [
+        {
+          id: 'case-plugin',
+          name: 'Case Plugin',
+          version: '1.0.0',
+          apiVersion: PLUGIN_API_VERSION,
+          format: 'package.json',
+          entry: { kind: 'none', file: null },
+          description: null,
+          author: null,
+          homepage: null,
+          capabilities: [],
+          minAppVersion: null,
+          manifestPath: syntheticManifest,
+          source: 'local',
+          preinstalled: false,
+          removable: true,
+          origin: { kind: 'file', sourceUrl: null, installedAt: null },
+          enabled: false,
+          config: {},
+          settingsSchema: [],
+        },
+      ],
+      invalid: [],
+    });
+
+    mkdirMock.mockImplementation((p, ...rest) => {
+      if (normalizeKey(p).startsWith('c:/data/plugins')) {
+        return Promise.resolve(undefined);
+      }
+      return actual.mkdir(p, ...rest);
+    });
+    lstatMock.mockImplementation((p, ...rest) => {
+      const key = normalizeKey(p);
+      if (key === 'c:/data/plugins' || key === 'c:/data/plugins/case-plugin') {
+        return Promise.resolve({
+          isSymbolicLink: () => false,
+          isDirectory: () => true,
+        } as Awaited<ReturnType<typeof fsPromises.lstat>>);
+      }
+      return actual.lstat(p, ...rest);
+    });
+    realpathMock.mockImplementation((p, ...rest) => {
+      const key = normalizeKey(p);
+      if (key === 'c:/data/plugins') {
+        return Promise.resolve(upperPluginsReal);
+      }
+      if (key === 'c:/data/plugins/case-plugin') {
+        return Promise.resolve(lowerTargetReal);
+      }
+      return actual.realpath(p, ...rest);
+    });
+    rmMock.mockImplementation((p, ...rest) => {
+      if (normalizeKey(p).startsWith('c:/data/plugins')) {
+        return Promise.resolve();
+      }
+      return actual.rm(p, ...rest);
+    });
+
+    try {
+      const uninstallPreview = await installer.previewUninstall(
+        { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+        'case-plugin',
+      );
+      expect(uninstallPreview.targetDir).toBe(lowerTargetReal);
+
+      lstatMock.mockClear();
+      realpathMock.mockClear();
+      rmMock.mockClear();
+
+      await expect(
+        installer.executeUninstall(
+          { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+          { previewId: uninstallPreview.previewId, confirm: true },
+          () => Promise.resolve(),
+        ),
+      ).resolves.toBeUndefined();
+
+      expect(lstatMock).toHaveBeenCalledWith(lowerTargetReal);
+      expect(realpathMock).toHaveBeenCalledWith(lowerTargetReal);
+      expect(rmMock).toHaveBeenCalledWith(lowerTargetReal, {
+        recursive: true,
+        force: true,
+      });
+    } finally {
+      installerInternal.platform = prevPlatform;
+      lstatMock.mockImplementation(actual.lstat);
+      mkdirMock.mockImplementation(actual.mkdir);
+      realpathMock.mockImplementation(actual.realpath);
+      rmMock.mockImplementation(actual.rm);
+      resolvePluginsDirSpy.mockRestore();
+      discoverSpy.mockRestore();
+    }
   });
 });

@@ -1,7 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { lstat, realpath } from 'fs/promises';
-import { homedir } from 'os';
+import { homedir, tmpdir } from 'os';
 import { toPathPlatform } from '@/common/utils/path.util';
 import type { PathPlatform } from '@/common/utils/path.util';
 import { parseScanRootPaths } from '@/config/environment/scan-roots';
@@ -63,6 +63,7 @@ export class PathGuardService implements IPathGuardService {
       driveDetector: this.driveDetector,
       denylist: this.denylist,
       fs: this.fsAdapter,
+      tempDir: tmpdir(),
     });
   }
 

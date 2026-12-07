@@ -23,6 +23,7 @@ const failureException = (code: TargetFailureCode): Error => {
   switch (code) {
     case 'NOT_FOUND':
       return new NotFoundException('Path');
+    case 'BROKEN_SYMLINK':
     case 'DENYLISTED':
     case 'OUTSIDE_ALLOWLIST':
       return new ForbiddenException('Path is not allowed');

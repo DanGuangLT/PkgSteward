@@ -20,7 +20,11 @@ import {
   NotFoundException,
   ValidationException,
 } from '@/common/exceptions/app.exception';
-import { isSameOrInside, toPathPlatform } from '@/common/utils/path.util';
+import {
+  isSameOrInside,
+  toComparable,
+  toPathPlatform,
+} from '@/common/utils/path.util';
 import {
   isDataDirWriteError,
   wrapDataDirWriteError,
@@ -638,10 +642,18 @@ export class PluginInstallerService {
       try {
         const pluginsDir = await this.resolveSafePluginsRoot(pluginsSettings);
         const pluginsReal = await realpath(pluginsDir);
+        const targetStat = await lstat(preview.targetDir);
+        if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) {
+          throw new ValidationException(
+            'Plugin target directory must be a non-symlink directory',
+          );
+        }
         const targetReal = await realpath(preview.targetDir);
+        const pluginsComparable = toComparable(pluginsReal, this.platform);
+        const targetComparable = toComparable(targetReal, this.platform);
         if (
-          targetReal === pluginsReal ||
-          !isSameOrInside(targetReal, pluginsReal, this.platform)
+          targetComparable === pluginsComparable ||
+          !isSameOrInside(targetComparable, pluginsComparable, this.platform)
         ) {
           throw new ValidationException(
             'Refusing to remove directory outside configured plugins root',
@@ -791,9 +803,11 @@ export class PluginInstallerService {
   ): Promise<string> {
     const parentCandidate = join(manifestPath, '..');
     const folderReal = await realpath(parentCandidate);
+    const folderComparable = toComparable(folderReal, this.platform);
+    const pluginsComparable = toComparable(pluginsReal, this.platform);
     if (
-      folderReal === pluginsReal ||
-      !isSameOrInside(folderReal, pluginsReal, this.platform)
+      folderComparable === pluginsComparable ||
+      !isSameOrInside(folderComparable, pluginsComparable, this.platform)
     ) {
       throw new ValidationException(
         `Plugin folder for "${pluginId}" is outside plugins root`,
