@@ -1,8 +1,10 @@
 import 'reflect-metadata';
 import { ConfigService } from '@nestjs/config';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -15,6 +17,7 @@ import {
   NotFoundException,
   ValidationException,
 } from '@/common/exceptions/app.exception';
+import { STARTUP_CORRUPT_SETTINGS_BACKUP_KEY } from '@/config/config-loader';
 import type { AppPathsService } from '@/core/app-paths/app-paths.service';
 import type { AuditLogService } from '@/core/audit-log/audit-log.service';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
@@ -594,5 +597,125 @@ describe('SettingsService', () => {
         result: 'failed',
       }),
     );
+  });
+
+  it('surfaces startup/runtime corrupt settings backup path and clears it after writing clean settings', async () => {
+    const fHealthy = createFixture();
+    const healthySnap = await fHealthy.service.getSnapshot();
+    expect(healthySnap.corruptBackupPath).toBeNull();
+
+    // Runtime corrupt settings.json on disk is quarantined rather than throwing 500
+    mkdirSync(fHealthy.appPaths.dataDir, { recursive: true });
+    writeFileSync(fHealthy.appPaths.settingsFilePath, '{bad-json', 'utf8');
+    const degradedSnap = await fHealthy.service.getSnapshot();
+    expect(degradedSnap.corruptBackupPath).toBeTruthy();
+    expect(
+      degradedSnap.corruptBackupPath!.startsWith(fHealthy.appPaths.dataDir),
+    ).toBe(true);
+    expect(existsSync(degradedSnap.corruptBackupPath!)).toBe(true);
+    expect(existsSync(fHealthy.appPaths.settingsFilePath)).toBe(false);
+
+    // Reset preview + execute succeeds and clears corruptBackupPath to null
+    const resetPreview = await fHealthy.service.previewReset('all');
+    const afterReset = await fHealthy.service.executePreviewedAction('reset', {
+      previewId: resetPreview.previewId,
+      confirm: true,
+    });
+    expect(afterReset.corruptBackupPath).toBeNull();
+    expect(existsSync(fHealthy.appPaths.settingsFilePath)).toBe(true);
+
+    // Startup backup path from ConfigService is also surfaced until clean write
+    const startupBackup = join(
+      fHealthy.appPaths.dataDir,
+      'settings.json.corrupt.1733550000000.bak',
+    );
+    const startupService = new SettingsService(
+      fHealthy.appPaths,
+      fHealthy.runtimeConfig,
+      fHealthy.pathGuard as unknown as PathGuardService,
+      fHealthy.auditLog as unknown as AuditLogService,
+      fHealthy.gate,
+      fHealthy.scanner as unknown as ScannerService,
+      fHealthy.diskUsage as unknown as DiskUsageService,
+      fHealthy.fileOps as unknown as FileOpsService,
+      fHealthy.projects as unknown as ProjectsService,
+      fHealthy.pluginRegistry,
+      fHealthy.pluginInstaller,
+      fHealthy.driveDetector,
+      {},
+      new ConfigService({
+        [STARTUP_CORRUPT_SETTINGS_BACKUP_KEY]: startupBackup,
+      }),
+    );
+    const startupSnap = await startupService.getSnapshot();
+    expect(startupSnap.corruptBackupPath).toBe(startupBackup);
+    const afterPref = await startupService.updatePreferences({
+      appearance: { fontScale: 105 },
+    });
+    expect(afterPref.corruptBackupPath).toBeNull();
+    await expect(startupService.onModuleDestroy()).resolves.toBeUndefined();
+    expect(readdirSync(fHealthy.appPaths.dataDir).length).toBeGreaterThan(0);
+  });
+
+  it('ignores startup corrupt backup paths equal to or outside dataDir and drains in-flight writes on onModuleDestroy', async () => {
+    const f = createFixture();
+    const invalidStartupService = new SettingsService(
+      f.appPaths,
+      f.runtimeConfig,
+      f.pathGuard as unknown as PathGuardService,
+      f.auditLog as unknown as AuditLogService,
+      f.gate,
+      f.scanner as unknown as ScannerService,
+      f.diskUsage as unknown as DiskUsageService,
+      f.fileOps as unknown as FileOpsService,
+      f.projects as unknown as ProjectsService,
+      f.pluginRegistry,
+      f.pluginInstaller,
+      f.driveDetector,
+      {},
+      new ConfigService({
+        [STARTUP_CORRUPT_SETTINGS_BACKUP_KEY]: f.appPaths.dataDir,
+      }),
+    );
+    expect(
+      (await invalidStartupService.getSnapshot()).corruptBackupPath,
+    ).toBeNull();
+
+    // onModuleDestroy awaits an in-flight write gated by a deferred promise
+    let releaseWrite!: () => void;
+    const writeGate = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+    let enteredWrite!: () => void;
+    const writeEntered = new Promise<void>((resolve) => {
+      enteredWrite = resolve;
+    });
+    const serviceAny = f.service as unknown as {
+      writeOverridesAtomic: (overrides: unknown) => Promise<void>;
+    };
+    const writeSpy = jest
+      .spyOn(serviceAny, 'writeOverridesAtomic')
+      .mockImplementationOnce(async (overrides) => {
+        enteredWrite();
+        await writeGate;
+        writeSpy.mockRestore();
+        return serviceAny.writeOverridesAtomic(overrides);
+      });
+
+    const updatePromise = f.service.updatePreferences({
+      appearance: { fontScale: 110 },
+    });
+    await writeEntered;
+
+    let destroyed = false;
+    const destroyPromise = f.service.onModuleDestroy().then(() => {
+      destroyed = true;
+    });
+    await new Promise<void>((done) => setImmediate(done));
+    expect(destroyed).toBe(false);
+
+    releaseWrite();
+    await Promise.all([updatePromise, destroyPromise]);
+    expect(destroyed).toBe(true);
   });
 });

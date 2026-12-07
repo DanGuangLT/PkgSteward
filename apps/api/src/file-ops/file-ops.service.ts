@@ -1,4 +1,10 @@
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  Optional,
+  type OnModuleDestroy,
+} from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import {
   AppException,
@@ -96,13 +102,15 @@ interface IExecuteTarget {
 }
 
 @Injectable()
-export class FileOpsService implements IFileOpsService {
+export class FileOpsService implements IFileOpsService, OnModuleDestroy {
   private readonly logger = new Logger(FileOpsService.name);
   private readonly platform = toPathPlatform();
   private readonly previews = new PreviewStore();
   private readonly operations = new OperationStore();
   private active?: IPreviewRecord;
   private activeOperation?: IFileOpsOperation;
+  private activePreviewPromise?: Promise<void>;
+  private activeOperationPromise?: Promise<void>;
 
   constructor(
     private readonly scanner: ScannerService,
@@ -117,6 +125,25 @@ export class FileOpsService implements IFileOpsService {
     @Inject(RECYCLE_BIN) private readonly recycleBin: IRecycleBin,
     @Optional() private readonly projects?: ProjectsService,
   ) {}
+
+  async onModuleDestroy(): Promise<void> {
+    if (this.active && this.isRunning(this.active)) {
+      this.finish(this.active, 'cancelled');
+    } else {
+      this.active?.controller.abort();
+    }
+    if (this.activeOperation?.status === 'running') {
+      this.activeOperation.status = 'stopping';
+      this.operations.update(
+        this.activeOperation.operationId,
+        this.activeOperation,
+      );
+    }
+    await Promise.allSettled([
+      this.activePreviewPromise,
+      this.activeOperationPromise,
+    ]);
+  }
 
   hasRunningPreview(): boolean {
     return this.previews.hasRunningPreview();
@@ -233,9 +260,17 @@ export class FileOpsService implements IFileOpsService {
       this.operations.create(operation);
       this.previews.attachOperation(previewId, operationId);
       this.activeOperation = operation;
-      void this.runOperation(operation, targets, token).catch(() => {
-        this.logger.error('File operation failed');
-      });
+      const operationPromise = this.runOperation(operation, targets, token)
+        .catch(() => {
+          this.logger.error('File operation failed');
+        })
+        .finally(() => {
+          if (this.activeOperationPromise === operationPromise) {
+            this.activeOperationPromise = undefined;
+          }
+        });
+      this.activeOperationPromise = operationPromise;
+      void operationPromise;
       return { operationId, status: 'running' };
     } catch (error) {
       this.gate.leave(token);
@@ -415,12 +450,20 @@ export class FileOpsService implements IFileOpsService {
     const capturedRequest = structuredClone(request);
     this.previews.create(record);
     this.active = record;
-    void this.run(record, scan, capturedRequest, now).catch(() => {
-      if (!this.isRunning(record)) return;
-      // Neither filesystem errors nor process command lines belong in the API/log message.
-      this.logger.error('File operation preview failed');
-      this.finish(record, 'failed');
-    });
+    const previewPromise = this.run(record, scan, capturedRequest, now)
+      .catch(() => {
+        if (!this.isRunning(record)) return;
+        // Neither filesystem errors nor process command lines belong in the API/log message.
+        this.logger.error('File operation preview failed');
+        this.finish(record, 'failed');
+      })
+      .finally(() => {
+        if (this.activePreviewPromise === previewPromise) {
+          this.activePreviewPromise = undefined;
+        }
+      });
+    this.activePreviewPromise = previewPromise;
+    void previewPromise;
     return { previewId, status: 'running' };
   }
 

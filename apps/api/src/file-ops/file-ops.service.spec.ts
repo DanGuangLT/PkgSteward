@@ -3068,4 +3068,36 @@ describe('FileOpsService summary and tree', () => {
     });
     expect(f.gate.tryEnter).not.toHaveBeenCalled();
   });
+
+  it('onModuleDestroy aborts active preview, marks active operation stopping, and awaits teardown cleanly', async () => {
+    const f = fixture();
+    const gate = deferred<measurement.MeasureResult>();
+    f.assess.mockResolvedValue([target(EXEC_A)]);
+    f.measure.mockReturnValue(gate.promise);
+    const previewRes = f.service.startDeletePreview({ paths: [EXEC_A] });
+    await flush();
+
+    const destroyPreviewPromise = f.service.onModuleDestroy();
+    expect(f.service.getPreview(previewRes.previewId).status).toBe('cancelled');
+    gate.resolve({ status: 'cancelled' });
+    await expect(destroyPreviewPromise).resolves.toBeUndefined();
+
+    // Also drains an in-flight delete operation cleanly via status=stopping
+    const f2 = await executeFixture();
+    const rmGate = deferred<DeleteOutcome>();
+    f2.deleteOne.mockImplementationOnce(() => rmGate.promise);
+    const started = await f2.service.startExecute(f2.input);
+    await flush();
+
+    const destroyOpPromise = f2.service.onModuleDestroy();
+    expect(f2.service.getOperation(started.operationId).status).toBe(
+      'stopping',
+    );
+    rmGate.resolve({ status: 'success', method: 'permanent' });
+    await expect(destroyOpPromise).resolves.toBeUndefined();
+    expect(f2.service.getOperation(started.operationId).status).toBe(
+      'cancelled',
+    );
+    expect(f2.gate.leave).toHaveBeenCalledWith(f2.gateToken);
+  });
 });

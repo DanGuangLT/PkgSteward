@@ -1,4 +1,11 @@
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  Optional,
+  type OnModuleDestroy,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   lstat,
@@ -15,8 +22,17 @@ import {
   NotFoundException,
   ValidationException,
 } from '@/common/exceptions/app.exception';
-import { hasTraversalSegment, toPathPlatform } from '@/common/utils/path.util';
-import { readRawSettingsOverrides } from '@/config/config-loader';
+import {
+  hasTraversalSegment,
+  isFullyQualifiedPath,
+  isSameOrInside,
+  toComparable,
+  toPathPlatform,
+} from '@/common/utils/path.util';
+import {
+  readRawSettingsOverrides,
+  STARTUP_CORRUPT_SETTINGS_BACKUP_KEY,
+} from '@/config/config-loader';
 import { AppMode, validateEnv } from '@/config/environment/env.validation';
 import { parseScanRootPaths } from '@/config/environment/scan-roots';
 import { AppPathsService } from '@/core/app-paths/app-paths.service';
@@ -119,13 +135,14 @@ const hasNonBlankEnv = (
 ): boolean => typeof env[key] === 'string' && env[key].trim() !== '';
 
 @Injectable()
-export class SettingsService implements ISettingsService {
+export class SettingsService implements ISettingsService, OnModuleDestroy {
   private readonly logger = new Logger(SettingsService.name);
   private readonly platform = toPathPlatform();
   private readonly previews = new Map<string, IStoredPreview>();
   private writePending: Promise<void> = Promise.resolve();
   private cachedDrives: { drives: string[]; fetchedAtMs: number } | null = null;
   private drivesInFlight: Promise<string[]> | null = null;
+  private corruptBackupPath: string | null = null;
 
   constructor(
     private readonly appPaths: AppPathsService,
@@ -145,7 +162,31 @@ export class SettingsService implements ISettingsService {
     @Optional()
     @Inject(SETTINGS_PROCESS_ENV)
     private readonly injectedEnv?: Readonly<Record<string, string | undefined>>,
-  ) {}
+    @Optional()
+    private readonly configService?: ConfigService,
+  ) {
+    const startupCorruptBackup =
+      this.configService?.get<unknown>(STARTUP_CORRUPT_SETTINGS_BACKUP_KEY) ??
+      this.injectedEnv?.[STARTUP_CORRUPT_SETTINGS_BACKUP_KEY];
+    if (
+      typeof startupCorruptBackup === 'string' &&
+      startupCorruptBackup.trim() !== '' &&
+      isFullyQualifiedPath(startupCorruptBackup, this.platform) &&
+      toComparable(startupCorruptBackup, this.platform) !==
+        toComparable(this.appPaths.dataDir, this.platform) &&
+      isSameOrInside(
+        toComparable(startupCorruptBackup, this.platform),
+        toComparable(this.appPaths.dataDir, this.platform),
+        this.platform,
+      )
+    ) {
+      this.corruptBackupPath = startupCorruptBackup;
+    }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.writePending.catch(() => undefined);
+  }
 
   async initializePreinstalledPlugins(): Promise<void> {
     const { document } = await this.readCurrentState();
@@ -233,6 +274,7 @@ export class SettingsService implements ISettingsService {
         nodeVersion: process.versions.node,
       },
       plugins,
+      corruptBackupPath: this.corruptBackupPath,
     };
   }
 
@@ -858,16 +900,43 @@ export class SettingsService implements ISettingsService {
     sources: ISettingsSnapshot['sources'];
   }> {
     let rawOverrides: ISettingsOverrides | null = null;
+    let content: string | null = null;
     try {
-      const content = await readFile(this.appPaths.settingsFilePath, 'utf8');
-      rawOverrides = readRawSettingsOverrides(
-        this.appPaths.settingsFilePath,
-        () => content,
-        this.platform,
-      );
+      content = await readFile(this.appPaths.settingsFilePath, 'utf8');
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         throw error;
+      }
+    }
+
+    if (content !== null) {
+      try {
+        rawOverrides = readRawSettingsOverrides(
+          this.appPaths.settingsFilePath,
+          () => content,
+          this.platform,
+        );
+      } catch (error) {
+        const backupPath = join(
+          this.appPaths.dataDir,
+          `settings.json.corrupt.${Date.now()}.bak`,
+        );
+        try {
+          await rename(this.appPaths.settingsFilePath, backupPath);
+          this.corruptBackupPath = backupPath;
+          this.logger.warn(
+            `Quarantined corrupt settings file ${this.appPaths.settingsFilePath} to ${backupPath}`,
+            error,
+          );
+        } catch (renameErr) {
+          if ((renameErr as NodeJS.ErrnoException).code !== 'ENOENT') {
+            this.logger.warn(
+              `Could not quarantine corrupt settings file ${this.appPaths.settingsFilePath}`,
+              renameErr,
+            );
+          }
+        }
+        rawOverrides = null;
       }
     }
 
@@ -1439,6 +1508,7 @@ export class SettingsService implements ISettingsService {
       void verifyParsed;
       await writeFile(tempPath, serialized, 'utf8');
       await rename(tempPath, filePath);
+      this.corruptBackupPath = null;
     } catch (error) {
       if (isDataDirWriteError(error)) {
         throw wrapDataDirWriteError(this.appPaths.dataDir, filePath, error);

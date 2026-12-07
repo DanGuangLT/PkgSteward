@@ -1,5 +1,11 @@
 import 'reflect-metadata';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'fs';
 import { tmpdir } from 'os';
 import path, { join } from 'path';
 import {
@@ -7,6 +13,7 @@ import {
   mergeConfigSources,
   readRawSettingsOverrides,
   readSettingsFile,
+  STARTUP_CORRUPT_SETTINGS_BACKUP_KEY,
 } from '@/config/config-loader';
 import {
   findPackageRoot,
@@ -145,17 +152,48 @@ describe('loadAppConfig', () => {
     });
     expect(config.MAX_SCAN_DEPTH).toBe(5);
   });
-  it('fails start-up on a corrupt settings.json and names the file', () => {
+  it('quarantines corrupt settings.json to .corrupt.<ts>.bak and continues boot with defaults/env', () => {
     writeSettings('{oops');
-    expect(() =>
-      loadAppConfig({ env: { PKGSTEWARD_DATA_DIR: dataDir } }),
-    ).toThrow('settings.json');
+    const config = loadAppConfig({
+      env: { PKGSTEWARD_DATA_DIR: dataDir, MAX_SCAN_DEPTH: '5' },
+      now: () => 1733550000000,
+    }) as unknown as Record<string, unknown>;
+    const expectedBackup = join(
+      dataDir,
+      'settings.json.corrupt.1733550000000.bak',
+    );
+    expect(existsSync(join(dataDir, 'settings.json'))).toBe(false);
+    expect(existsSync(expectedBackup)).toBe(true);
+    expect(readFileSync(expectedBackup, 'utf8')).toBe('{oops');
+    expect(config.MAX_SCAN_DEPTH).toBe(5);
+    expect(config[STARTUP_CORRUPT_SETTINGS_BACKUP_KEY]).toBe(expectedBackup);
   });
-  it('validates values coming from settings.json', () => {
+  it('quarantines invalid settings.json values while still rejecting invalid env values', () => {
     writeSettings({ MAX_SCAN_DEPTH: -1 });
+    const config = loadAppConfig({
+      env: { PKGSTEWARD_DATA_DIR: dataDir, MAX_SCAN_DEPTH: '4' },
+      now: () => 1733550001234,
+    }) as unknown as Record<string, unknown>;
+    const expectedBackup = join(
+      dataDir,
+      'settings.json.corrupt.1733550001234.bak',
+    );
+    expect(existsSync(expectedBackup)).toBe(true);
+    expect(config.MAX_SCAN_DEPTH).toBe(4);
+    expect(config[STARTUP_CORRUPT_SETTINGS_BACKUP_KEY]).toBe(expectedBackup);
+
+    // Valid settings.json must NOT be quarantined when env itself is invalid
+    writeSettings({ MAX_SCAN_DEPTH: 3 });
     expect(() =>
-      loadAppConfig({ env: { PKGSTEWARD_DATA_DIR: dataDir } }),
-    ).toThrow(/MAX_SCAN_DEPTH/);
+      loadAppConfig({
+        env: { PKGSTEWARD_DATA_DIR: dataDir, PORT: 'not-a-port' },
+        now: () => 1733550009999,
+      }),
+    ).toThrow(/PORT/);
+    expect(existsSync(join(dataDir, 'settings.json'))).toBe(true);
+    expect(
+      existsSync(join(dataDir, 'settings.json.corrupt.1733550009999.bak')),
+    ).toBe(false);
   });
   it('reads settings.json from %LOCALAPPDATA%\\PkgSteward when no override is set', () => {
     const readFile = jest.fn(() => {
@@ -379,16 +417,37 @@ describe('loadAppConfig', () => {
       expect(config.SCAN_TIMEOUT_MS).toBeUndefined();
     });
 
-    it('rejects unknown nested keys and prototype pollution in structured v1 files', () => {
+    it('rejects unknown nested keys and prototype pollution in structured v1 files and quarantines on loadAppConfig', () => {
+      const settingsPath = join(dataDir, 'settings.json');
       writeSettings('{"schemaVersion":1,"appearance":{"badKey":true}}');
-      expect(() =>
-        loadAppConfig({ env: { PKGSTEWARD_DATA_DIR: dataDir } }),
-      ).toThrow(/unknown key "badKey"/);
+      expect(() => readSettingsFile(settingsPath)).toThrow(
+        /unknown key "badKey"/,
+      );
+      const c1 = loadAppConfig({
+        env: { PKGSTEWARD_DATA_DIR: dataDir },
+        now: () => 1733550002001,
+      }) as unknown as Record<string, unknown>;
+      expect(
+        existsSync(join(dataDir, 'settings.json.corrupt.1733550002001.bak')),
+      ).toBe(true);
+      expect(c1[STARTUP_CORRUPT_SETTINGS_BACKUP_KEY]).toBe(
+        join(dataDir, 'settings.json.corrupt.1733550002001.bak'),
+      );
 
       writeSettings('{"schemaVersion":1,"__proto__":{"polluted":true}}');
-      expect(() =>
-        loadAppConfig({ env: { PKGSTEWARD_DATA_DIR: dataDir } }),
-      ).toThrow(/forbidden key "__proto__"/);
+      expect(() => readSettingsFile(settingsPath)).toThrow(
+        /forbidden key "__proto__"/,
+      );
+      const c2 = loadAppConfig({
+        env: { PKGSTEWARD_DATA_DIR: dataDir },
+        now: () => 1733550002002,
+      }) as unknown as Record<string, unknown>;
+      expect(
+        existsSync(join(dataDir, 'settings.json.corrupt.1733550002002.bak')),
+      ).toBe(true);
+      expect(c2[STARTUP_CORRUPT_SETTINGS_BACKUP_KEY]).toBe(
+        join(dataDir, 'settings.json.corrupt.1733550002002.bak'),
+      );
     });
 
     it('normalizes both legacy flat and structured v1 files via readRawSettingsOverrides', () => {
