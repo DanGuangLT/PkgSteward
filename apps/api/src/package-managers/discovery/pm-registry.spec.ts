@@ -126,17 +126,21 @@ describe('M9 public declaration catalog', () => {
     const registry = new PmRegistry(
       new ProjectRegistry(fetcher as typeof fetch),
     );
-    const signal = new AbortController().signal;
-    await registry.readCatalog('npm', '11.17.0', signal);
+    const controller = new AbortController();
+    await registry.readCatalog('npm', '11.17.0', controller.signal);
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher.mock.calls[0][0]).toBe('https://registry.npmjs.org/npm');
-    expect(fetcher.mock.calls[0][1]).toEqual({
+    const requestInit = fetcher.mock.calls[0][1];
+    expect(requestInit).toEqual({
       method: 'GET',
       headers: { Accept: 'application/vnd.npm.install-v1+json' },
       redirect: 'error',
       credentials: 'omit',
-      signal,
+      signal: expect.any(AbortSignal) as AbortSignal,
     });
+    expect(requestInit.signal?.aborted).toBe(false);
+    controller.abort();
+    expect(requestInit.signal?.aborted).toBe(true);
   });
   it.each(['npm', 'pnpm', 'yarn'] as const)(
     'passes only fixed %s and the signal to the existing registry port',
