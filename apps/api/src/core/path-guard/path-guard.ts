@@ -5,6 +5,7 @@ import {
   ValidationException,
 } from '@/common/exceptions/app.exception';
 import {
+  findWin32InvalidSegmentReason,
   hasTraversalSegment,
   isFullyQualifiedPath,
   isSameOrInside,
@@ -16,6 +17,7 @@ import type { ScanRoots } from '@/config/environment/scan-roots';
 import {
   findDenyMatch,
   isInsideProtectedTree,
+  WIN32_LOCAL_APPDATA_DENY_REASON,
 } from '@/core/path-guard/denylist';
 import type {
   IDenyEntry,
@@ -34,6 +36,7 @@ export interface IPathGuardDeps {
   driveDetector: IDriveDetector;
   denylist: IDenyEntry[];
   fs: IPathGuardFs;
+  tempDir?: string;
 }
 
 type PathCheckFailure = Extract<PathCheckResult, { allowed: false }>;
@@ -71,7 +74,9 @@ export class PathGuard {
   ): Promise<PathCheckResult[]> {
     const results: PathCheckResult[] = [];
     // Snapshot only within this call; a later authorization must resolve roots/links again.
-    let context: { roots: string[]; denylist: IDenyEntry[] } | undefined;
+    let context:
+      | { roots: string[]; denylist: IDenyEntry[]; tempRoots: string[] }
+      | undefined;
     for (const inputPath of inputPaths) {
       const invalid = this.validateInput(inputPath);
       if (invalid) {
@@ -82,7 +87,8 @@ export class PathGuard {
       if (!context) {
         const roots = await this.allowedRoots(listDrives);
         const denylist = await this.effectiveDenylist();
-        context = { roots, denylist };
+        const tempRoots = await this.resolvedTempRoots();
+        context = { roots, denylist, tempRoots };
       }
       results.push(
         await this.checkResolved(
@@ -90,6 +96,7 @@ export class PathGuard {
           resolvedPath,
           context.roots,
           context.denylist,
+          context.tempRoots,
         ),
       );
     }
@@ -122,6 +129,12 @@ export class PathGuard {
         `Path must not contain ".." segments: ${inputPath}`,
       );
     }
+    if (platform === 'win32') {
+      const reason = findWin32InvalidSegmentReason(inputPath);
+      if (reason) {
+        return fail('INVALID_PATH', `${reason}: ${inputPath}`);
+      }
+    }
 
     return null;
   }
@@ -131,15 +144,30 @@ export class PathGuard {
     resolvedPath: string,
     roots: string[],
     denylist: IDenyEntry[],
+    tempRoots: string[],
   ): Promise<PathCheckResult> {
     const { fs } = this.deps;
-    const lexical = this.evaluate(resolvedPath, roots, denylist, '');
+    const lexical = this.evaluate(resolvedPath, roots, denylist, '', tempRoots);
     if (lexical) return lexical;
 
     let realPath: string;
     try {
       realPath = await fs.realpath(resolvedPath);
     } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        try {
+          const stats = await fs.lstat(resolvedPath);
+          if (stats.isSymbolicLink()) {
+            return fail(
+              'BROKEN_SYMLINK',
+              `Symbolic link target does not exist: ${resolvedPath}`,
+            );
+          }
+        } catch {
+          // Fall through to handleFsError with the original realpath error.
+        }
+      }
       return this.handleFsError(error, resolvedPath);
     }
     const real = this.evaluate(
@@ -147,6 +175,7 @@ export class PathGuard {
       roots,
       denylist,
       ' (after resolving links)',
+      tempRoots,
     );
     if (real) return real;
 
@@ -184,14 +213,23 @@ export class PathGuard {
    * Chỉ dùng trong một lần quét; KHÔNG dùng để cấp quyền thao tác (dùng check()/assertAllowed()).
    */
   async createProtectedTreeMatcher(): Promise<ProtectedTreeMatcher> {
-    const { platform } = this.deps;
+    const { platform, scanRoots } = this.deps;
     const denylist = await this.effectiveDenylist();
-    return (absolutePath) =>
-      isInsideProtectedTree(
-        toComparable(absolutePath, platform),
+    const tempRoots = await this.resolvedTempRoots();
+    const roots =
+      platform === 'win32' && scanRoots.kind === 'paths' && tempRoots.length > 0
+        ? await this.allowedRoots(() => Promise.resolve([]))
+        : [];
+    return (absolutePath) => {
+      const target = toComparable(absolutePath, platform);
+      const effectiveEntries = this.filterDenylistForTarget(
+        target,
+        roots,
         denylist,
-        platform,
+        tempRoots,
       );
+      return isInsideProtectedTree(target, effectiveEntries, platform);
+    };
   }
 
   async isInsideProtectedTree(absolutePath: string): Promise<boolean> {
@@ -213,10 +251,17 @@ export class PathGuard {
     roots: string[],
     denylist: IDenyEntry[],
     suffix: string,
+    tempRoots: string[],
   ): PathCheckFailure | null {
     const { platform } = this.deps;
     const target = toComparable(absolutePath, platform);
-    const reason = findDenyMatch(target, denylist, platform);
+    const effectiveEntries = this.filterDenylistForTarget(
+      target,
+      roots,
+      denylist,
+      tempRoots,
+    );
+    const reason = findDenyMatch(target, effectiveEntries, platform);
     if (reason) {
       return fail(
         'DENYLISTED',
@@ -230,6 +275,77 @@ export class PathGuard {
       );
     }
     return null;
+  }
+
+  private filterDenylistForTarget(
+    target: string,
+    roots: string[],
+    denylist: IDenyEntry[],
+    tempRoots: string[],
+  ): IDenyEntry[] {
+    const { platform, scanRoots } = this.deps;
+    if (
+      platform !== 'win32' ||
+      scanRoots.kind !== 'paths' ||
+      tempRoots.length === 0
+    ) {
+      return denylist;
+    }
+    const explicitTempScanRoots = roots.filter((root) =>
+      tempRoots.some(
+        (tempRoot) =>
+          root !== tempRoot && isSameOrInside(root, tempRoot, platform),
+      ),
+    );
+    if (
+      explicitTempScanRoots.length === 0 ||
+      !explicitTempScanRoots.some((root) =>
+        isSameOrInside(target, root, platform),
+      )
+    ) {
+      return denylist;
+    }
+    return denylist.filter(
+      (entry) =>
+        !(
+          entry.scope === 'subtree' &&
+          entry.reason === WIN32_LOCAL_APPDATA_DENY_REASON &&
+          tempRoots.some(
+            (tempRoot) =>
+              tempRoot !== entry.path &&
+              isSameOrInside(tempRoot, entry.path, platform),
+          )
+        ),
+    );
+  }
+
+  private async resolvedTempRoots(): Promise<string[]> {
+    const { fs, platform, scanRoots, tempDir } = this.deps;
+    if (
+      platform !== 'win32' ||
+      scanRoots.kind !== 'paths' ||
+      !tempDir ||
+      !isFullyQualifiedPath(tempDir, platform)
+    ) {
+      return [];
+    }
+    const result = new Set<string>([toComparable(tempDir, platform)]);
+    try {
+      result.add(toComparable(await fs.realpath(tempDir), platform));
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (
+        code !== 'ENOENT' &&
+        code !== 'ENOTDIR' &&
+        code !== 'EACCES' &&
+        code !== 'EPERM'
+      ) {
+        throw new InternalServerException(
+          `Cannot resolve temp directory ${tempDir}: ${(error as Error).message}`,
+        );
+      }
+    }
+    return [...result];
   }
 
   private handleFsError(
@@ -255,8 +371,15 @@ export class PathGuard {
         if (realPath !== entry.path) result.push({ ...entry, path: realPath });
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
-        // Chỉ bỏ qua entry không tồn tại; lỗi khác phải chặn toàn bộ kiểm tra.
-        if (code === 'ENOENT' || code === 'ENOTDIR') continue;
+        // Bỏ qua entry không tồn tại hoặc không có quyền truy cập (ví dụ C:\Boot, C:\Users\Default).
+        if (
+          code === 'ENOENT' ||
+          code === 'ENOTDIR' ||
+          code === 'EACCES' ||
+          code === 'EPERM'
+        ) {
+          continue;
+        }
         throw new InternalServerException(
           `Cannot resolve protected path ${entry.path}: ${(error as Error).message}`,
         );

@@ -16,7 +16,12 @@ import {
   isGlobalTargetVersion,
   normalizeGlobalBins,
 } from '@/global-packages/policy/global-policy';
-import { ProjectRegistry } from '@/projects/registry/project-registry';
+import {
+  ProjectRegistry,
+  REGISTRY_FETCH_TIMEOUT_MS,
+} from '@/projects/registry/project-registry';
+
+export { REGISTRY_FETCH_TIMEOUT_MS };
 import {
   isProjectRecord,
   jsonDepthWithinLimit,
@@ -105,8 +110,11 @@ export class GlobalRegistry {
   private readonly slots = new Set<symbol>();
   private readonly waiters = new Set<() => void>();
 
-  constructor(private readonly fetcher: typeof fetch = fetch) {
-    this.metadata = new ProjectRegistry(fetcher);
+  constructor(
+    private readonly fetcher: typeof fetch = fetch,
+    private readonly timeoutMs = REGISTRY_FETCH_TIMEOUT_MS,
+  ) {
+    this.metadata = new ProjectRegistry(fetcher, timeoutMs);
   }
 
   private wakeNext(): void {
@@ -211,71 +219,102 @@ export class GlobalRegistry {
       exact = options.tags[requestedVersion];
     }
     return await this.withSlot(signal, async () => {
-      const response = await this.fetcher(
-        `${ORIGIN}/${encodeURIComponent(input.packageName)}/${encodeURIComponent(exact)}`,
-        {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-          redirect: 'error',
-          credentials: 'omit',
-          signal,
-        },
-      );
-      if (signal.aborted) await response.body?.cancel().catch(() => undefined);
-      signal.throwIfAborted();
-      if (!response.ok || response.redirected) {
-        await response.body?.cancel().catch(() => undefined);
-        signal.throwIfAborted();
-        throw fail(
-          response.status === 404
-            ? 'REGISTRY_NOT_FOUND'
-            : response.status === 429
-              ? 'REGISTRY_RATE_LIMITED'
-              : response.status === 401 || response.status === 403
-                ? 'REGISTRY_AUTH_REQUIRED'
-                : 'REGISTRY_UNAVAILABLE',
+      const timeoutController = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        timer = setTimeout(
+          () =>
+            timeoutController.abort(new Error('Registry request timed out')),
+          this.timeoutMs,
         );
-      }
-      const bytes = await this.readExactBody(response, signal);
-      signal.throwIfAborted();
-      let raw: unknown;
-      try {
-        const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-        if (!jsonDepthWithinLimit(text))
+        timer.unref?.();
+        const requestSignal = AbortSignal.any([
+          signal,
+          timeoutController.signal,
+        ]);
+        const response = await this.fetcher(
+          `${ORIGIN}/${encodeURIComponent(input.packageName)}/${encodeURIComponent(exact)}`,
+          {
+            method: 'GET',
+            headers: { Accept: 'application/json' },
+            redirect: 'error',
+            credentials: 'omit',
+            signal: requestSignal,
+          },
+        );
+        if (requestSignal.aborted)
+          await response.body?.cancel().catch(() => undefined);
+        signal.throwIfAborted();
+        if (timeoutController.signal.aborted) {
+          throw fail('REGISTRY_UNAVAILABLE');
+        }
+        if (!response.ok || response.redirected) {
+          await response.body?.cancel().catch(() => undefined);
+          signal.throwIfAborted();
+          throw fail(
+            response.status === 404
+              ? 'REGISTRY_NOT_FOUND'
+              : response.status === 429
+                ? 'REGISTRY_RATE_LIMITED'
+                : response.status === 401 || response.status === 403
+                  ? 'REGISTRY_AUTH_REQUIRED'
+                  : 'REGISTRY_UNAVAILABLE',
+          );
+        }
+        const bytes = await this.readExactBody(response, requestSignal);
+        signal.throwIfAborted();
+        if (timeoutController.signal.aborted) {
+          throw fail('REGISTRY_UNAVAILABLE');
+        }
+        let raw: unknown;
+        try {
+          const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+          if (!jsonDepthWithinLimit(text))
+            throw fail('REGISTRY_INVALID_RESPONSE');
+          raw = JSON.parse(text);
+        } catch {
           throw fail('REGISTRY_INVALID_RESPONSE');
-        raw = JSON.parse(text);
-      } catch {
-        throw fail('REGISTRY_INVALID_RESPONSE');
-      }
-      if (
-        !isProjectRecord(raw) ||
-        raw.name !== input.packageName ||
-        raw.version !== exact ||
-        !validDist(raw.dist) ||
-        (raw.engines !== undefined && !isProjectRecord(raw.engines)) ||
-        (isProjectRecord(raw.engines) &&
-          raw.engines.node !== undefined &&
-          (typeof raw.engines.node !== 'string' || !raw.engines.node.trim())) ||
-        (raw.deprecated !== undefined && typeof raw.deprecated !== 'string')
-      )
-        throw fail('REGISTRY_INVALID_RESPONSE');
-      try {
-        return {
-          name: input.packageName,
-          version: exact,
-          requestedVersion,
-          integrity: raw.dist.integrity,
-          bins: normalizeGlobalBins(input.packageName, raw.bin),
-          manifestHash: createHash('sha256').update(bytes).digest('hex'),
-          engines:
-            isProjectRecord(raw.engines) && typeof raw.engines.node === 'string'
-              ? raw.engines.node
-              : null,
-          deprecated:
-            typeof raw.deprecated === 'string' && raw.deprecated !== '',
-        };
-      } catch {
-        throw fail('REGISTRY_INVALID_RESPONSE');
+        }
+        if (
+          !isProjectRecord(raw) ||
+          raw.name !== input.packageName ||
+          raw.version !== exact ||
+          !validDist(raw.dist) ||
+          (raw.engines !== undefined && !isProjectRecord(raw.engines)) ||
+          (isProjectRecord(raw.engines) &&
+            raw.engines.node !== undefined &&
+            (typeof raw.engines.node !== 'string' ||
+              !raw.engines.node.trim())) ||
+          (raw.deprecated !== undefined && typeof raw.deprecated !== 'string')
+        )
+          throw fail('REGISTRY_INVALID_RESPONSE');
+        try {
+          return {
+            name: input.packageName,
+            version: exact,
+            requestedVersion,
+            integrity: raw.dist.integrity,
+            bins: normalizeGlobalBins(input.packageName, raw.bin),
+            manifestHash: createHash('sha256').update(bytes).digest('hex'),
+            engines:
+              isProjectRecord(raw.engines) &&
+              typeof raw.engines.node === 'string'
+                ? raw.engines.node
+                : null,
+            deprecated:
+              typeof raw.deprecated === 'string' && raw.deprecated !== '',
+          };
+        } catch {
+          throw fail('REGISTRY_INVALID_RESPONSE');
+        }
+      } catch (error) {
+        signal.throwIfAborted();
+        if (timeoutController.signal.aborted) {
+          throw fail('REGISTRY_UNAVAILABLE');
+        }
+        throw error;
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
       }
     });
   }

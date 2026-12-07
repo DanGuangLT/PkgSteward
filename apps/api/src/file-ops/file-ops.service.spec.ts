@@ -199,6 +199,7 @@ function fixture() {
   };
   const projects = {
     markStaleForDeletedPaths: jest.fn<void, [readonly string[]]>(),
+    hasRunningAnalysis: jest.fn(() => false),
   };
   const gateToken = Symbol('TEST-mutation');
   const gate = {
@@ -228,6 +229,10 @@ function fixture() {
   const guard = {
     checkMany,
     createOperationChecker: jest.fn(() => checkMany),
+    createProtectedTreeMatcher: jest.fn<
+      Promise<(absolutePath: string) => boolean>,
+      []
+    >(() => Promise.resolve(() => false)),
   };
   const fileLstat = jest
     .fn<ReturnType<IFileOpsFs['lstat']>, Parameters<IFileOpsFs['lstat']>>()
@@ -638,13 +643,15 @@ describe('FileOpsService execute validation and concurrency', () => {
     },
   );
 
-  it.each(['scan', 'measurement', 'preview'] as const)(
+  it.each(['scan', 'measurement', 'preview', 'analysis'] as const)(
     'rejects a running %s before preflight',
     async (busy) => {
       const f = await executeFixture();
       if (busy === 'scan') f.scanner.hasRunningScan.mockReturnValue(true);
       if (busy === 'measurement')
         f.diskUsage.hasRunningMeasurement.mockReturnValue(true);
+      if (busy === 'analysis')
+        f.projects.hasRunningAnalysis.mockReturnValue(true);
       let otherPreview: string | undefined;
       if (busy === 'preview') {
         f.assess.mockReturnValue(
@@ -3033,6 +3040,64 @@ describe('FileOpsService summary and tree', () => {
     const op2 = await f2.service.startExecute(f2.input);
     await flush();
     expect(f2.service.getOperation(op2.operationId).status).toBe('completed');
+    expect(f2.gate.leave).toHaveBeenCalledWith(f2.gateToken);
+  });
+
+  it('rejects expired unattached previews with PREVIEW_EXPIRED before entering the gate and passes isProtected matcher to measureTarget', async () => {
+    const f = await executeFixture();
+    const matcher = jest.fn(() => false);
+    f.guard.createProtectedTreeMatcher.mockResolvedValue(matcher);
+    const previewRes = f.service.startDeletePreview({ paths: [EXEC_A] });
+    await flush();
+    expect(f.measure).toHaveBeenCalledWith(
+      EXEC_A,
+      expect.objectContaining({ isProtected: matcher }),
+    );
+
+    jest.setSystemTime(new Date(NOW.getTime() + 10 * 60 * 1000 + 1));
+    await expect(
+      f.service.startExecute({
+        previewId: previewRes.previewId,
+        paths: [EXEC_A],
+        confirm: true,
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'CONFLICT',
+      details: { reason: 'PREVIEW_EXPIRED' },
+    });
+    expect(f.gate.tryEnter).not.toHaveBeenCalled();
+  });
+
+  it('onModuleDestroy aborts active preview, marks active operation stopping, and awaits teardown cleanly', async () => {
+    const f = fixture();
+    const gate = deferred<measurement.MeasureResult>();
+    f.assess.mockResolvedValue([target(EXEC_A)]);
+    f.measure.mockReturnValue(gate.promise);
+    const previewRes = f.service.startDeletePreview({ paths: [EXEC_A] });
+    await flush();
+
+    const destroyPreviewPromise = f.service.onModuleDestroy();
+    expect(f.service.getPreview(previewRes.previewId).status).toBe('cancelled');
+    gate.resolve({ status: 'cancelled' });
+    await expect(destroyPreviewPromise).resolves.toBeUndefined();
+
+    // Also drains an in-flight delete operation cleanly via status=stopping
+    const f2 = await executeFixture();
+    const rmGate = deferred<DeleteOutcome>();
+    f2.deleteOne.mockImplementationOnce(() => rmGate.promise);
+    const started = await f2.service.startExecute(f2.input);
+    await flush();
+
+    const destroyOpPromise = f2.service.onModuleDestroy();
+    expect(f2.service.getOperation(started.operationId).status).toBe(
+      'stopping',
+    );
+    rmGate.resolve({ status: 'success', method: 'permanent' });
+    await expect(destroyOpPromise).resolves.toBeUndefined();
+    expect(f2.service.getOperation(started.operationId).status).toBe(
+      'cancelled',
+    );
     expect(f2.gate.leave).toHaveBeenCalledWith(f2.gateToken);
   });
 });

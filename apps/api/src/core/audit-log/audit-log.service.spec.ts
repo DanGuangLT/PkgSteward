@@ -4,16 +4,31 @@ import {
   appendFile,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   writeFile,
 } from 'fs/promises';
+import * as fsPromises from 'fs/promises';
+
+jest.mock('fs/promises', () => {
+  const actual =
+    jest.requireActual<typeof import('fs/promises')>('fs/promises');
+  return {
+    ...actual,
+    open: jest.fn(actual.open),
+  };
+});
 import { tmpdir } from 'os';
 import { isAbsolute, join, relative, resolve, sep } from 'path';
 import { AppPathsService } from '@/core/app-paths/app-paths.service';
 import type { AppDataSubdir } from '@/core/app-paths/interfaces/app-paths.service.interface';
 import { AuditLogModule } from '@/core/audit-log/audit-log.module';
-import { AuditLogService } from '@/core/audit-log/audit-log.service';
+import {
+  AUDIT_LOG_MAX_ARCHIVES,
+  AUDIT_LOG_MAX_BYTES,
+  AuditLogService,
+} from '@/core/audit-log/audit-log.service';
 import type { IAuditRecord } from '@/core/audit-log/interfaces/audit-log.types';
 
 @Injectable()
@@ -302,5 +317,87 @@ describe('AuditLogService', () => {
     } finally {
       await moduleRef.close();
     }
+  });
+
+  it('exports 10 MB max bytes and 5 max archives defaults, rotates archives with cap, syncs intent records, and drains on onModuleDestroy', async () => {
+    expect(AUDIT_LOG_MAX_BYTES).toBe(10 * 1024 * 1024);
+    expect(AUDIT_LOG_MAX_ARCHIVES).toBe(5);
+
+    const rotatingService = new AuditLogService(
+      appPaths as unknown as AppPathsService,
+      { maxBytes: 120, maxArchives: 3 },
+    );
+
+    // 7 appends each > 120 bytes should rotate and retain active + .1..3 archives only
+    for (let i = 1; i <= 7; i += 1) {
+      await rotatingService.append(record(`op-${i}`));
+    }
+    const files = (await readdir(logsDir)).sort();
+    expect(files).toEqual([
+      'dangerous-operations.1.jsonl',
+      'dangerous-operations.2.jsonl',
+      'dangerous-operations.3.jsonl',
+      'dangerous-operations.jsonl',
+    ]);
+    const activeLines = await readRecords();
+    expect(activeLines.map((r) => r.operationId)).toEqual(['op-7']);
+    const arch1 = JSON.parse(
+      (
+        await readFile(join(logsDir, 'dangerous-operations.1.jsonl'), 'utf8')
+      ).trim(),
+    ) as IAuditRecord;
+    expect(arch1.operationId).toBe('op-6');
+
+    // intent calls fh.sync(), result does not
+    const syncCalls: boolean[] = [];
+    const actualOpen =
+      jest.requireActual<typeof import('fs/promises')>('fs/promises').open;
+    const openMock = fsPromises.open as jest.MockedFunction<
+      typeof fsPromises.open
+    >;
+    openMock.mockImplementation(async (...args) => {
+      const fh = await actualOpen(...args);
+      const syncSpy = jest.spyOn(fh, 'sync').mockImplementation(async () => {
+        syncCalls.push(true);
+        syncSpy.mockRestore();
+        await fh.sync();
+      });
+      return fh;
+    });
+    try {
+      await rotatingService.append({
+        ...record('intent-sync'),
+        phase: 'intent',
+      });
+      await rotatingService.append({
+        ...record('result-nosync'),
+        phase: 'result',
+        result: 'success',
+      });
+      expect(syncCalls).toHaveLength(1);
+    } finally {
+      openMock.mockImplementation(actualOpen);
+    }
+
+    // onModuleDestroy awaits in-flight pending writes
+    const gate = deferred();
+    const entered = deferred();
+    const createDirectory = appPaths.ensureDir.getMockImplementation()!;
+    appPaths.ensureDir.mockImplementationOnce(async (subdir) => {
+      entered.release();
+      await gate.promise;
+      return createDirectory(subdir);
+    });
+    const pendingAppend = rotatingService.append(record('drain-me'));
+    await entered.promise;
+    let drained = false;
+    const destroyPromise = rotatingService.onModuleDestroy().then(() => {
+      drained = true;
+    });
+    await new Promise<void>((done) => setImmediate(done));
+    expect(drained).toBe(false);
+    gate.release();
+    await Promise.all([pendingAppend, destroyPromise]);
+    expect(drained).toBe(true);
   });
 });

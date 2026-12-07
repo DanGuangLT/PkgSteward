@@ -1,15 +1,48 @@
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import * as fsPromises from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateRawSync, gzipSync } from 'node:zlib';
-import { ValidationException } from '@/common/exceptions/app.exception';
+
+jest.mock('node:fs/promises', () => {
+  const actual =
+    jest.requireActual<typeof import('node:fs/promises')>('node:fs/promises');
+  return {
+    ...actual,
+    lstat: jest.fn(actual.lstat),
+    mkdir: jest.fn(actual.mkdir),
+    readdir: jest.fn(actual.readdir),
+    realpath: jest.fn(actual.realpath),
+    rename: jest.fn(actual.rename),
+    rm: jest.fn(actual.rm),
+  };
+});
+import { readFileSync } from 'node:fs';
+import {
+  ConflictException,
+  ValidationException,
+} from '@/common/exceptions/app.exception';
+import type { DiskUsageService } from '@/disk-usage/disk-usage.service';
+import type { FileOpsService } from '@/file-ops/file-ops.service';
+import type { ProjectsService } from '@/projects/projects.service';
+import type { ScannerService } from '@/scanner/scanner.service';
+import type { PathPlatform } from '@/common/utils/path.util';
 import type { AppPathsService } from '@/core/app-paths/app-paths.service';
 import type { AuditLogService } from '@/core/audit-log/audit-log.service';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import type { PathGuardService } from '@/core/path-guard/path-guard.service';
+import { PLUGIN_API_VERSION } from '@/settings/plugins/interfaces/plugin.types';
 import {
   hasMatchingMediaMagic,
   isForbiddenIpAddress,
@@ -85,6 +118,7 @@ function makeSimpleTarGz(name: string, content: Buffer): Buffer {
 describe('PluginInstallerService', () => {
   let root: string;
   let pluginsDir: string;
+  let cacheDir: string;
   let installer: PluginInstallerService;
   let registry: PluginRegistryService;
   let auditLog: { append: jest.Mock };
@@ -92,8 +126,9 @@ describe('PluginInstallerService', () => {
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'pkgsteward-installer-'));
     pluginsDir = join(root, 'plugins');
+    cacheDir = join(root, 'cache');
     mkdirSync(pluginsDir, { recursive: true });
-    const appPaths = { pluginsDir } as AppPathsService;
+    const appPaths = { pluginsDir, cacheDir } as AppPathsService;
     const pathGuard = {
       isInsideProtectedTree: jest.fn(() => Promise.resolve(false)),
       findDenyReason: jest.fn(() => Promise.resolve(null)),
@@ -105,10 +140,18 @@ describe('PluginInstallerService', () => {
       pathGuard,
       auditLog as unknown as AuditLogService,
       new MutationGateService(),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      appPaths,
     );
   });
 
-  afterEach(() => rmSync(root, { recursive: true, force: true }));
+  afterEach(async () => {
+    await installer.onModuleDestroy();
+    rmSync(root, { recursive: true, force: true });
+  });
 
   it('does not inspect byte properties on non-Buffer media', () => {
     const input = {
@@ -535,5 +578,745 @@ describe('PluginInstallerService', () => {
         join(pluginsDir, 'wallpaper-engine', 'assets', 'custom-wallpaper.png'),
       ),
     ).toBe(true);
+  });
+
+  it('rejects executeUninstall when targetDir is a symlink without removing target', async () => {
+    const victimDir = join(pluginsDir, 'victim-plugin');
+    mkdirSync(victimDir, { recursive: true });
+    const zip = makeSimpleZip([
+      {
+        name: 'symlink-plugin/package.json',
+        content: Buffer.from(
+          JSON.stringify({ name: 'symlink-plugin', version: '1.0.0' }),
+        ),
+      },
+    ]);
+    const installPreview = await installer.previewInstallFromFile(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      'symlink-plugin.zip',
+      zip,
+    );
+    await installer.executeInstall(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      { previewId: installPreview.previewId, confirm: true },
+      () => Promise.resolve(),
+    );
+    const uninstallPreview = await installer.previewUninstall(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      'symlink-plugin',
+    );
+    const targetDir = join(pluginsDir, 'symlink-plugin');
+    rmSync(targetDir, { recursive: true, force: true });
+    symlinkSync(
+      victimDir,
+      targetDir,
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    const rmMock = fsPromises.rm as jest.MockedFunction<typeof fsPromises.rm>;
+    rmMock.mockClear();
+
+    await expect(
+      installer.executeUninstall(
+        { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+        { previewId: uninstallPreview.previewId, confirm: true },
+        () => Promise.resolve(),
+      ),
+    ).rejects.toThrow(
+      'Plugin target directory must be a non-symlink directory',
+    );
+    expect(rmMock).not.toHaveBeenCalled();
+    expect(existsSync(victimDir)).toBe(true);
+  });
+
+  it('handles Windows casing differences in executeUninstall and findFolderRealByPluginId', async () => {
+    const syntheticRoot = 'C:/Data/Plugins';
+    const syntheticManifest = 'C:/Data/Plugins/case-plugin/package.json';
+    const upperPluginsReal = 'C:\\DATA\\PLUGINS';
+    const lowerTargetReal = 'c:\\data\\plugins\\case-plugin';
+
+    const actual =
+      jest.requireActual<typeof import('node:fs/promises')>('node:fs/promises');
+    const lstatMock = fsPromises.lstat as jest.MockedFunction<
+      typeof fsPromises.lstat
+    >;
+    const mkdirMock = fsPromises.mkdir as jest.MockedFunction<
+      typeof fsPromises.mkdir
+    >;
+    const realpathMock = fsPromises.realpath as jest.MockedFunction<
+      typeof fsPromises.realpath
+    >;
+    const rmMock = fsPromises.rm as jest.MockedFunction<typeof fsPromises.rm>;
+
+    const normalizeKey = (p: Parameters<typeof fsPromises.lstat>[0]) =>
+      String(p).replace(/\\/g, '/').toLowerCase();
+
+    const installerInternal = installer as unknown as {
+      platform: PathPlatform;
+    };
+    const prevPlatform = installerInternal.platform;
+    installerInternal.platform = 'win32';
+
+    const resolvePluginsDirSpy = jest
+      .spyOn(registry, 'resolvePluginsDir')
+      .mockReturnValue(syntheticRoot);
+    const discoverSpy = jest.spyOn(registry, 'discover').mockResolvedValue({
+      apiVersion: PLUGIN_API_VERSION,
+      runtimeMode: 'sandboxed-web',
+      pluginsEnabled: true,
+      allowLocalPlugins: true,
+      preinstalledAvailable: false,
+      pluginsDir: syntheticRoot,
+      extensionPoints: [],
+      discovered: [
+        {
+          id: 'case-plugin',
+          name: 'Case Plugin',
+          version: '1.0.0',
+          apiVersion: PLUGIN_API_VERSION,
+          format: 'package.json',
+          entry: { kind: 'none', file: null },
+          description: null,
+          author: null,
+          homepage: null,
+          capabilities: [],
+          minAppVersion: null,
+          manifestPath: syntheticManifest,
+          source: 'local',
+          preinstalled: false,
+          removable: true,
+          origin: { kind: 'file', sourceUrl: null, installedAt: null },
+          enabled: false,
+          config: {},
+          settingsSchema: [],
+        },
+      ],
+      invalid: [],
+    });
+
+    mkdirMock.mockImplementation((p, ...rest) => {
+      if (normalizeKey(p).startsWith('c:/data/plugins')) {
+        return Promise.resolve(undefined);
+      }
+      return actual.mkdir(p, ...rest);
+    });
+    lstatMock.mockImplementation((p, ...rest) => {
+      const key = normalizeKey(p);
+      if (key === 'c:/data/plugins' || key === 'c:/data/plugins/case-plugin') {
+        return Promise.resolve({
+          isSymbolicLink: () => false,
+          isDirectory: () => true,
+        } as Awaited<ReturnType<typeof fsPromises.lstat>>);
+      }
+      return actual.lstat(p, ...rest);
+    });
+    realpathMock.mockImplementation((p, ...rest) => {
+      const key = normalizeKey(p);
+      if (key === 'c:/data/plugins') {
+        return Promise.resolve(upperPluginsReal);
+      }
+      if (key === 'c:/data/plugins/case-plugin') {
+        return Promise.resolve(lowerTargetReal);
+      }
+      return actual.realpath(p, ...rest);
+    });
+    rmMock.mockImplementation((p, ...rest) => {
+      if (normalizeKey(p).startsWith('c:/data/plugins')) {
+        return Promise.resolve();
+      }
+      return actual.rm(p, ...rest);
+    });
+
+    try {
+      const uninstallPreview = await installer.previewUninstall(
+        { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+        'case-plugin',
+      );
+      expect(uninstallPreview.targetDir).toBe(lowerTargetReal);
+
+      lstatMock.mockClear();
+      realpathMock.mockClear();
+      rmMock.mockClear();
+
+      await expect(
+        installer.executeUninstall(
+          { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+          { previewId: uninstallPreview.previewId, confirm: true },
+          () => Promise.resolve(),
+        ),
+      ).resolves.toBeUndefined();
+
+      expect(lstatMock).toHaveBeenCalledWith(lowerTargetReal);
+      expect(realpathMock).toHaveBeenCalledWith(lowerTargetReal);
+      expect(rmMock).toHaveBeenCalledWith(lowerTargetReal, {
+        recursive: true,
+        force: true,
+      });
+    } finally {
+      installerInternal.platform = prevPlatform;
+      lstatMock.mockImplementation(actual.lstat);
+      mkdirMock.mockImplementation(actual.mkdir);
+      realpathMock.mockImplementation(actual.realpath);
+      rmMock.mockImplementation(actual.rm);
+      resolvePluginsDirSpy.mockRestore();
+      discoverSpy.mockRestore();
+    }
+  });
+
+  it('blocks executeInstall and executeUninstall before gate.tryEnter when any reader is active', async () => {
+    const zip = makeSimpleZip([
+      {
+        name: 'reader-plugin/package.json',
+        content: Buffer.from(
+          JSON.stringify({ name: 'reader-plugin', version: '1.0.0' }),
+        ),
+      },
+    ]);
+    const scanner = { hasRunningScan: jest.fn(() => false) };
+    const diskUsage = { hasRunningMeasurement: jest.fn(() => false) };
+    const fileOps = { hasRunningPreview: jest.fn(() => false) };
+    const projects = { hasRunningAnalysis: jest.fn(() => false) };
+    const gate = new MutationGateService();
+    const tryEnterSpy = jest.spyOn(gate, 'tryEnter');
+    const pathGuard = {
+      isInsideProtectedTree: jest.fn(() => Promise.resolve(false)),
+      findDenyReason: jest.fn(() => Promise.resolve(null)),
+    } as unknown as PathGuardService;
+    const guardedInstaller = new PluginInstallerService(
+      registry,
+      pathGuard,
+      auditLog as unknown as AuditLogService,
+      gate,
+      scanner as unknown as ScannerService,
+      diskUsage as unknown as DiskUsageService,
+      fileOps as unknown as FileOpsService,
+      projects as unknown as ProjectsService,
+    );
+
+    const installPreview = await guardedInstaller.previewInstallFromFile(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      'reader-plugin.zip',
+      zip,
+    );
+
+    for (const readerMock of [
+      scanner.hasRunningScan,
+      diskUsage.hasRunningMeasurement,
+      fileOps.hasRunningPreview,
+      projects.hasRunningAnalysis,
+    ]) {
+      readerMock.mockReturnValueOnce(true);
+      await expect(
+        guardedInstaller.executeInstall(
+          { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+          { previewId: installPreview.previewId, confirm: true },
+          () => Promise.resolve(),
+        ),
+      ).rejects.toThrow(ConflictException);
+      expect(tryEnterSpy).not.toHaveBeenCalled();
+    }
+
+    await guardedInstaller.executeInstall(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      { previewId: installPreview.previewId, confirm: true },
+      () => Promise.resolve(),
+    );
+    const uninstallPreview = await guardedInstaller.previewUninstall(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      'reader-plugin',
+    );
+    tryEnterSpy.mockClear();
+
+    for (const readerMock of [
+      scanner.hasRunningScan,
+      diskUsage.hasRunningMeasurement,
+      fileOps.hasRunningPreview,
+      projects.hasRunningAnalysis,
+    ]) {
+      readerMock.mockReturnValueOnce(true);
+      await expect(
+        guardedInstaller.executeUninstall(
+          { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+          { previewId: uninstallPreview.previewId, confirm: true },
+          () => Promise.resolve(),
+        ),
+      ).rejects.toThrow(ConflictException);
+      expect(tryEnterSpy).not.toHaveBeenCalled();
+    }
+  });
+
+  it('uses 2-phase backup-and-swap on upgrade, restores backup on failure, and hides dot directories from discovery', async () => {
+    const v1Zip = makeSimpleZip([
+      {
+        name: 'swap-plugin/package.json',
+        content: Buffer.from(
+          JSON.stringify({ name: 'swap-plugin', version: '1.0.0' }),
+        ),
+      },
+    ]);
+    const p1 = await installer.previewInstallFromFile(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      'swap-plugin-1.zip',
+      v1Zip,
+    );
+    await installer.executeInstall(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      { previewId: p1.previewId, confirm: true },
+      () => Promise.resolve(),
+    );
+
+    // Hidden .staging-* / .backup-* dirs must not surface as invalid manifests.
+    mkdirSync(join(pluginsDir, '.staging-orphan'), { recursive: true });
+    mkdirSync(join(pluginsDir, '.backup-orphan'), { recursive: true });
+    const catalog = await registry.discover({
+      ...DEFAULT_PLUGINS_SETTINGS,
+      trustedRegistries: [],
+    });
+    expect(catalog.invalid).toEqual([]);
+
+    // Failure in onAfterInstall restores v1 from .backup-* and logs failed audit.
+    const v2Zip = makeSimpleZip([
+      {
+        name: 'swap-plugin/package.json',
+        content: Buffer.from(
+          JSON.stringify({ name: 'swap-plugin', version: '2.0.0' }),
+        ),
+      },
+    ]);
+    const p2Fail = await installer.previewInstallFromFile(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      'swap-plugin-2.zip',
+      v2Zip,
+    );
+    auditLog.append.mockClear();
+    await expect(
+      installer.executeInstall(
+        { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+        { previewId: p2Fail.previewId, confirm: true },
+        () => Promise.reject(new Error('settings write failed')),
+      ),
+    ).rejects.toThrow('settings write failed');
+    const restoredPkg = JSON.parse(
+      readFileSync(join(pluginsDir, 'swap-plugin', 'package.json'), 'utf8'),
+    ) as { version: string };
+    expect(restoredPkg.version).toBe('1.0.0');
+    expect(auditLog.append).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        operation: 'plugins.install',
+        phase: 'result',
+        result: 'failed',
+      }),
+    );
+
+    // Failure during second rename (staging -> target) also restores backup cleanly.
+    const p2RenameFail = await installer.previewInstallFromFile(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      'swap-plugin-2.zip',
+      v2Zip,
+    );
+    const actual =
+      jest.requireActual<typeof import('node:fs/promises')>('node:fs/promises');
+    const renameMock = fsPromises.rename as jest.MockedFunction<
+      typeof fsPromises.rename
+    >;
+    let renameCall = 0;
+    renameMock.mockImplementation((from, to) => {
+      renameCall += 1;
+      if (renameCall === 2) {
+        return Promise.reject(new Error('swap rename failed'));
+      }
+      return actual.rename(from, to);
+    });
+    try {
+      await expect(
+        installer.executeInstall(
+          { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+          { previewId: p2RenameFail.previewId, confirm: true },
+          () => Promise.resolve(),
+        ),
+      ).rejects.toThrow('swap rename failed');
+    } finally {
+      renameMock.mockImplementation(actual.rename);
+    }
+    const stillV1 = JSON.parse(
+      readFileSync(join(pluginsDir, 'swap-plugin', 'package.json'), 'utf8'),
+    ) as { version: string };
+    expect(stillV1.version).toBe('1.0.0');
+
+    // Successful upgrade swaps to v2 and removes backup directory.
+    const p2Ok = await installer.previewInstallFromFile(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      'swap-plugin-2.zip',
+      v2Zip,
+    );
+    await installer.executeInstall(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      { previewId: p2Ok.previewId, confirm: true },
+      () => Promise.resolve(),
+    );
+    const upgradedPkg = JSON.parse(
+      readFileSync(join(pluginsDir, 'swap-plugin', 'package.json'), 'utf8'),
+    ) as { version: string };
+    expect(upgradedPkg.version).toBe('2.0.0');
+  });
+
+  it('rejects invalid JSON metadata from npm registry with ValidationException', async () => {
+    installer.setNetworkAdaptersForTest({
+      lookup: () => Promise.resolve([{ address: '93.184.216.34' }]),
+    });
+    const request = jest
+      .spyOn(https, 'request')
+      .mockImplementation((...args: unknown[]) => {
+        const [, respond] = args as [
+          https.RequestOptions,
+          (res: EventEmitter) => void,
+        ];
+        const response = Object.assign(new EventEmitter(), {
+          statusCode: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+        return Object.assign(new EventEmitter(), {
+          end: () => {
+            respond(response);
+            response.emit('data', Buffer.from('not-valid-json{', 'utf8'));
+            response.emit('end');
+          },
+        }) as ReturnType<typeof https.request>;
+      });
+    try {
+      await expect(
+        installer.previewInstallFromUrl(
+          { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+          'npm:broken-pkg',
+        ),
+      ).rejects.toThrow(
+        'Invalid JSON metadata returned for npm package "broken-pkg"',
+      );
+    } finally {
+      request.mockRestore();
+    }
+  });
+
+  it('stages plugin install previews on disk under <cacheDir>/plugin-previews, sweeps orphans on init, and cleans up on execute/expiry/eviction/destroy', async () => {
+    const cacheDir = join(root, 'cache');
+    const previewCacheRoot = join(cacheDir, 'plugin-previews');
+    mkdirSync(join(previewCacheRoot, 'orphan-crash-dir'), { recursive: true });
+
+    const appPaths = { pluginsDir, cacheDir } as AppPathsService;
+    const pathGuard = {
+      isInsideProtectedTree: jest.fn(() => Promise.resolve(false)),
+      findDenyReason: jest.fn(() => Promise.resolve(null)),
+    } as unknown as PathGuardService;
+    const diskInstaller = new PluginInstallerService(
+      registry,
+      pathGuard,
+      auditLog as unknown as AuditLogService,
+      new MutationGateService(),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      appPaths,
+    );
+
+    await diskInstaller.onModuleInit();
+    expect(existsSync(join(previewCacheRoot, 'orphan-crash-dir'))).toBe(false);
+
+    const zip = makeSimpleZip([
+      {
+        name: 'disk-staged/package.json',
+        content: Buffer.from(
+          JSON.stringify({ name: 'disk-staged', version: '1.0.0' }),
+        ),
+      },
+      {
+        name: 'disk-staged/assets/readme.txt',
+        content: Buffer.from('hello disk staging'),
+      },
+    ]);
+
+    const p1 = await diskInstaller.previewInstallFromFile(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      'disk-staged.zip',
+      zip,
+    );
+    const stagedDir1 = join(previewCacheRoot, p1.previewId);
+    expect(existsSync(join(stagedDir1, 'package.json'))).toBe(true);
+    expect(existsSync(join(stagedDir1, 'assets', 'readme.txt'))).toBe(true);
+
+    // Stored preview must not retain in-memory Buffer[]
+    const internalPreviews = (
+      diskInstaller as unknown as {
+        previews: Map<string, Record<string, unknown>>;
+      }
+    ).previews;
+    const storedEntry = internalPreviews.get(p1.previewId)!;
+    expect(storedEntry.stagedDir).toBe(stagedDir1);
+    expect(storedEntry.files).toBeUndefined();
+
+    // executeInstall copies from stagedDir and removes stagedDir in finally
+    await diskInstaller.executeInstall(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      { previewId: p1.previewId, confirm: true },
+      () => Promise.resolve(),
+    );
+    expect(existsSync(stagedDir1)).toBe(false);
+    expect(
+      readFileSync(
+        join(pluginsDir, 'disk-staged', 'assets', 'readme.txt'),
+        'utf8',
+      ),
+    ).toBe('hello disk staging');
+
+    // Expiry removes stagedDir cleanly
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    try {
+      const pExpired = await diskInstaller.previewInstallFromFile(
+        { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+        'disk-staged.zip',
+        zip,
+      );
+      const expiredDir = join(previewCacheRoot, pExpired.previewId);
+      expect(existsSync(expiredDir)).toBe(true);
+      nowSpy.mockReturnValue(1_000_000 + 11 * 60 * 1000);
+      await expect(
+        diskInstaller.executeInstall(
+          { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+          { previewId: pExpired.previewId, confirm: true },
+          () => Promise.resolve(),
+        ),
+      ).rejects.toThrow('Plugin preview expired');
+      expect(existsSync(expiredDir)).toBe(false);
+    } finally {
+      nowSpy.mockRestore();
+    }
+
+    // Eviction by MAX_STORED_PREVIEWS removes the oldest stagedDir
+    const createdIds: string[] = [];
+    for (let i = 0; i < 21; i += 1) {
+      const p = await diskInstaller.previewInstallFromFile(
+        { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+        'disk-staged.zip',
+        zip,
+      );
+      createdIds.push(p.previewId);
+    }
+    expect(existsSync(join(previewCacheRoot, createdIds[0]))).toBe(false);
+    expect(existsSync(join(previewCacheRoot, createdIds[20]))).toBe(true);
+
+    // onModuleDestroy clears previews and removes active stagedDir
+    const pDestroy = await diskInstaller.previewInstallFromFile(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      'disk-staged.zip',
+      zip,
+    );
+    const destroyDir = join(previewCacheRoot, pDestroy.previewId);
+    expect(existsSync(destroyDir)).toBe(true);
+    await diskInstaller.onModuleDestroy();
+    expect(existsSync(destroyDir)).toBe(false);
+    expect(internalPreviews.size).toBe(0);
+  });
+
+  it('rejects missing stagedDir, symlinked/deleted staged files, and escaping relative paths cleanly without leaving partial staging', async () => {
+    const pluginSettings = {
+      ...DEFAULT_PLUGINS_SETTINGS,
+      trustedRegistries: [],
+    };
+    const previewCacheRoot = join(cacheDir, 'plugin-previews');
+
+    // Seed an existing plugin v1 to confirm failures never overwrite target
+    const v1Zip = makeSimpleZip([
+      {
+        name: 'safe-plugin/package.json',
+        content: Buffer.from(
+          JSON.stringify({ name: 'safe-plugin', version: '1.0.0' }),
+        ),
+      },
+      {
+        name: 'safe-plugin/readme.txt',
+        content: Buffer.from('v1-content'),
+      },
+    ]);
+    const pV1 = await installer.previewInstallFromFile(
+      pluginSettings,
+      'safe-plugin-v1.zip',
+      v1Zip,
+    );
+    await installer.executeInstall(
+      pluginSettings,
+      { previewId: pV1.previewId, confirm: true },
+      () => Promise.resolve(),
+    );
+
+    const v2Zip = makeSimpleZip([
+      {
+        name: 'safe-plugin/package.json',
+        content: Buffer.from(
+          JSON.stringify({ name: 'safe-plugin', version: '2.0.0' }),
+        ),
+      },
+      {
+        name: 'safe-plugin/readme.txt',
+        content: Buffer.from('v2-content'),
+      },
+    ]);
+
+    // (a1) Missing stagedDir before executeInstall -> ConflictException (not raw ENOENT)
+    const pMissingDir = await installer.previewInstallFromFile(
+      pluginSettings,
+      'safe-plugin-v2.zip',
+      v2Zip,
+    );
+    rmSync(join(previewCacheRoot, pMissingDir.previewId), {
+      recursive: true,
+      force: true,
+    });
+    await expect(
+      installer.executeInstall(
+        pluginSettings,
+        { previewId: pMissingDir.previewId, confirm: true },
+        () => Promise.resolve(),
+      ),
+    ).rejects.toThrow(ConflictException);
+    expect(
+      readdirSync(pluginsDir).filter((n) => n.startsWith('.staging-')),
+    ).toEqual([]);
+    expect(
+      readFileSync(join(pluginsDir, 'safe-plugin', 'readme.txt'), 'utf8'),
+    ).toBe('v1-content');
+
+    // (a2) Missing staged file inside stagedDir -> ConflictException
+    const pMissingFile = await installer.previewInstallFromFile(
+      pluginSettings,
+      'safe-plugin-v2.zip',
+      v2Zip,
+    );
+    rmSync(join(previewCacheRoot, pMissingFile.previewId, 'readme.txt'));
+    await expect(
+      installer.executeInstall(
+        pluginSettings,
+        { previewId: pMissingFile.previewId, confirm: true },
+        () => Promise.resolve(),
+      ),
+    ).rejects.toThrow(ConflictException);
+    expect(
+      readdirSync(pluginsDir).filter((n) => n.startsWith('.staging-')),
+    ).toEqual([]);
+    expect(
+      readFileSync(join(pluginsDir, 'safe-plugin', 'readme.txt'), 'utf8'),
+    ).toBe('v1-content');
+
+    // (a3) Staged file replaced by symlink -> ValidationException
+    const outsideSecret = join(root, 'outside-secret.txt');
+    writeFileSync(outsideSecret, 'SECRET', 'utf8');
+    const pSymlinkFile = await installer.previewInstallFromFile(
+      pluginSettings,
+      'safe-plugin-v2.zip',
+      v2Zip,
+    );
+    const stagedReadme = join(
+      previewCacheRoot,
+      pSymlinkFile.previewId,
+      'readme.txt',
+    );
+    rmSync(stagedReadme);
+    const actual =
+      jest.requireActual<typeof import('node:fs/promises')>('node:fs/promises');
+    const lstatMock = fsPromises.lstat as jest.MockedFunction<
+      typeof fsPromises.lstat
+    >;
+    let restoreLstat = false;
+    try {
+      symlinkSync(outsideSecret, stagedReadme, 'file');
+    } catch {
+      // On unprivileged Windows without Developer Mode, mock lstat to simulate a symlink.
+      writeFileSync(stagedReadme, 'placeholder', 'utf8');
+      lstatMock.mockImplementation(async (p, ...rest) => {
+        if (String(p) === stagedReadme) {
+          return {
+            isSymbolicLink: () => true,
+            isFile: () => false,
+            isDirectory: () => false,
+          } as Awaited<ReturnType<typeof fsPromises.lstat>>;
+        }
+        return actual.lstat(p, ...rest);
+      });
+      restoreLstat = true;
+    }
+    try {
+      await expect(
+        installer.executeInstall(
+          pluginSettings,
+          { previewId: pSymlinkFile.previewId, confirm: true },
+          () => Promise.resolve(),
+        ),
+      ).rejects.toThrow(ValidationException);
+    } finally {
+      if (restoreLstat) {
+        lstatMock.mockImplementation(actual.lstat);
+      }
+    }
+    expect(
+      readdirSync(pluginsDir).filter((n) => n.startsWith('.staging-')),
+    ).toEqual([]);
+    expect(
+      readFileSync(join(pluginsDir, 'safe-plugin', 'readme.txt'), 'utf8'),
+    ).toBe('v1-content');
+
+    // (b) Escaping relativePath in preview rejects with ValidationException
+    const pEscape = await installer.previewInstallFromFile(
+      pluginSettings,
+      'safe-plugin-v2.zip',
+      v2Zip,
+    );
+    const internal = (
+      installer as unknown as {
+        previews: Map<string, { fileRelativePaths: string[] }>;
+      }
+    ).previews.get(pEscape.previewId)!;
+    internal.fileRelativePaths = ['../outside-escape.txt'];
+    await expect(
+      installer.executeInstall(
+        pluginSettings,
+        { previewId: pEscape.previewId, confirm: true },
+        () => Promise.resolve(),
+      ),
+    ).rejects.toThrow(ValidationException);
+    expect(existsSync(join(previewCacheRoot, pEscape.previewId))).toBe(false);
+  });
+
+  it('onModuleInit skips non-directory entries in plugin-previews and warns on non-ENOENT readdir errors', async () => {
+    const previewCacheRoot = join(cacheDir, 'plugin-previews');
+    mkdirSync(join(previewCacheRoot, 'orphan-dir'), { recursive: true });
+    writeFileSync(join(previewCacheRoot, 'keep-file.txt'), 'marker', 'utf8');
+
+    await installer.onModuleInit();
+    expect(existsSync(join(previewCacheRoot, 'orphan-dir'))).toBe(false);
+    expect(existsSync(join(previewCacheRoot, 'keep-file.txt'))).toBe(true);
+
+    const actual =
+      jest.requireActual<typeof import('node:fs/promises')>('node:fs/promises');
+    const readdirMock = fsPromises.readdir as jest.MockedFunction<
+      typeof fsPromises.readdir
+    >;
+    readdirMock.mockRejectedValueOnce(
+      Object.assign(new Error('EACCES: denied'), { code: 'EACCES' }),
+    );
+    const warnSpy = jest
+      .spyOn(
+        (
+          installer as unknown as {
+            logger: { warn: (...a: unknown[]) => void };
+          }
+        ).logger,
+        'warn',
+      )
+      .mockImplementation(() => undefined);
+    try {
+      await expect(installer.onModuleInit()).resolves.toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      readdirMock.mockImplementation(actual.readdir);
+      warnSpy.mockRestore();
+    }
   });
 });

@@ -2493,6 +2493,28 @@ describe('pnpm 11 service integration', () => {
     expect((await finishPnpmJob(f.service, start.jobId)).gateHeld).toBe(false);
   });
 
+  it('rejects execute with RUNNING before gate.tryEnter when runtime.hasActiveReaders returns true, while preserving replay', async () => {
+    const f = setupPnpmService();
+    const preview = await f.ready();
+    const hasActiveReaders = jest.fn(() => true);
+    f.runtime.hasActiveReaders = hasActiveReaders;
+    await expectGlobalReason(
+      () => f.service.execute(f.consent(preview)),
+      'RUNNING',
+    );
+    expect(hasActiveReaders).toHaveBeenCalledTimes(1);
+    expect(f.tryEnter).not.toHaveBeenCalled();
+
+    hasActiveReaders.mockReturnValue(false);
+    const request = f.consent(preview);
+    const start = await f.service.execute(request);
+    hasActiveReaders.mockReturnValue(true);
+    expect((await f.service.execute(request)).jobId).toBe(start.jobId);
+    await flushJobs();
+    f.child.exit();
+    expect((await finishPnpmJob(f.service, start.jobId)).gateHeld).toBe(false);
+  });
+
   it('refuses spawn on intent audit failure', async () => {
     const f = setupPnpmService();
     const preview = await f.ready();

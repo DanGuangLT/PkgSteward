@@ -1,9 +1,17 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  Optional,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { lookup as nodeDnsLookup } from 'node:dns/promises';
+import type { Dirent } from 'node:fs';
 import * as http from 'node:http';
 import * as https from 'node:https';
 import {
+  copyFile,
   lstat,
   mkdir,
   readFile,
@@ -14,13 +22,19 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { isIP, type LookupFunction } from 'node:net';
-import { basename, extname, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import {
   ConflictException,
   NotFoundException,
   ValidationException,
 } from '@/common/exceptions/app.exception';
-import { isSameOrInside, toPathPlatform } from '@/common/utils/path.util';
+import {
+  isSameOrInside,
+  toComparable,
+  toPathPlatform,
+} from '@/common/utils/path.util';
+import { AppPathsService } from '@/core/app-paths/app-paths.service';
 import {
   isDataDirWriteError,
   wrapDataDirWriteError,
@@ -28,6 +42,10 @@ import {
 import { AuditLogService } from '@/core/audit-log/audit-log.service';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
+import { DiskUsageService } from '@/disk-usage/disk-usage.service';
+import { FileOpsService } from '@/file-ops/file-ops.service';
+import { ProjectsService } from '@/projects/projects.service';
+import { ScannerService } from '@/scanner/scanner.service';
 import type {
   IPluginInstallPreviewResponse,
   IPluginUninstallPreviewResponse,
@@ -95,7 +113,8 @@ interface IStagedInstallPreview {
   sourceUrl: string | null;
   manifest: IPluginManifest;
   format: PluginManifestFormat;
-  files: IExtractedArchiveFile[];
+  stagedDir: string;
+  fileRelativePaths: readonly string[];
   totalBytes: number;
   willOverwrite: boolean;
   risk: ISettingsRisk;
@@ -316,7 +335,7 @@ export function hasMatchingMediaMagic(
 }
 
 @Injectable()
-export class PluginInstallerService {
+export class PluginInstallerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PluginInstallerService.name);
   private readonly platform = toPathPlatform();
   private readonly previews = new Map<string, IStoredPluginPreview>();
@@ -328,7 +347,103 @@ export class PluginInstallerService {
     private readonly pathGuard: PathGuardService,
     private readonly auditLog: AuditLogService,
     private readonly gate: MutationGateService,
+    @Optional() private readonly scanner?: ScannerService,
+    @Optional() private readonly diskUsage?: DiskUsageService,
+    @Optional() private readonly fileOps?: FileOpsService,
+    @Optional() private readonly projects?: ProjectsService,
+    @Optional() private readonly appPaths?: AppPathsService,
   ) {}
+
+  private getPreviewCacheRoot(): string {
+    return this.appPaths?.cacheDir
+      ? join(this.appPaths.cacheDir, 'plugin-previews')
+      : join(tmpdir(), 'pkgsteward-plugin-previews');
+  }
+
+  async onModuleInit(): Promise<void> {
+    if (!this.appPaths?.cacheDir) return;
+    const previewCacheRoot = join(this.appPaths.cacheDir, 'plugin-previews');
+    let entries: Dirent[];
+    try {
+      entries = await readdir(previewCacheRoot, { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        this.logger.warn(
+          `Failed to scan plugin preview cache directory ${previewCacheRoot}`,
+          error,
+        );
+      }
+      return;
+    }
+    await Promise.all(
+      entries
+        .filter((entry) => entry.isDirectory())
+        .map((entry) =>
+          rm(join(previewCacheRoot, entry.name), {
+            recursive: true,
+            force: true,
+          }).catch(() => undefined),
+        ),
+    );
+  }
+
+  private resolveContainedPath(baseDir: string, relativePath: string): string {
+    const segments = relativePath.split('/').filter(Boolean);
+    if (
+      segments.length === 0 ||
+      segments.some(
+        (seg) =>
+          seg === '.' ||
+          seg === '..' ||
+          seg.includes('\\') ||
+          seg.includes(':'),
+      )
+    ) {
+      throw new ValidationException(
+        `Invalid plugin relative path "${relativePath}"`,
+      );
+    }
+    const candidate = resolve(baseDir, ...segments);
+    const baseComparable = toComparable(baseDir, this.platform);
+    const candidateComparable = toComparable(candidate, this.platform);
+    if (
+      candidateComparable === baseComparable ||
+      !isSameOrInside(candidateComparable, baseComparable, this.platform)
+    ) {
+      throw new ValidationException(
+        `Plugin path "${relativePath}" escapes target directory`,
+      );
+    }
+    return candidate;
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    const stagedDirs: string[] = [];
+    for (const item of this.previews.values()) {
+      if (item.kind === 'install') {
+        stagedDirs.push(item.stagedDir);
+      }
+    }
+    this.previews.clear();
+    await Promise.all(
+      stagedDirs.map((dir) =>
+        rm(dir, { recursive: true, force: true }).catch(() => undefined),
+      ),
+    );
+  }
+
+  private assertNoActiveReaders(): void {
+    if (
+      this.scanner?.hasRunningScan() ||
+      this.diskUsage?.hasRunningMeasurement() ||
+      this.fileOps?.hasRunningPreview() ||
+      this.projects?.hasRunningAnalysis()
+    ) {
+      throw new ConflictException(
+        'Cannot modify plugins while a scan, disk measurement, file preview, or project analysis is running',
+      );
+    }
+  }
 
   setNetworkAdaptersForTest(adapters: { lookup?: DnsLookupFn }): void {
     if (adapters.lookup) this.lookupImpl = adapters.lookup;
@@ -430,9 +545,10 @@ export class PluginInstallerService {
         'Explicit confirmation (confirm: true) is required',
       );
     }
-    const preview = this.getValidPreview(input.previewId, 'install');
+    const preview = await this.getValidPreview(input.previewId, 'install');
     this.assertHighRiskAck(preview.risk, input.acknowledgedRisks);
     this.assertCanModifyPlugins(pluginsSettings);
+    this.assertNoActiveReaders();
 
     const token = this.gate.tryEnter();
     if (!token) {
@@ -466,13 +582,74 @@ export class PluginInstallerService {
       const pluginsDir = await this.resolveSafePluginsRoot(pluginsSettings);
       const targetDir = join(pluginsDir, preview.manifest.id);
       const stagingDir = join(pluginsDir, `.staging-${randomUUID()}`);
+      const backupDir = join(pluginsDir, `.backup-${randomUUID()}`);
+      let hasBackup = false;
+      let movedToTarget = false;
 
       try {
+        let stagedDirReal: string;
+        try {
+          const stagedDirStat = await lstat(preview.stagedDir);
+          if (stagedDirStat.isSymbolicLink() || !stagedDirStat.isDirectory()) {
+            throw new ValidationException(
+              'Plugin preview staging directory must be a non-symlink directory',
+            );
+          }
+          stagedDirReal = await realpath(preview.stagedDir);
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === 'ENOENT' || code === 'ENOTDIR') {
+            throw new ConflictException(
+              'Plugin preview staging directory is missing; generate a new preview',
+            );
+          }
+          throw error;
+        }
+        const stagedDirRealComparable = toComparable(
+          stagedDirReal,
+          this.platform,
+        );
+
         await mkdir(stagingDir, { recursive: true });
-        for (const file of preview.files) {
-          const dest = join(stagingDir, ...file.relativePath.split('/'));
-          await mkdir(join(dest, '..'), { recursive: true });
-          await writeFile(dest, file.content);
+        for (const relativePath of preview.fileRelativePaths) {
+          const src = this.resolveContainedPath(
+            preview.stagedDir,
+            relativePath,
+          );
+          const dest = this.resolveContainedPath(stagingDir, relativePath);
+          let srcReal: string;
+          try {
+            const srcStat = await lstat(src);
+            if (srcStat.isSymbolicLink() || !srcStat.isFile()) {
+              throw new ValidationException(
+                `Staged plugin file "${relativePath}" must be a regular non-symlink file`,
+              );
+            }
+            srcReal = await realpath(src);
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code;
+            if (code === 'ENOENT' || code === 'ENOTDIR') {
+              throw new ConflictException(
+                'Staged plugin preview file is missing; generate a new preview',
+              );
+            }
+            throw error;
+          }
+          const srcRealComparable = toComparable(srcReal, this.platform);
+          if (
+            srcRealComparable === stagedDirRealComparable ||
+            !isSameOrInside(
+              srcRealComparable,
+              stagedDirRealComparable,
+              this.platform,
+            )
+          ) {
+            throw new ValidationException(
+              `Staged plugin file "${relativePath}" resolves outside preview directory`,
+            );
+          }
+          await mkdir(dirname(dest), { recursive: true });
+          await copyFile(srcReal, dest);
         }
 
         await writeFile(
@@ -490,13 +667,41 @@ export class PluginInstallerService {
           'utf8',
         );
 
-        await rm(targetDir, { recursive: true, force: true });
+        try {
+          const existingStat = await lstat(targetDir);
+          if (existingStat.isSymbolicLink() || !existingStat.isDirectory()) {
+            throw new ValidationException(
+              'Existing plugin target must be a non-symlink directory',
+            );
+          }
+          await rename(targetDir, backupDir);
+          hasBackup = true;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            if (isDataDirWriteError(error)) {
+              const dataDir = this.appPaths?.dataDir ?? pluginsDir;
+              throw wrapDataDirWriteError(dataDir, pluginsDir, error);
+            }
+            throw error;
+          }
+        }
+
         await rename(stagingDir, targetDir);
+        movedToTarget = true;
 
         await onAfterInstall(
           preview.manifest,
           preview.manifest.id === DEFAULT_WALLPAPER_PLUGIN_ID,
         );
+
+        if (hasBackup) {
+          await rm(backupDir, { recursive: true, force: true }).catch((e) =>
+            this.logger.warn(
+              `Failed to remove backup plugin directory ${backupDir}`,
+              e,
+            ),
+          );
+        }
 
         await this.auditLog.append({
           operation: 'plugins.install',
@@ -512,6 +717,14 @@ export class PluginInstallerService {
           errorCode: null,
         });
       } catch (error) {
+        if (movedToTarget) {
+          await rm(targetDir, { recursive: true, force: true }).catch(
+            () => undefined,
+          );
+        }
+        if (hasBackup) {
+          await rename(backupDir, targetDir).catch(() => undefined);
+        }
         await rm(stagingDir, { recursive: true, force: true }).catch(
           () => undefined,
         );
@@ -532,11 +745,18 @@ export class PluginInstallerService {
           .catch((e) =>
             this.logger.warn('Failed to write plugin install audit log', e),
           );
+        if (isDataDirWriteError(error)) {
+          const dataDir = this.appPaths?.dataDir ?? pluginsDir;
+          throw wrapDataDirWriteError(dataDir, pluginsDir, error);
+        }
         throw error;
       }
 
       return { pluginId: preview.manifest.id };
     } finally {
+      await rm(preview.stagedDir, { recursive: true, force: true }).catch(
+        () => undefined,
+      );
       this.gate.leave(token);
     }
   }
@@ -569,7 +789,7 @@ export class PluginInstallerService {
       },
     ];
 
-    this.prunePreviews();
+    await this.prunePreviews();
     const previewId = randomUUID();
     const expiresAtMs = Date.now() + PREVIEW_TTL_MS;
     const risk: ISettingsRisk = { level: 'medium', reasons };
@@ -610,7 +830,8 @@ export class PluginInstallerService {
         'Explicit confirmation (confirm: true) is required',
       );
     }
-    const preview = this.getValidPreview(input.previewId, 'uninstall');
+    const preview = await this.getValidPreview(input.previewId, 'uninstall');
+    this.assertNoActiveReaders();
     const token = this.gate.tryEnter();
     if (!token) {
       throw new ConflictException(
@@ -638,10 +859,18 @@ export class PluginInstallerService {
       try {
         const pluginsDir = await this.resolveSafePluginsRoot(pluginsSettings);
         const pluginsReal = await realpath(pluginsDir);
+        const targetStat = await lstat(preview.targetDir);
+        if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) {
+          throw new ValidationException(
+            'Plugin target directory must be a non-symlink directory',
+          );
+        }
         const targetReal = await realpath(preview.targetDir);
+        const pluginsComparable = toComparable(pluginsReal, this.platform);
+        const targetComparable = toComparable(targetReal, this.platform);
         if (
-          targetReal === pluginsReal ||
-          !isSameOrInside(targetReal, pluginsReal, this.platform)
+          targetComparable === pluginsComparable ||
+          !isSameOrInside(targetComparable, pluginsComparable, this.platform)
         ) {
           throw new ValidationException(
             'Refusing to remove directory outside configured plugins root',
@@ -791,9 +1020,11 @@ export class PluginInstallerService {
   ): Promise<string> {
     const parentCandidate = join(manifestPath, '..');
     const folderReal = await realpath(parentCandidate);
+    const folderComparable = toComparable(folderReal, this.platform);
+    const pluginsComparable = toComparable(pluginsReal, this.platform);
     if (
-      folderReal === pluginsReal ||
-      !isSameOrInside(folderReal, pluginsReal, this.platform)
+      folderComparable === pluginsComparable ||
+      !isSameOrInside(folderComparable, pluginsComparable, this.platform)
     ) {
       throw new ValidationException(
         `Plugin folder for "${pluginId}" is outside plugins root`,
@@ -818,9 +1049,16 @@ export class PluginInstallerService {
         pluginsSettings.trustedRegistries,
         'package.json',
       );
-      const parsed = JSON.parse(buffer.toString('utf8')) as {
-        dist?: { tarball?: string };
-      };
+      let parsed: { dist?: { tarball?: string } };
+      try {
+        parsed = JSON.parse(buffer.toString('utf8')) as {
+          dist?: { tarball?: string };
+        };
+      } catch {
+        throw new ValidationException(
+          `Invalid JSON metadata returned for npm package "${pkgName}"`,
+        );
+      }
       if (!parsed.dist?.tarball) {
         throw new ValidationException(
           `npm package "${pkgName}" metadata has no tarball URL`,
@@ -1282,9 +1520,29 @@ export class PluginInstallerService {
         : 'low';
     const risk: ISettingsRisk = { level, reasons };
 
-    this.prunePreviews();
+    await this.prunePreviews();
     const previewId = randomUUID();
     const expiresAtMs = Date.now() + PREVIEW_TTL_MS;
+    const stagedDir = join(this.getPreviewCacheRoot(), previewId);
+    const fileRelativePaths = files.map((file) => file.relativePath);
+    try {
+      await mkdir(stagedDir, { recursive: true });
+      for (const file of files) {
+        const dest = this.resolveContainedPath(stagedDir, file.relativePath);
+        await mkdir(dirname(dest), { recursive: true });
+        await writeFile(dest, file.content);
+      }
+    } catch (error) {
+      await rm(stagedDir, { recursive: true, force: true }).catch(
+        () => undefined,
+      );
+      if (isDataDirWriteError(error)) {
+        const dataDir = this.appPaths?.dataDir ?? stagedDir;
+        throw wrapDataDirWriteError(dataDir, stagedDir, error);
+      }
+      throw error;
+    }
+
     this.previews.set(previewId, {
       kind: 'install',
       previewId,
@@ -1293,7 +1551,8 @@ export class PluginInstallerService {
       sourceUrl,
       manifest,
       format: chosenFormat,
-      files,
+      stagedDir,
+      fileRelativePaths,
       totalBytes,
       willOverwrite,
       risk,
@@ -1311,7 +1570,7 @@ export class PluginInstallerService {
       version: manifest.version,
       format: chosenFormat,
       entryKind: entry.kind,
-      fileCount: files.length,
+      fileCount: fileRelativePaths.length,
       totalBytes,
       willOverwrite,
       risk,
@@ -1333,30 +1592,48 @@ export class PluginInstallerService {
     }
   }
 
-  private prunePreviews(): void {
+  private async removeStagedPreviewDir(
+    item: IStoredPluginPreview | undefined,
+  ): Promise<void> {
+    if (item?.kind === 'install') {
+      await rm(item.stagedDir, { recursive: true, force: true }).catch(
+        () => undefined,
+      );
+    }
+  }
+
+  private async prunePreviews(): Promise<void> {
     const now = Date.now();
+    const dirsToRemove: Promise<void>[] = [];
     for (const [id, item] of this.previews) {
       if (item.expiresAtMs <= now) {
         this.previews.delete(id);
+        dirsToRemove.push(this.removeStagedPreviewDir(item));
       }
     }
     while (this.previews.size >= MAX_STORED_PREVIEWS) {
       const oldest = this.previews.keys().next().value;
       if (oldest === undefined) break;
+      const item = this.previews.get(oldest);
       this.previews.delete(oldest);
+      dirsToRemove.push(this.removeStagedPreviewDir(item));
+    }
+    if (dirsToRemove.length > 0) {
+      await Promise.all(dirsToRemove);
     }
   }
 
-  private getValidPreview<K extends 'install' | 'uninstall'>(
+  private async getValidPreview<K extends 'install' | 'uninstall'>(
     previewId: string,
     expectedKind: K,
-  ): Extract<IStoredPluginPreview, { kind: K }> {
+  ): Promise<Extract<IStoredPluginPreview, { kind: K }>> {
     const item = this.previews.get(previewId);
     if (!item || item.kind !== expectedKind) {
       throw new NotFoundException('Plugin action preview', previewId);
     }
     if (item.expiresAtMs <= Date.now()) {
       this.previews.delete(previewId);
+      await this.removeStagedPreviewDir(item);
       throw new ValidationException(
         'Plugin preview expired; generate a new preview',
       );

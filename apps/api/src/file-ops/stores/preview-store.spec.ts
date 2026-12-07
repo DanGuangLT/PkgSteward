@@ -1,6 +1,7 @@
 import { AppException } from '@/common/exceptions/app.exception';
 import type { IFileOpsPreview } from '@/file-ops/interfaces/file-ops.types';
 import {
+  PREVIEW_TTL_MS,
   PreviewStore,
   type IPreviewRecord,
 } from '@/file-ops/stores/preview-store';
@@ -296,5 +297,45 @@ describe('PreviewStore', () => {
     const store = new PreviewStore();
     expect(store.get('TEST-missing')).toBeUndefined();
     expect(store.getFacts('TEST-missing')).toBeUndefined();
+  });
+
+  it('expires unattached terminal previews after TTL without expiring running or attached previews', () => {
+    expect(PREVIEW_TTL_MS).toBe(10 * 60 * 1000);
+    let now = 1_000_000;
+    const store = new PreviewStore({ now: () => now, ttlMs: 5_000 });
+
+    const running = record('TEST-running');
+    store.create(running);
+    now += 10_000;
+    expect(store.isExpired('TEST-running')).toBe(false);
+    expect(store.get('TEST-running')?.status).toBe('running');
+
+    // Transitioning from running to completed resets the TTL window from completion time.
+    finish(store, running, '2026-10-02T00:00:00.000Z', 'completed');
+    expect(store.isExpired('TEST-running')).toBe(false);
+    now += 5_000;
+    expect(store.isExpired('TEST-running')).toBe(false);
+    now += 1;
+    expect(store.isExpired('TEST-running')).toBe(true);
+    expect(store.get('TEST-running')).toBeUndefined();
+    expect(store.getFacts('TEST-running')).toBeUndefined();
+    expect(() => store.attachOperation('TEST-running', 'TEST-late-op')).toThrow(
+      AppException,
+    );
+
+    // Attached previews never expire so idempotent replay remains valid.
+    const attached = record('TEST-attached');
+    store.create(attached);
+    finish(store, attached, '2026-10-02T00:00:00.000Z', 'completed');
+    store.attachOperation('TEST-attached', 'TEST-op');
+    now += 60_000;
+    expect(store.isExpired('TEST-attached')).toBe(false);
+    expect(store.get('TEST-attached')?.operationId).toBe('TEST-op');
+    expect(store.getFacts('TEST-attached')).toBeDefined();
+
+    // Creating a new preview prunes previously expired unattached terminals.
+    const fresh = record('TEST-fresh');
+    store.create(fresh);
+    expect(store.isExpired('TEST-running')).toBe(false);
   });
 });

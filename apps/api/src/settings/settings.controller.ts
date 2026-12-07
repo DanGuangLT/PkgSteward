@@ -40,11 +40,28 @@ import { PLUGIN_ID_REGEX } from '@/settings/plugins/interfaces/plugin.types';
 import type { IPluginsCatalog } from '@/settings/plugins/interfaces/plugin.types';
 import { SettingsService } from '@/settings/settings.service';
 
-const MAX_PLUGIN_BINARY_UPLOAD_BYTES = 25 * 1024 * 1024;
+export const MAX_PLUGIN_BINARY_UPLOAD_BYTES = 25 * 1024 * 1024;
+export const MAX_BASE64_BINARY_UPLOAD_BYTES = 7 * 1024 * 1024;
 const BASE64_REGEX = /^[A-Za-z0-9+/]+={0,2}$/;
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const readBinaryUploadBody = (body: unknown): Buffer | null => {
+  if (
+    typeof body === 'string' ||
+    Array.isArray(body) ||
+    !Buffer.isBuffer(body)
+  ) {
+    return null;
+  }
+  if (body.byteLength > MAX_PLUGIN_BINARY_UPLOAD_BYTES) {
+    throw new ValidationException(
+      `Binary upload exceeds ${MAX_PLUGIN_BINARY_UPLOAD_BYTES} bytes`,
+    );
+  }
+  return body;
+};
 
 const decodePluginUploadHeaderFileName = (req: Request): string => {
   const raw = req.header('x-plugin-filename');
@@ -70,7 +87,11 @@ const decodePluginUploadHeaderFileName = (req: Request): string => {
   return clean;
 };
 
-const decodeStrictBase64 = (raw: unknown, fieldName: string): Buffer => {
+const decodeStrictBase64 = (
+  raw: unknown,
+  fieldName: string,
+  maxBytes = MAX_BASE64_BINARY_UPLOAD_BYTES,
+): Buffer => {
   if (typeof raw !== 'string' || !raw.trim()) {
     throw new ValidationException(
       `${fieldName} must be a non-empty base64 string`,
@@ -84,9 +105,9 @@ const decodeStrictBase64 = (raw: unknown, fieldName: string): Buffer => {
   if (buffer.length === 0) {
     throw new ValidationException(`${fieldName} decoded to an empty payload`);
   }
-  if (buffer.length > MAX_PLUGIN_BINARY_UPLOAD_BYTES) {
+  if (buffer.length > maxBytes) {
     throw new ValidationException(
-      `Decoded ${fieldName} exceeds ${MAX_PLUGIN_BINARY_UPLOAD_BYTES} bytes`,
+      `Decoded ${fieldName} exceeds ${maxBytes} bytes; upload payloads larger than 7 MiB using application/octet-stream`,
     );
   }
   return buffer;
@@ -260,11 +281,12 @@ export class SettingsController implements ISettingsController {
     @Req() req: Request,
   ): Promise<IApiResponse<IPluginInstallPreviewResponse>> {
     let preview: IPluginInstallPreviewResponse;
-    if (Buffer.isBuffer(req.body)) {
+    const binaryBody = readBinaryUploadBody(req.body);
+    if (binaryBody !== null) {
       const fileName = decodePluginUploadHeaderFileName(req);
       preview = await this.settingsService.previewPluginInstallFromFile(
         fileName,
-        req.body,
+        binaryBody,
       );
     } else if (isPlainRecord(req.body)) {
       const allowedKeys = new Set(['url', 'fileName', 'contentBase64']);
@@ -408,9 +430,10 @@ export class SettingsController implements ISettingsController {
   ): Promise<IApiResponse<ISettingsSnapshot>> {
     let fileName: string;
     let buffer: Buffer;
-    if (Buffer.isBuffer(req.body)) {
+    const binaryBody = readBinaryUploadBody(req.body);
+    if (binaryBody !== null) {
       fileName = decodePluginUploadHeaderFileName(req);
-      buffer = req.body;
+      buffer = binaryBody;
     } else if (isPlainRecord(req.body)) {
       const allowedKeys = new Set(['fileName', 'contentBase64']);
       for (const key of Object.getOwnPropertyNames(req.body)) {

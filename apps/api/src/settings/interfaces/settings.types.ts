@@ -65,6 +65,7 @@ export interface ISettingsSnapshot {
   availableDrives: string[];
   systemPaths: ISystemPathsSummary;
   plugins: IPluginsCatalog;
+  corruptBackupPath?: string | null;
 }
 
 export interface ISettingsPreviewResponse {

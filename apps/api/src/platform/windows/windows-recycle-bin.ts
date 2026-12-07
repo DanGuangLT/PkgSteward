@@ -4,6 +4,10 @@ import type {
   IRecycleBin,
   RecycleResult,
 } from '@/platform/interfaces/recycle-bin.interface';
+import { resolveWindowsPowerShellPath } from '@/platform/windows/windows-process-snapshot';
+
+export const RECYCLE_TIMEOUT_MS = 60_000;
+export const RECYCLE_MAX_PATH = 260;
 
 // Caller input is read only from env; never interpolate it into this script.
 export const RECYCLE_SCRIPT = String.raw`
@@ -121,6 +125,17 @@ public static class PkgStewardRecycle {
 `;
 
 export class WindowsRecycleBin implements IRecycleBin {
+  private readonly systemRoot: string | undefined;
+  private readonly timeoutMs: number;
+
+  constructor(options?: { systemRoot?: string; timeoutMs?: number }) {
+    this.systemRoot =
+      options && 'systemRoot' in options
+        ? options.systemRoot
+        : process.env.SystemRoot;
+    this.timeoutMs = options?.timeoutMs ?? RECYCLE_TIMEOUT_MS;
+  }
+
   async recycle(
     targetPath: string,
     apparentBytes: number,
@@ -137,9 +152,24 @@ export class WindowsRecycleBin implements IRecycleBin {
           'Recycle Bin target must be an absolute path without wildcards',
       };
     }
+    if (targetPath.length > RECYCLE_MAX_PATH) {
+      return {
+        status: 'failed',
+        code: 'RECYCLE_PATH_TOO_LONG',
+        message: 'Target path exceeds Windows Recycle Bin 260-character limit',
+      };
+    }
+    const powershell = resolveWindowsPowerShellPath(this.systemRoot ?? '');
+    if (!powershell) {
+      return {
+        status: 'failed',
+        code: 'RECYCLE_UNAVAILABLE',
+        message: 'Windows PowerShell binary path is invalid or unavailable',
+      };
+    }
     try {
       const { stdout } = await execa(
-        'powershell.exe',
+        powershell,
         ['-NoProfile', '-NonInteractive', '-Command', RECYCLE_SCRIPT],
         {
           env: {
@@ -147,6 +177,7 @@ export class WindowsRecycleBin implements IRecycleBin {
             PKGSTEWARD_RECYCLE_BYTES: String(apparentBytes),
           },
           windowsHide: true,
+          timeout: this.timeoutMs,
         },
       );
       const result: unknown = JSON.parse(stdout);
@@ -179,7 +210,19 @@ export class WindowsRecycleBin implements IRecycleBin {
             };
         }
       }
-    } catch {
+    } catch (error) {
+      const timedOut =
+        error !== null &&
+        typeof error === 'object' &&
+        'timedOut' in error &&
+        error.timedOut === true;
+      if (timedOut) {
+        return {
+          status: 'failed',
+          code: 'RECYCLE_FAILED',
+          message: 'Timed out while moving target to the Recycle Bin',
+        };
+      }
       // Process errors and malformed output share a sanitized failure below.
       // Never retry or fall back to permanent deletion.
     }

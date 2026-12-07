@@ -1,7 +1,9 @@
 import {
+  findWin32InvalidSegmentReason,
   hasTraversalSegment,
   isFullyQualifiedPath,
   isSameOrInside,
+  stripWin32ExtendedPrefix,
   toComparable,
   toPathPlatform,
 } from '@/common/utils/path.util';
@@ -46,8 +48,82 @@ describe('toComparable', () => {
     expect(toComparable('D:/Scan/App/', 'win32')).toBe('d:\\scan\\app');
     expect(toComparable('D:\\', 'win32')).toBe('d:\\');
   });
+  it('strips leading \\\\?\\ only for drive roots on win32 and never strips \\\\?\\UNC\\', () => {
+    expect(stripWin32ExtendedPrefix('\\\\?\\C:\\Users\\Alice')).toBe(
+      'C:\\Users\\Alice',
+    );
+    expect(stripWin32ExtendedPrefix('\\\\?\\UNC\\server\\share')).toBe(
+      '\\\\?\\UNC\\server\\share',
+    );
+    expect(toComparable('\\\\?\\C:\\Users\\Alice\\', 'win32')).toBe(
+      'c:\\users\\alice',
+    );
+    expect(toComparable('\\\\?\\D:\\', 'win32')).toBe('d:\\');
+    expect(toComparable('\\\\?\\UNC\\Server\\Share', 'win32')).toBe(
+      '\\\\?\\unc\\server\\share',
+    );
+  });
   it('keeps case on POSIX', () =>
     expect(toComparable('/Home/A/', 'posix')).toBe('/Home/A'));
+});
+
+describe('findWin32InvalidSegmentReason', () => {
+  it.each([
+    'D:\\Scan\\app',
+    'D:\\Scan\\.\\app',
+    'D:\\Scan\\..\\app',
+    'D:\\Scan\\console\\file.txt',
+    'D:\\Scan\\..b',
+    'C:\\',
+  ])('returns null for valid path segments in %s', (p) =>
+    expect(findWin32InvalidSegmentReason(p)).toBeNull(),
+  );
+
+  it.each(['D:\\Scan\\file.txt:stream', 'D:\\Scan\\dir:ads\\file'])(
+    'rejects Alternate Data Stream syntax in %s',
+    (p) =>
+      expect(findWin32InvalidSegmentReason(p)).toBe(
+        'Alternate Data Stream syntax is not allowed',
+      ),
+  );
+
+  it.each([
+    'D:\\Scan\\a<b',
+    'D:\\Scan\\a>b',
+    'D:\\Scan\\a"b',
+    'D:\\Scan\\a|b',
+    'D:\\Scan\\a?b',
+    'D:\\Scan\\a*b',
+    'D:\\Scan\\a\x01b',
+    'D:\\Scan\\a\x1fb',
+  ])('rejects illegal Windows filename characters in %p', (p) =>
+    expect(findWin32InvalidSegmentReason(p)).toBe(
+      'Path contains illegal Windows filename characters',
+    ),
+  );
+
+  it.each(['D:\\Scan\\foo.', 'D:\\Scan\\foo ', 'D:\\Scan\\dir.\\file'])(
+    'rejects trailing dots or spaces in %p',
+    (p) =>
+      expect(findWin32InvalidSegmentReason(p)).toBe(
+        'Path segments must not end with trailing dots or spaces',
+      ),
+  );
+
+  it.each([
+    'D:\\Scan\\CON',
+    'D:\\Scan\\prn',
+    'D:\\Scan\\Aux',
+    'D:\\Scan\\nul',
+    'D:\\Scan\\COM1',
+    'D:\\Scan\\lpt9',
+    'D:\\Scan\\con.txt',
+    'D:\\Scan\\NUL.json',
+  ])('rejects reserved Windows device name in %s', (p) =>
+    expect(findWin32InvalidSegmentReason(p)).toBe(
+      'Path contains a reserved Windows device name',
+    ),
+  );
 });
 
 describe('isSameOrInside', () => {

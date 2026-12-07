@@ -7,7 +7,11 @@ export interface IDenyEntry {
 }
 
 export type PathCheckFailureCode =
-  'INVALID_PATH' | 'NOT_FOUND' | 'DENYLISTED' | 'OUTSIDE_ALLOWLIST';
+  | 'INVALID_PATH'
+  | 'NOT_FOUND'
+  | 'BROKEN_SYMLINK'
+  | 'DENYLISTED'
+  | 'OUTSIDE_ALLOWLIST';
 
 export interface IGuardedPath {
   inputPath: string;

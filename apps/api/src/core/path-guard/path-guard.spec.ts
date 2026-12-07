@@ -397,23 +397,13 @@ describe('PathGuard.checkMany', () => {
     expect(await f.guard.checkMany(paths)).toEqual(expected);
   });
 
-  it.each([
-    'denylist',
-    'scan root',
-    'target realpath',
-    'target lstat',
-  ] as const)(
+  it.each(['scan root', 'target realpath', 'target lstat'] as const)(
     'rejects the entire batch when %s resolution fails with EACCES',
     async (source) => {
       const f = batchFixture({
         scanRoots: { kind: 'paths', paths: ['D:\\Scan'] },
       });
-      const failing =
-        source === 'denylist'
-          ? denylist[0].path
-          : source === 'scan root'
-            ? 'D:\\Scan'
-            : inputs[1];
+      const failing = source === 'scan root' ? 'D:\\Scan' : inputs[1];
       if (source === 'target lstat') {
         f.fs.lstat.mockImplementation((p) =>
           p === failing
@@ -433,6 +423,43 @@ describe('PathGuard.checkMany', () => {
       );
     },
   );
+
+  it.each(['EACCES', 'EPERM'])(
+    'retains lexical protection and does not fail unrelated paths when denylist realpath returns %s',
+    async (code) => {
+      const f = batchFixture({
+        scanRoots: { kind: 'paths', paths: ['D:\\Scan'] },
+      });
+      f.fs.realpath.mockImplementation((p) =>
+        p === denylist[0].path
+          ? Promise.reject(errno(code))
+          : Promise.resolve(p),
+      );
+      await expect(f.guard.checkMany(inputs)).resolves.toMatchObject([
+        { allowed: true },
+        { allowed: true },
+        { allowed: true },
+      ]);
+      await expect(f.guard.check(denylist[0].path)).resolves.toMatchObject({
+        allowed: false,
+        code: 'DENYLISTED',
+      });
+    },
+  );
+
+  it('rejects the entire batch when denylist resolution fails with EIO', async () => {
+    const f = batchFixture({
+      scanRoots: { kind: 'paths', paths: ['D:\\Scan'] },
+    });
+    f.fs.realpath.mockImplementation((p) =>
+      p === denylist[0].path
+        ? Promise.reject(errno('EIO'))
+        : Promise.resolve(p),
+    );
+    await expect(f.guard.checkMany(inputs)).rejects.toBeInstanceOf(
+      InternalServerException,
+    );
+  });
 
   it.each(['ENOENT', 'ENOTDIR'])(
     'keeps per-target %s failures as NOT_FOUND and returns the other results',
@@ -610,18 +637,30 @@ describe('PathGuard protected-tree matcher', () => {
     },
   );
 
-  it.each(['EACCES', 'EIO'])(
-    'fails closed when creating a matcher encounters %s',
+  it.each(['EACCES', 'EPERM'])(
+    'keeps lexical matcher protection when denylist realpath encounters %s',
     async (code) => {
       const fs = makeFs();
       fs.realpath.mockImplementation((p: string) =>
         p === protectedPath ? Promise.reject(errno(code)) : Promise.resolve(p),
       );
-      await expect(
-        makeGuard({ fs }).guard.createProtectedTreeMatcher(),
-      ).rejects.toBeInstanceOf(InternalServerException);
+      const matcher = await makeGuard({
+        fs,
+      }).guard.createProtectedTreeMatcher();
+      expect(matcher('D:\\Tools\\PkgSteward\\apps\\api\\src')).toBe(true);
+      expect(matcher('D:\\Scan\\app')).toBe(false);
     },
   );
+
+  it('fails closed when creating a matcher encounters EIO', async () => {
+    const fs = makeFs();
+    fs.realpath.mockImplementation((p: string) =>
+      p === protectedPath ? Promise.reject(errno('EIO')) : Promise.resolve(p),
+    );
+    await expect(
+      makeGuard({ fs }).guard.createProtectedTreeMatcher(),
+    ).rejects.toBeInstanceOf(InternalServerException);
+  });
 
   it('still resolves every deny entry on each async pruning call', async () => {
     const fs = makeFs();
@@ -709,7 +748,7 @@ describe('PathGuard (win32)', () => {
       }),
   );
 
-  it('blocks the profile folder itself but allows its children', async () => {
+  it('blocks the profile folder itself and AppData while allowing project children', async () => {
     const { guard } = makeGuard({ scanRoots: ALL });
     expect(await guard.check('C:\\Users\\alice')).toMatchObject({
       code: 'DENYLISTED',
@@ -722,7 +761,7 @@ describe('PathGuard (win32)', () => {
     });
     expect(
       await guard.check('C:\\Users\\alice\\AppData\\Roaming\\npm'),
-    ).toMatchObject({ allowed: true });
+    ).toMatchObject({ allowed: false, code: 'DENYLISTED' });
   });
 
   it.each([
@@ -777,7 +816,7 @@ describe('PathGuard (win32)', () => {
     });
   });
 
-  it('catches 8.3 names and trailing dots through realpath', async () => {
+  it('catches 8.3 names through realpath and rejects trailing dots during validation', async () => {
     const fs = makeFs({
       'D:\\Scan\\x': 'D:\\Scan\\x',
       'C:\\PROGRA~1\\x': 'C:\\Program Files\\x',
@@ -785,12 +824,63 @@ describe('PathGuard (win32)', () => {
     });
     const { guard } = makeGuard({ scanRoots: ALL, fs });
     expect(await guard.check('C:\\PROGRA~1\\x')).toMatchObject({
+      allowed: false,
       code: 'DENYLISTED',
     });
     expect(await guard.check('C:\\Windows.')).toMatchObject({
-      code: 'DENYLISTED',
+      allowed: false,
+      code: 'INVALID_PATH',
     });
   });
+
+  it.each([
+    'D:\\Scan\\file.txt:ads',
+    'D:\\Scan\\bad<name',
+    'D:\\Scan\\trailing ',
+    'D:\\Scan\\CON.txt',
+    'D:\\Scan\\nul',
+  ])(
+    'rejects invalid Win32 segment %p before any filesystem I/O',
+    async (p) => {
+      const fs = makeFs();
+      const { guard } = makeGuard({ fs });
+      await expect(guard.check(p)).resolves.toMatchObject({
+        allowed: false,
+        code: 'INVALID_PATH',
+      });
+      await expect(guard.assertAllowed(p)).rejects.toBeInstanceOf(
+        ValidationException,
+      );
+      expect(fs.realpath).not.toHaveBeenCalled();
+      expect(fs.lstat).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['ENOENT', 'ENOTDIR'])(
+    'reports broken symlinks as BROKEN_SYMLINK when realpath fails with %s and lstat confirms symlink',
+    async (code) => {
+      const fs = makeFs();
+      fs.realpath.mockImplementation((p: string) =>
+        p === 'D:\\Scan\\broken-link'
+          ? Promise.reject(errno(code))
+          : Promise.resolve(p),
+      );
+      fs.lstat.mockImplementation((p: string) =>
+        Promise.resolve({
+          isSymbolicLink: () => p === 'D:\\Scan\\broken-link',
+        }),
+      );
+      const { guard } = makeGuard({ fs });
+      await expect(guard.check('D:\\Scan\\broken-link')).resolves.toEqual({
+        allowed: false,
+        code: 'BROKEN_SYMLINK',
+        message: 'Symbolic link target does not exist: D:\\Scan\\broken-link',
+      });
+      await expect(
+        guard.assertAllowed('D:\\Scan\\broken-link'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    },
+  );
 
   it('accepts children of a scan root that is itself a junction', async () => {
     const fs = makeFs({
@@ -1012,8 +1102,22 @@ describe('PathGuard denylist junction regressions', () => {
   describe.each(['E:\\ActualData\\logs', 'D:\\Scan\\alias'])(
     'protected path resolution failures for %s',
     (inputPath) => {
-      it.each(['EACCES', 'EIO'])(
-        'rejects with InternalServerException when the deny entry realpath returns %s',
+      it('rejects with InternalServerException when the deny entry realpath returns EIO', async () => {
+        const fs = makeFs();
+        fs.realpath.mockImplementation((p: string) =>
+          p === 'd:\\datalink'
+            ? Promise.reject(errno('EIO'))
+            : Promise.resolve(
+                p === 'D:\\Scan\\alias' ? 'E:\\ActualData\\logs' : p,
+              ),
+        );
+        const result = makeDataGuard(fs).check(inputPath);
+        await expect(result).rejects.toBeInstanceOf(InternalServerException);
+        await expect(result).rejects.toThrow('d:\\datalink');
+      });
+
+      it.each(['EACCES', 'EPERM'])(
+        'keeps lexical protection when the deny entry realpath returns %s',
         async (code) => {
           const fs = makeFs();
           fs.realpath.mockImplementation((p: string) =>
@@ -1023,9 +1127,17 @@ describe('PathGuard denylist junction regressions', () => {
                   p === 'D:\\Scan\\alias' ? 'E:\\ActualData\\logs' : p,
                 ),
           );
-          const result = makeDataGuard(fs).check(inputPath);
-          await expect(result).rejects.toBeInstanceOf(InternalServerException);
-          await expect(result).rejects.toThrow('d:\\datalink');
+          await expect(
+            makeDataGuard(fs).check('D:\\DataLink\\logs'),
+          ).resolves.toMatchObject({
+            allowed: false,
+            code: 'DENYLISTED',
+          });
+          await expect(
+            makeDataGuard(fs).check('D:\\Scan\\app'),
+          ).resolves.toMatchObject({
+            allowed: true,
+          });
         },
       );
     },
@@ -1096,5 +1208,196 @@ describe('PathGuard lstat error regressions', () => {
     expect(await guard.findDenyReason('D:\\PkgData')).toMatch(/data folder/);
     expect(await guard.findDenyReason('D:\\')).toMatch(/drive root/);
     expect(await guard.findDenyReason('D:\\MyPlugins')).toBeNull();
+  });
+});
+
+describe('PathGuard Windows %LOCALAPPDATA%\\Temp E2E safeguard', () => {
+  const tempDir = 'C:\\Users\\alice\\AppData\\Local\\Temp';
+  const makeTempGuard = ({
+    scanRoots,
+    fs = makeFs(),
+    temp = tempDir,
+    dataDir = 'C:\\Users\\alice\\AppData\\Local\\PkgSteward',
+  }: {
+    scanRoots: ScanRoots;
+    fs?: ReturnType<typeof makeFs>;
+    temp?: string;
+    dataDir?: string;
+  }) =>
+    new PathGuard({
+      platform: 'win32',
+      scanRoots,
+      driveDetector: {
+        listFixedDrives: jest.fn(() => Promise.resolve(['C:\\', 'D:\\'])),
+      },
+      denylist: buildDenylist({
+        platform: 'win32',
+        env: {
+          SystemRoot: 'C:\\Windows',
+          LOCALAPPDATA: 'C:\\Users\\alice\\AppData\\Local',
+          APPDATA: 'C:\\Users\\alice\\AppData\\Roaming',
+        },
+        homeDir: 'C:\\Users\\alice',
+        appInstallDir: 'D:\\Tools\\PkgSteward\\apps\\api',
+        sourceCheckoutDir: 'D:\\Tools\\PkgSteward',
+        dataDir,
+      }),
+      fs,
+      tempDir: temp,
+    });
+
+  it('rejects %LOCALAPPDATA%\\Temp\\foo when SCAN_ROOT_PATHS=*', async () => {
+    const guard = makeTempGuard({ scanRoots: ALL });
+    await expect(guard.check(`${tempDir}\\foo`)).resolves.toMatchObject({
+      allowed: false,
+      code: 'DENYLISTED',
+    });
+  });
+
+  it('still rejects %TEMP% itself and children when SCAN_ROOT_PATHS=<tempDir>', async () => {
+    const guard = makeTempGuard({
+      scanRoots: { kind: 'paths', paths: [tempDir] },
+    });
+    await expect(guard.check(tempDir)).resolves.toMatchObject({
+      allowed: false,
+      code: 'DENYLISTED',
+    });
+    await expect(guard.check(`${tempDir}\\foo`)).resolves.toMatchObject({
+      allowed: false,
+      code: 'DENYLISTED',
+    });
+  });
+
+  it('allows explicit temp subdir scan root while still rejecting dataDir, .ssh, AppData\\Roaming, and %TEMP% itself', async () => {
+    const explicitRoot = `${tempDir}\\my-e2e-root`;
+    const fs = makeFs({
+      [`${explicitRoot}\\ssh-link`]: 'C:\\Users\\alice\\.ssh',
+      [`${explicitRoot}\\roaming-link`]: 'C:\\Users\\alice\\AppData\\Roaming',
+      [`${explicitRoot}\\temp-self-link`]: tempDir,
+    });
+    const guard = makeTempGuard({
+      scanRoots: { kind: 'paths', paths: [explicitRoot] },
+      fs,
+      dataDir: `${explicitRoot}\\data`,
+    });
+
+    await expect(guard.check(`${explicitRoot}\\app`)).resolves.toMatchObject({
+      allowed: true,
+    });
+    await expect(guard.check(`${explicitRoot}\\data`)).resolves.toMatchObject({
+      allowed: false,
+      code: 'DENYLISTED',
+    });
+    await expect(
+      guard.check(`${explicitRoot}\\ssh-link`),
+    ).resolves.toMatchObject({
+      allowed: false,
+      code: 'DENYLISTED',
+    });
+    await expect(
+      guard.check(`${explicitRoot}\\roaming-link`),
+    ).resolves.toMatchObject({
+      allowed: false,
+      code: 'DENYLISTED',
+    });
+    await expect(
+      guard.check(`${explicitRoot}\\temp-self-link`),
+    ).resolves.toMatchObject({
+      allowed: false,
+      code: 'DENYLISTED',
+    });
+    await expect(guard.check(tempDir)).resolves.toMatchObject({
+      allowed: false,
+      code: 'DENYLISTED',
+    });
+    await expect(guard.check('C:\\Users\\alice\\.ssh')).resolves.toMatchObject({
+      allowed: false,
+      code: 'DENYLISTED',
+    });
+    await expect(
+      guard.check('C:\\Users\\alice\\AppData\\Roaming\\npm'),
+    ).resolves.toMatchObject({
+      allowed: false,
+      code: 'DENYLISTED',
+    });
+  });
+
+  it('handles 8.3 short tempDir paths resolved via realpath', async () => {
+    const shortTemp = 'C:\\Users\\ALICE~1\\AppData\\Local\\Temp';
+    const explicitRoot = `${tempDir}\\my-e2e-root`;
+    const fs = makeFs({ [shortTemp]: tempDir });
+    const guard = makeTempGuard({
+      scanRoots: { kind: 'paths', paths: [explicitRoot] },
+      fs,
+      temp: shortTemp,
+    });
+
+    await expect(guard.check(`${explicitRoot}\\app`)).resolves.toMatchObject({
+      allowed: true,
+    });
+  });
+
+  it('allows createProtectedTreeMatcher inside explicit Temp subdir without drive discovery while pruning Temp itself, siblings, and OtherApp', async () => {
+    const devTemp = 'C:\\Users\\dev\\AppData\\Local\\Temp';
+    const explicitRoot = `${devTemp}\\pkgsteward-e2e-1`;
+    const driveDetector = {
+      listFixedDrives: jest.fn(() => Promise.resolve(['C:\\', 'D:\\'])),
+    };
+    const guard = new PathGuard({
+      platform: 'win32',
+      scanRoots: { kind: 'paths', paths: [explicitRoot] },
+      driveDetector,
+      denylist: buildDenylist({
+        platform: 'win32',
+        env: {
+          SystemRoot: 'C:\\Windows',
+          LOCALAPPDATA: 'C:\\Users\\dev\\AppData\\Local',
+          APPDATA: 'C:\\Users\\dev\\AppData\\Roaming',
+        },
+        homeDir: 'C:\\Users\\dev',
+        appInstallDir: 'D:\\Tools\\PkgSteward\\apps\\api',
+        sourceCheckoutDir: 'D:\\Tools\\PkgSteward',
+        dataDir: 'C:\\Users\\dev\\AppData\\Local\\PkgSteward',
+      }),
+      fs: makeFs(),
+      tempDir: devTemp,
+    });
+
+    const matcher = await guard.createProtectedTreeMatcher();
+    expect(driveDetector.listFixedDrives).not.toHaveBeenCalled();
+    expect(matcher(`${explicitRoot}\\app`)).toBe(false);
+    expect(matcher(explicitRoot)).toBe(false);
+    expect(matcher(devTemp)).toBe(true);
+    expect(matcher(`${devTemp}\\other`)).toBe(true);
+    expect(matcher('C:\\Users\\dev\\AppData\\Local\\OtherApp')).toBe(true);
+    expect(await guard.findDenyReason(`${explicitRoot}\\app`)).not.toBeNull();
+  });
+
+  it('prunes %LOCALAPPDATA%\\Temp\\sub in createProtectedTreeMatcher when SCAN_ROOT_PATHS=*', async () => {
+    const devTemp = 'C:\\Users\\dev\\AppData\\Local\\Temp';
+    const guard = new PathGuard({
+      platform: 'win32',
+      scanRoots: ALL,
+      driveDetector: {
+        listFixedDrives: jest.fn(() => Promise.resolve(['C:\\', 'D:\\'])),
+      },
+      denylist: buildDenylist({
+        platform: 'win32',
+        env: {
+          SystemRoot: 'C:\\Windows',
+          LOCALAPPDATA: 'C:\\Users\\dev\\AppData\\Local',
+          APPDATA: 'C:\\Users\\dev\\AppData\\Roaming',
+        },
+        homeDir: 'C:\\Users\\dev',
+        appInstallDir: 'D:\\Tools\\PkgSteward\\apps\\api',
+        sourceCheckoutDir: 'D:\\Tools\\PkgSteward',
+        dataDir: 'C:\\Users\\dev\\AppData\\Local\\PkgSteward',
+      }),
+      fs: makeFs(),
+      tempDir: devTemp,
+    });
+
+    const matcher = await guard.createProtectedTreeMatcher();
+    expect(matcher(`${devTemp}\\sub`)).toBe(true);
   });
 });

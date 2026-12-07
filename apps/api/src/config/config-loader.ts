@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'fs';
+import { Logger } from '@nestjs/common';
+import { existsSync, readFileSync, renameSync } from 'fs';
 import { homedir } from 'os';
 import { pathApi, toPathPlatform } from '@/common/utils/path.util';
 import type { PathPlatform } from '@/common/utils/path.util';
@@ -23,6 +24,10 @@ import type { ISettingsOverrides } from '@/settings/schema/settings.schema';
 
 export type ConfigSource = Record<string, unknown>;
 export const STARTUP_ENV_ONLY_KEY = '__PKGSTEWARD_ENV_ONLY__';
+export const STARTUP_CORRUPT_SETTINGS_BACKUP_KEY =
+  '__PKGSTEWARD_CORRUPT_SETTINGS_BACKUP__';
+
+const configLoaderLogger = new Logger('ConfigLoader');
 
 // D4: CLI → settings.json → env (mặc định do validateEnv điền). Hàm thuần.
 export const mergeConfigSources = ({
@@ -121,6 +126,8 @@ export interface ILoadAppConfigOptions {
   projectDir?: string | null;
   appInstallDir?: string;
   appRootDir?: string;
+  quarantineFile?: (from: string, to: string) => void;
+  now?: () => number;
 }
 
 const nonBlank = (value: unknown): string | undefined =>
@@ -136,6 +143,8 @@ export const loadAppConfig = ({
   projectDir,
   appInstallDir,
   appRootDir,
+  quarantineFile = renameSync,
+  now = Date.now,
 }: ILoadAppConfigOptions) => {
   const pathPlatform = toPathPlatform(platform);
   const resolvedInstallDir = appInstallDir ?? findPackageRoot(__dirname);
@@ -165,14 +174,38 @@ export const loadAppConfig = ({
     platform,
     exists,
   });
-  const settings = readSettingsFile(
-    pathApi(pathPlatform).join(dataDir, SETTINGS_FILE_NAME),
-    readFile,
-    pathPlatform,
-  );
-  const merged = mergeConfigSources({ cli, settings, env });
-  // ConfigService/AppPathsService phải thấy đúng thư mục tuyệt đối mà loader đã dùng.
-  merged.PKGSTEWARD_DATA_DIR = dataDir;
+  const pathOps = pathApi(pathPlatform);
+  const settingsPath = pathOps.join(dataDir, SETTINGS_FILE_NAME);
+  let settings: ConfigSource = {};
+  let corruptBackupPath: string | null = null;
+
+  const quarantineCorruptSettings = (reason: unknown): void => {
+    const backupPath = pathOps.join(
+      dataDir,
+      `${SETTINGS_FILE_NAME}.corrupt.${now()}.bak`,
+    );
+    try {
+      quarantineFile(settingsPath, backupPath);
+      corruptBackupPath = backupPath;
+    } catch (renameError) {
+      if ((renameError as NodeJS.ErrnoException).code !== 'ENOENT') {
+        configLoaderLogger.warn(
+          `Failed to quarantine corrupt settings file ${settingsPath}: ${(renameError as Error).message}`,
+        );
+      }
+    }
+    configLoaderLogger.warn(
+      `Quarantined invalid settings file ${settingsPath}${corruptBackupPath ? ` to ${corruptBackupPath}` : ''}: ${reason instanceof Error ? reason.message : String(reason)}`,
+    );
+    settings = {};
+  };
+
+  try {
+    settings = readSettingsFile(settingsPath, readFile, pathPlatform);
+  } catch (error) {
+    quarantineCorruptSettings(error);
+  }
+
   const envBaseline: Record<string, string> = {};
   for (const key of SETTINGS_FILE_KEYS) {
     const rawVal = env[key];
@@ -182,10 +215,33 @@ export const loadAppConfig = ({
       envBaseline[key] = String(rawVal);
     }
   }
-  const validated = validateEnv(merged, pathPlatform) as unknown as Record<
-    string,
-    unknown
-  >;
+
+  const mergeWithDataDir = (sourceSettings: ConfigSource): ConfigSource => {
+    const merged = mergeConfigSources({ cli, settings: sourceSettings, env });
+    // ConfigService/AppPathsService phải thấy đúng thư mục tuyệt đối mà loader đã dùng.
+    merged.PKGSTEWARD_DATA_DIR = dataDir;
+    return merged;
+  };
+
+  let validated: Record<string, unknown>;
+  try {
+    validated = validateEnv(
+      mergeWithDataDir(settings),
+      pathPlatform,
+    ) as unknown as Record<string, unknown>;
+  } catch (error) {
+    if (Object.keys(settings).length === 0) {
+      throw error;
+    }
+    // Check whether env/cli is valid on its own; only quarantine when settings.json caused the failure.
+    validated = validateEnv(
+      mergeWithDataDir({}),
+      pathPlatform,
+    ) as unknown as Record<string, unknown>;
+    quarantineCorruptSettings(error);
+  }
+
   validated[STARTUP_ENV_ONLY_KEY] = Object.freeze(envBaseline);
+  validated[STARTUP_CORRUPT_SETTINGS_BACKUP_KEY] = corruptBackupPath;
   return validated as unknown as ReturnType<typeof validateEnv>;
 };

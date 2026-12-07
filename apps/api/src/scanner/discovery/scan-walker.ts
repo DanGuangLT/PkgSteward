@@ -31,6 +31,7 @@ export const walkScan: ScanWalker = (roots, maxDepth, signal, deps) =>
       progress: { visitedDirs: 0, foundProjects: 0, skippedCount: 0 },
     };
     const rootKeys = new Set<string>();
+    const visitedDirKeys = new Set<string>();
     const projectKeys = new Set<string>();
     const orphanKeys = new Set<string>();
     const queue: (IQueuedDirectory | undefined)[] = roots.map((root) => ({
@@ -52,6 +53,7 @@ export const walkScan: ScanWalker = (roots, maxDepth, signal, deps) =>
       snapshot.projects.length = 0;
       snapshot.orphanNodeModules.length = 0;
       rootKeys.clear();
+      visitedDirKeys.clear();
       projectKeys.clear();
       orphanKeys.clear();
       work.abort();
@@ -122,14 +124,19 @@ export const walkScan: ScanWalker = (roots, maxDepth, signal, deps) =>
         publish();
         return;
       }
+      const dirKey = toComparable(canonical, platform);
       if (item.isRoot) {
-        const rootKey = toComparable(canonical, platform);
-        if (rootKeys.has(rootKey)) {
+        if (rootKeys.has(dirKey)) {
           publish();
           return;
         }
-        rootKeys.add(rootKey);
+        rootKeys.add(dirKey);
       }
+      if (visitedDirKeys.has(dirKey)) {
+        publish();
+        return;
+      }
+      visitedDirKeys.add(dirKey);
 
       let entries: Awaited<ReturnType<typeof fs.readdir>>;
       try {

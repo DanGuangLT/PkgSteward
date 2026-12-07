@@ -1,4 +1,11 @@
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  Optional,
+  type OnModuleDestroy,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   lstat,
@@ -15,8 +22,17 @@ import {
   NotFoundException,
   ValidationException,
 } from '@/common/exceptions/app.exception';
-import { hasTraversalSegment, toPathPlatform } from '@/common/utils/path.util';
-import { readRawSettingsOverrides } from '@/config/config-loader';
+import {
+  hasTraversalSegment,
+  isFullyQualifiedPath,
+  isSameOrInside,
+  toComparable,
+  toPathPlatform,
+} from '@/common/utils/path.util';
+import {
+  readRawSettingsOverrides,
+  STARTUP_CORRUPT_SETTINGS_BACKUP_KEY,
+} from '@/config/config-loader';
 import { AppMode, validateEnv } from '@/config/environment/env.validation';
 import { parseScanRootPaths } from '@/config/environment/scan-roots';
 import { AppPathsService } from '@/core/app-paths/app-paths.service';
@@ -119,13 +135,14 @@ const hasNonBlankEnv = (
 ): boolean => typeof env[key] === 'string' && env[key].trim() !== '';
 
 @Injectable()
-export class SettingsService implements ISettingsService {
+export class SettingsService implements ISettingsService, OnModuleDestroy {
   private readonly logger = new Logger(SettingsService.name);
   private readonly platform = toPathPlatform();
   private readonly previews = new Map<string, IStoredPreview>();
   private writePending: Promise<void> = Promise.resolve();
   private cachedDrives: { drives: string[]; fetchedAtMs: number } | null = null;
   private drivesInFlight: Promise<string[]> | null = null;
+  private corruptBackupPath: string | null = null;
 
   constructor(
     private readonly appPaths: AppPathsService,
@@ -145,7 +162,31 @@ export class SettingsService implements ISettingsService {
     @Optional()
     @Inject(SETTINGS_PROCESS_ENV)
     private readonly injectedEnv?: Readonly<Record<string, string | undefined>>,
-  ) {}
+    @Optional()
+    private readonly configService?: ConfigService,
+  ) {
+    const startupCorruptBackup =
+      this.configService?.get<unknown>(STARTUP_CORRUPT_SETTINGS_BACKUP_KEY) ??
+      this.injectedEnv?.[STARTUP_CORRUPT_SETTINGS_BACKUP_KEY];
+    if (
+      typeof startupCorruptBackup === 'string' &&
+      startupCorruptBackup.trim() !== '' &&
+      isFullyQualifiedPath(startupCorruptBackup, this.platform) &&
+      toComparable(startupCorruptBackup, this.platform) !==
+        toComparable(this.appPaths.dataDir, this.platform) &&
+      isSameOrInside(
+        toComparable(startupCorruptBackup, this.platform),
+        toComparable(this.appPaths.dataDir, this.platform),
+        this.platform,
+      )
+    ) {
+      this.corruptBackupPath = startupCorruptBackup;
+    }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.writePending.catch(() => undefined);
+  }
 
   async initializePreinstalledPlugins(): Promise<void> {
     const { document } = await this.readCurrentState();
@@ -233,6 +274,7 @@ export class SettingsService implements ISettingsService {
         nodeVersion: process.versions.node,
       },
       plugins,
+      corruptBackupPath: this.corruptBackupPath,
     };
   }
 
@@ -359,38 +401,52 @@ export class SettingsService implements ISettingsService {
   }
 
   async restoreDefaultPlugins(): Promise<ISettingsSnapshot> {
-    let targetPlugins = (await this.readCurrentState()).document.plugins;
-    await this.enqueueWrite(async () => {
-      const latest = await this.readCurrentState();
-      const currentPlugins = latest.overrides.plugins ?? {};
-      const nextEntries = currentPlugins.entries
-        ? structuredClone(currentPlugins.entries)
-        : {};
-      const existingDefault = nextEntries[DEFAULT_WALLPAPER_PLUGIN_ID];
-      nextEntries[DEFAULT_WALLPAPER_PLUGIN_ID] = {
-        enabled: true,
-        source: existingDefault?.source ?? 'builtin',
-        config: existingDefault?.config ?? {},
-      };
-      const nextRemoved = (currentPlugins.removedPreinstalled ?? []).filter(
-        (id) => id !== DEFAULT_WALLPAPER_PLUGIN_ID,
-      );
-      const nextOverrides: ISettingsOverrides = {
-        ...latest.overrides,
-        schemaVersion: SETTINGS_SCHEMA_VERSION,
-        plugins: {
-          ...currentPlugins,
-          removedPreinstalled: nextRemoved,
-          entries: nextEntries,
+    const operationId = randomUUID();
+    await this.withMutationGate(() =>
+      this.runAuditedMutation(
+        {
+          operation: 'plugins.restore-defaults',
+          operationId,
+          targets: [DEFAULT_WALLPAPER_PLUGIN_ID],
+          method: 'restore-defaults',
+          risk: { level: 'low', codes: [] },
         },
-      };
-      await this.writeOverridesAtomic(nextOverrides);
-      targetPlugins = this.materializeDocument(nextOverrides).plugins;
-    });
+        async () => {
+          let targetPlugins = (await this.readCurrentState()).document.plugins;
+          await this.enqueueWrite(async () => {
+            const latest = await this.readCurrentState();
+            const currentPlugins = latest.overrides.plugins ?? {};
+            const nextEntries = currentPlugins.entries
+              ? structuredClone(currentPlugins.entries)
+              : {};
+            const existingDefault = nextEntries[DEFAULT_WALLPAPER_PLUGIN_ID];
+            nextEntries[DEFAULT_WALLPAPER_PLUGIN_ID] = {
+              enabled: true,
+              source: existingDefault?.source ?? 'builtin',
+              config: existingDefault?.config ?? {},
+            };
+            const nextRemoved = (
+              currentPlugins.removedPreinstalled ?? []
+            ).filter((id) => id !== DEFAULT_WALLPAPER_PLUGIN_ID);
+            const nextOverrides: ISettingsOverrides = {
+              ...latest.overrides,
+              schemaVersion: SETTINGS_SCHEMA_VERSION,
+              plugins: {
+                ...currentPlugins,
+                removedPreinstalled: nextRemoved,
+                entries: nextEntries,
+              },
+            };
+            await this.writeOverridesAtomic(nextOverrides);
+            targetPlugins = this.materializeDocument(nextOverrides).plugins;
+          });
 
-    await ensurePreinstalledWallpaperPlugin(
-      this.pluginRegistry.resolvePluginsDir(targetPlugins),
-      targetPlugins.removedPreinstalled,
+          await ensurePreinstalledWallpaperPlugin(
+            this.pluginRegistry.resolvePluginsDir(targetPlugins),
+            targetPlugins.removedPreinstalled,
+          );
+        },
+      ),
     );
     return this.getSnapshot();
   }
@@ -399,44 +455,59 @@ export class SettingsService implements ISettingsService {
     fileName: string,
     buffer: Buffer,
   ): Promise<ISettingsSnapshot> {
-    const { document } = await this.readCurrentState();
-    const saved = await this.pluginInstaller.saveWallpaperMedia(
-      document.plugins,
-      fileName,
-      buffer,
-    );
+    const operationId = randomUUID();
+    const targetName = basename(fileName.trim() || 'custom-wallpaper');
+    await this.withMutationGate(() =>
+      this.runAuditedMutation(
+        {
+          operation: 'plugins.wallpaper-media',
+          operationId,
+          targets: [DEFAULT_WALLPAPER_PLUGIN_ID, targetName],
+          method: 'upload',
+          risk: { level: 'low', codes: [] },
+        },
+        async () => {
+          const { document } = await this.readCurrentState();
+          const saved = await this.pluginInstaller.saveWallpaperMedia(
+            document.plugins,
+            fileName,
+            buffer,
+          );
 
-    await this.enqueueWrite(async () => {
-      const latest = await this.readCurrentState();
-      const currentPlugins = latest.overrides.plugins ?? {};
-      const nextEntries = currentPlugins.entries
-        ? structuredClone(currentPlugins.entries)
-        : {};
-      const existingEntry = nextEntries[DEFAULT_WALLPAPER_PLUGIN_ID];
-      nextEntries[DEFAULT_WALLPAPER_PLUGIN_ID] = {
-        enabled: true,
-        source: 'builtin',
-        config: {
-          ...(existingEntry?.config ?? {}),
-          mode: saved.mediaType,
-          mediaSource: 'local',
-          mediaAsset: saved.assetPath,
+          await this.enqueueWrite(async () => {
+            const latest = await this.readCurrentState();
+            const currentPlugins = latest.overrides.plugins ?? {};
+            const nextEntries = currentPlugins.entries
+              ? structuredClone(currentPlugins.entries)
+              : {};
+            const existingEntry = nextEntries[DEFAULT_WALLPAPER_PLUGIN_ID];
+            nextEntries[DEFAULT_WALLPAPER_PLUGIN_ID] = {
+              enabled: true,
+              source: 'builtin',
+              config: {
+                ...(existingEntry?.config ?? {}),
+                mode: saved.mediaType,
+                mediaSource: 'local',
+                mediaAsset: saved.assetPath,
+              },
+            };
+            const nextRemoved = (
+              currentPlugins.removedPreinstalled ?? []
+            ).filter((id) => id !== DEFAULT_WALLPAPER_PLUGIN_ID);
+            const nextOverrides: ISettingsOverrides = {
+              ...latest.overrides,
+              schemaVersion: SETTINGS_SCHEMA_VERSION,
+              plugins: {
+                ...currentPlugins,
+                removedPreinstalled: nextRemoved,
+                entries: nextEntries,
+              },
+            };
+            await this.writeOverridesAtomic(nextOverrides);
+          });
         },
-      };
-      const nextRemoved = (currentPlugins.removedPreinstalled ?? []).filter(
-        (id) => id !== DEFAULT_WALLPAPER_PLUGIN_ID,
-      );
-      const nextOverrides: ISettingsOverrides = {
-        ...latest.overrides,
-        schemaVersion: SETTINGS_SCHEMA_VERSION,
-        plugins: {
-          ...currentPlugins,
-          removedPreinstalled: nextRemoved,
-          entries: nextEntries,
-        },
-      };
-      await this.writeOverridesAtomic(nextOverrides);
-    });
+      ),
+    );
 
     return this.getSnapshot();
   }
@@ -518,16 +589,36 @@ export class SettingsService implements ISettingsService {
       throw new ValidationException((error as Error).message);
     }
 
-    await this.enqueueWrite(async () => {
-      const { overrides } = await this.readCurrentState();
-      const merged = this.mergeOverrides(overrides, parsedPatch);
-      try {
-        parseStructuredSettingsOverrides(merged, { platform: this.platform });
-      } catch (error) {
-        throw new ValidationException((error as Error).message);
-      }
-      await this.writeOverridesAtomic(merged);
-    });
+    const operationId = randomUUID();
+    const touchedSections = Object.keys(parsedPatch).filter(
+      (key) => key !== 'schemaVersion',
+    );
+    const auditTargets =
+      touchedSections.length > 0
+        ? touchedSections
+        : [this.appPaths.settingsFilePath];
+
+    await this.withMutationGate(() =>
+      this.enqueueWrite(async () => {
+        const { overrides } = await this.readCurrentState();
+        const merged = this.mergeOverrides(overrides, parsedPatch);
+        try {
+          parseStructuredSettingsOverrides(merged, { platform: this.platform });
+        } catch (error) {
+          throw new ValidationException((error as Error).message);
+        }
+        await this.runAuditedMutation(
+          {
+            operation: 'settings.preferences',
+            operationId,
+            targets: auditTargets,
+            method: 'preferences',
+            risk: { level: 'low', codes: [] },
+          },
+          () => this.writeOverridesAtomic(merged),
+        );
+      }),
+    );
 
     return this.buildSnapshot({ reuseCachedDrives: true });
   }
@@ -674,24 +765,7 @@ export class SettingsService implements ISettingsService {
       preview.targetOverrides.plugins?.directory ?? null,
     );
 
-    const token = this.gate.tryEnter();
-    if (!token) {
-      throw new ConflictException(
-        'A file operation or command run is already in progress',
-      );
-    }
-    try {
-      if (
-        this.scanner.hasRunningScan() ||
-        this.diskUsage.hasRunningMeasurement() ||
-        this.fileOps.hasRunningPreview() ||
-        this.projects.hasRunningAnalysis()
-      ) {
-        throw new ConflictException(
-          'Cannot apply settings while a scan, disk measurement, file preview, or project analysis is running',
-        );
-      }
-
+    await this.withMutationGate(async () => {
       const operation = `settings.${expectedAction}`;
       const targets =
         preview.changes.length > 0
@@ -709,71 +783,115 @@ export class SettingsService implements ISettingsService {
         // Consume the preview token once preconditions pass and we write intent.
         this.previews.delete(preview.previewId);
 
-        await this.auditLog.append({
-          operation,
-          operationId: preview.previewId,
-          phase: 'intent',
-          targets,
-          method: expectedAction,
-          risk: {
-            level: preview.risk.level,
-            codes: preview.risk.reasons.map((r) => r.code),
-          },
-          result: 'pending',
-          errorCode: null,
-        });
-
-        try {
-          await this.writeOverridesAtomic(preview.targetOverrides);
-          await this.applyRuntimeSideEffects(
-            latest.document,
-            preview.targetDocument,
-          );
-          if (expectedAction === 'reset' && preview.targetOverrides.plugins) {
-            await this.pluginInstaller.ensurePreinstalled(
-              preview.targetDocument.plugins,
-            );
-          }
-          await this.auditLog.append({
+        await this.runAuditedMutation(
+          {
             operation,
             operationId: preview.previewId,
-            phase: 'result',
             targets,
             method: expectedAction,
             risk: {
               level: preview.risk.level,
               codes: preview.risk.reasons.map((r) => r.code),
             },
-            result: 'completed',
-            errorCode: null,
-          });
-        } catch (error) {
-          try {
-            await this.auditLog.append({
-              operation,
-              operationId: preview.previewId,
-              phase: 'result',
-              targets,
-              method: expectedAction,
-              risk: {
-                level: preview.risk.level,
-                codes: preview.risk.reasons.map((r) => r.code),
-              },
-              result: 'failed',
-              errorCode:
-                error instanceof Error ? error.name : 'INTERNAL_SERVER_ERROR',
-            });
-          } catch (auditErr) {
-            this.logger.warn('Failed to append failure audit record', auditErr);
-          }
-          throw error;
-        }
+          },
+          async () => {
+            await this.writeOverridesAtomic(preview.targetOverrides);
+            await this.applyRuntimeSideEffects(
+              latest.document,
+              preview.targetDocument,
+            );
+            if (expectedAction === 'reset' && preview.targetOverrides.plugins) {
+              await this.pluginInstaller.ensurePreinstalled(
+                preview.targetDocument.plugins,
+              );
+            }
+          },
+        );
       });
+    });
+
+    return this.getSnapshot();
+  }
+
+  private assertNoActiveReaders(): void {
+    if (
+      this.scanner.hasRunningScan() ||
+      this.diskUsage.hasRunningMeasurement() ||
+      this.fileOps.hasRunningPreview() ||
+      this.projects.hasRunningAnalysis()
+    ) {
+      throw new ConflictException(
+        'Cannot apply settings while a scan, disk measurement, file preview, or project analysis is running',
+      );
+    }
+  }
+
+  private async withMutationGate<T>(task: () => Promise<T>): Promise<T> {
+    const token = this.gate.tryEnter();
+    if (!token) {
+      throw new ConflictException(
+        'A file operation or command run is already in progress',
+      );
+    }
+    try {
+      this.assertNoActiveReaders();
+      return await task();
     } finally {
       this.gate.leave(token);
     }
+  }
 
-    return this.getSnapshot();
+  private async runAuditedMutation<T>(
+    meta: {
+      operation: string;
+      operationId: string;
+      targets: string[];
+      method: string;
+      risk: { level: 'low' | 'medium' | 'high'; codes: string[] };
+    },
+    task: () => Promise<T>,
+  ): Promise<T> {
+    await this.auditLog.append({
+      operation: meta.operation,
+      operationId: meta.operationId,
+      phase: 'intent',
+      targets: meta.targets,
+      method: meta.method,
+      risk: meta.risk,
+      result: 'pending',
+      errorCode: null,
+    });
+    try {
+      const value = await task();
+      await this.auditLog.append({
+        operation: meta.operation,
+        operationId: meta.operationId,
+        phase: 'result',
+        targets: meta.targets,
+        method: meta.method,
+        risk: meta.risk,
+        result: 'completed',
+        errorCode: null,
+      });
+      return value;
+    } catch (error) {
+      try {
+        await this.auditLog.append({
+          operation: meta.operation,
+          operationId: meta.operationId,
+          phase: 'result',
+          targets: meta.targets,
+          method: meta.method,
+          risk: meta.risk,
+          result: 'failed',
+          errorCode:
+            error instanceof Error ? error.name : 'INTERNAL_SERVER_ERROR',
+        });
+      } catch (auditErr) {
+        this.logger.warn('Failed to append failure audit record', auditErr);
+      }
+      throw error;
+    }
   }
 
   private async readCurrentState(): Promise<{
@@ -782,16 +900,43 @@ export class SettingsService implements ISettingsService {
     sources: ISettingsSnapshot['sources'];
   }> {
     let rawOverrides: ISettingsOverrides | null = null;
+    let content: string | null = null;
     try {
-      const content = await readFile(this.appPaths.settingsFilePath, 'utf8');
-      rawOverrides = readRawSettingsOverrides(
-        this.appPaths.settingsFilePath,
-        () => content,
-        this.platform,
-      );
+      content = await readFile(this.appPaths.settingsFilePath, 'utf8');
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         throw error;
+      }
+    }
+
+    if (content !== null) {
+      try {
+        rawOverrides = readRawSettingsOverrides(
+          this.appPaths.settingsFilePath,
+          () => content,
+          this.platform,
+        );
+      } catch (error) {
+        const backupPath = join(
+          this.appPaths.dataDir,
+          `settings.json.corrupt.${Date.now()}.bak`,
+        );
+        try {
+          await rename(this.appPaths.settingsFilePath, backupPath);
+          this.corruptBackupPath = backupPath;
+          this.logger.warn(
+            `Quarantined corrupt settings file ${this.appPaths.settingsFilePath} to ${backupPath}`,
+            error,
+          );
+        } catch (renameErr) {
+          if ((renameErr as NodeJS.ErrnoException).code !== 'ENOENT') {
+            this.logger.warn(
+              `Could not quarantine corrupt settings file ${this.appPaths.settingsFilePath}`,
+              renameErr,
+            );
+          }
+        }
+        rawOverrides = null;
       }
     }
 
@@ -1363,6 +1508,7 @@ export class SettingsService implements ISettingsService {
       void verifyParsed;
       await writeFile(tempPath, serialized, 'utf8');
       await rename(tempPath, filePath);
+      this.corruptBackupPath = null;
     } catch (error) {
       if (isDataDirWriteError(error)) {
         throw wrapDataDirWriteError(this.appPaths.dataDir, filePath, error);

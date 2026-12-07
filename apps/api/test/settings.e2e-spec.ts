@@ -459,4 +459,37 @@ describe('SettingsModule (e2e)', () => {
       .expect(200);
     expect(streamedMedia.headers['x-content-type-options']).toBe('nosniff');
   });
+
+  it('rejects >7 MiB decoded base64 JSON uploads with guidance to use application/octet-stream while allowing >7 MiB octet-stream', async () => {
+    const overBase64Limit = Buffer.alloc(7 * 1024 * 1024 + 3, 0x41);
+    const jsonRes = await request(app.getHttpServer())
+      .post('/api/v1/settings/plugins/install/preview')
+      .send({
+        fileName: 'large.zip',
+        contentBase64: overBase64Limit.toString('base64'),
+      })
+      .expect(400);
+    expect(JSON.stringify(jsonRes.body)).toContain('application/octet-stream');
+
+    // >7 MiB raw octet-stream reaches plugin validation (not rejected at 7 MiB cap)
+    const rawRes = await request(app.getHttpServer())
+      .post('/api/v1/settings/plugins/install/preview')
+      .set('Content-Type', 'application/octet-stream')
+      .set('x-plugin-filename', 'large.txt')
+      .send(overBase64Limit)
+      .expect(400);
+    expect(JSON.stringify(rawRes.body)).toContain('Unsupported plugin package');
+  });
+
+  it('rejects tampered JSON array request bodies on binary upload endpoints', async () => {
+    await request(app.getHttpServer())
+      .post('/api/v1/settings/plugins/install/preview')
+      .send(['tampered'])
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/settings/plugins/wallpaper-media')
+      .send(['tampered'])
+      .expect(400);
+  });
 });

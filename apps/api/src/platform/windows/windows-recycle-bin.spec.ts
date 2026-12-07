@@ -22,9 +22,15 @@ import type {
   RecycleResult,
 } from '@/platform/interfaces/recycle-bin.interface';
 import {
+  RECYCLE_MAX_PATH,
   RECYCLE_SCRIPT,
+  RECYCLE_TIMEOUT_MS,
   WindowsRecycleBin,
 } from '@/platform/windows/windows-recycle-bin';
+
+const systemRoot = 'C:\\Windows';
+const powershell =
+  'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
 
 const execaMock = execa as unknown as jest.Mock;
 const target = 'D:\\Dự án có dấu\\a\'"$`; file';
@@ -86,16 +92,26 @@ describe('RECYCLE_SCRIPT safety contract', () => {
 });
 
 describe('WindowsRecycleBin', () => {
-  beforeEach(() => execaMock.mockReset());
+  beforeEach(() => {
+    execaMock.mockReset();
+    jest.replaceProperty(process, 'env', {
+      ...process.env,
+      SystemRoot: systemRoot,
+    });
+  });
 
-  it('passes special characters only via env, with exactly one command and no timeout or cancellation', async () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('passes special characters only via env, using canonical PowerShell path and 60s timeout', async () => {
     execaMock.mockResolvedValue({ stdout: '{"status":"recycled"}\r\n' });
     await expect(
       new WindowsRecycleBin().recycle(target, 12345),
     ).resolves.toEqual({ status: 'recycled' });
+    expect(RECYCLE_TIMEOUT_MS).toBe(60_000);
+    expect(RECYCLE_MAX_PATH).toBe(260);
     expect(execaMock).toHaveBeenCalledTimes(1);
     expect(execaMock).toHaveBeenCalledWith(
-      'powershell.exe',
+      powershell,
       ['-NoProfile', '-NonInteractive', '-Command', RECYCLE_SCRIPT],
       {
         env: {
@@ -103,8 +119,72 @@ describe('WindowsRecycleBin', () => {
           PKGSTEWARD_RECYCLE_BYTES: '12345',
         },
         windowsHide: true,
+        timeout: RECYCLE_TIMEOUT_MS,
       },
     );
+  });
+
+  it('supports custom systemRoot and timeoutMs options', async () => {
+    execaMock.mockResolvedValue({ stdout: '{"status":"recycled"}\r\n' });
+    await expect(
+      new WindowsRecycleBin({
+        systemRoot: 'D:\\WinDir',
+        timeoutMs: 12_345,
+      }).recycle(target, 10),
+    ).resolves.toEqual({ status: 'recycled' });
+    expect(execaMock).toHaveBeenCalledWith(
+      'D:\\WinDir\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', RECYCLE_SCRIPT],
+      expect.objectContaining({
+        windowsHide: true,
+        timeout: 12_345,
+      }),
+    );
+  });
+
+  it('rejects target paths longer than 260 characters with RECYCLE_PATH_TOO_LONG before spawning PowerShell', async () => {
+    const atLimit = 'D:\\' + 'a'.repeat(257);
+    expect(atLimit).toHaveLength(260);
+    execaMock.mockResolvedValueOnce({ stdout: '{"status":"recycled"}' });
+    await expect(new WindowsRecycleBin().recycle(atLimit, 1)).resolves.toEqual({
+      status: 'recycled',
+    });
+    expect(execaMock).toHaveBeenCalledTimes(1);
+
+    execaMock.mockReset();
+    const tooLong = 'D:\\' + 'a'.repeat(258);
+    expect(tooLong).toHaveLength(261);
+    const result = await new WindowsRecycleBin().recycle(tooLong, 1);
+    expectFailure(result, 'RECYCLE_PATH_TOO_LONG');
+    expect(execaMock).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, '', 'Windows', '\\\\server\\Windows'])(
+    'returns RECYCLE_UNAVAILABLE when SystemRoot %j is invalid without spawning PowerShell',
+    async (badRoot) => {
+      const result = await new WindowsRecycleBin({
+        systemRoot: badRoot,
+      }).recycle(target, 1);
+      expectFailure(result, 'RECYCLE_UNAVAILABLE');
+      expect(execaMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('returns timeout failure message when execa reports timedOut', async () => {
+    execaMock.mockRejectedValue({
+      timedOut: true,
+      message: target,
+      stdout: 'PRIVATE_STDOUT',
+      stderr: 'PRIVATE_STDERR',
+    });
+    const result = await new WindowsRecycleBin().recycle(target, 1);
+    expectFailure(result, 'RECYCLE_FAILED');
+    if (result.status === 'failed') {
+      expect(result.message).toBe(
+        'Timed out while moving target to the Recycle Bin',
+      );
+    }
+    expect(execaMock).toHaveBeenCalledTimes(1);
   });
 
   it.each([

@@ -488,4 +488,49 @@ describe('measureTarget', () => {
     expect(peak).toBe(1);
     expect(active).toBe(0);
   });
+
+  it('skips protected subdirectories and duplicate directory paths without calling realpath', async () => {
+    const f = fixture('win32');
+    // Put case-variant duplicate directory entry first so LIFO pops 'safe' first and skips 'SAFE'.
+    const rootEntries = f.directories.get(f.root);
+    if (!Array.isArray(rootEntries)) {
+      throw new Error('Expected root directory entries');
+    }
+    rootEntries.push(dirent('SAFE', 'directory'));
+    f.directories.set(pathApi('win32').join(f.root, 'SAFE'), [
+      dirent('dup.txt', 'file'),
+    ]);
+    const safeDir = f.add('safe', 'directory');
+    const protectedDir = f.add('Windows', 'directory');
+    f.add('safe/ok.txt', 'file', { size: 12n });
+    f.add('Windows/system.dll', 'file', { size: 999n });
+
+    const result = await measureTarget(f.root, {
+      fs: f.fs,
+      platform: 'win32',
+      signal: f.controller.signal,
+      isProtected: (p) => p.toLowerCase().includes('windows'),
+    });
+    expect(result).toEqual(done(12, 12, 12, 0, 1));
+    expect(f.fs.entries.mock.calls.map(([p]) => p)).toEqual([f.root, safeDir]);
+    expect(f.fs.entries).not.toHaveBeenCalledWith(
+      protectedDir,
+      expect.anything(),
+    );
+    expect(f.fs.realpath).not.toHaveBeenCalled();
+  });
+
+  it('fails closed without walking when the target root itself is protected', async () => {
+    const f = fixture('posix');
+    f.add('inside.txt', 'file', { size: 50n });
+    const result = await measureTarget(f.root, {
+      fs: f.fs,
+      platform: 'posix',
+      signal: f.controller.signal,
+      isProtected: (p) => p === f.root,
+    });
+    expect(result).toEqual({ status: 'failed', reason: 'read_error' });
+    expect(f.fs.entries).not.toHaveBeenCalled();
+    expect(f.fs.realpath).not.toHaveBeenCalled();
+  });
 });

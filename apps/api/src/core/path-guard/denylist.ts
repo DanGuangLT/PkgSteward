@@ -19,6 +19,32 @@ export const WIN32_DRIVE_LEVEL_SUBTREE_NAMES = [
   '$recycle.bin',
   'system volume information',
   'recovery',
+  'boot',
+  'efi',
+  'windows.old',
+  'perflogs',
+  'msocache',
+  'config.msi',
+  'pagefile.sys',
+  'hiberfil.sys',
+  'swapfile.sys',
+];
+export const WIN32_LOCAL_APPDATA_DENY_REASON = 'user AppData Local folder';
+const WIN32_SENSITIVE_PROFILE_DIRS = [
+  '.ssh',
+  '.gnupg',
+  '.aws',
+  '.kube',
+  '.azure',
+];
+const WIN32_SYSTEM_PROFILE_DIRS = ['Default', 'Public'];
+const WIN32_USER_SELF_DIRS = [
+  'Desktop',
+  'Documents',
+  'Downloads',
+  'Pictures',
+  'Videos',
+  'Music',
 ];
 // Ở gốc ổ chỉ cấm chính nó (con vẫn được phép): X:\Users.
 const WIN32_DRIVE_LEVEL_SELF_NAMES = ['users'];
@@ -46,13 +72,18 @@ export interface IDenylistSources {
 export const buildDenylist = (sources: IDenylistSources): IDenyEntry[] => {
   const { platform } = sources;
   const entries: IDenyEntry[] = [];
+  const seen = new Set<string>();
   const add = (
     value: string | null | undefined,
     scope: DenyScope,
     reason: string,
   ) => {
     if (!value || !isFullyQualifiedPath(value, platform)) return;
-    entries.push({ path: toComparable(value, platform), scope, reason });
+    const comparable = toComparable(value, platform);
+    const key = `${comparable}\0${scope}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    entries.push({ path: comparable, scope, reason });
   };
   if (platform === 'win32') {
     for (const key of WIN32_SYSTEM_ENV_KEYS) {
@@ -70,6 +101,40 @@ export const buildDenylist = (sources: IDenylistSources): IDenyEntry[] => {
   add(sources.portableBaseDir, 'subtree', 'PkgSteward portable folder');
   add(sources.sourceCheckoutDir, 'subtree', 'PkgSteward source repository');
   add(sources.dataDir, 'subtree', 'PkgSteward data folder');
+  if (platform === 'win32') {
+    const win32 = pathApi('win32');
+    const hasValidHome = isFullyQualifiedPath(sources.homeDir, 'win32');
+    add(sources.env.APPDATA, 'subtree', 'user AppData Roaming folder');
+    if (hasValidHome) {
+      add(
+        win32.join(sources.homeDir, 'AppData', 'Roaming'),
+        'subtree',
+        'user AppData Roaming folder',
+      );
+    }
+    add(sources.env.LOCALAPPDATA, 'subtree', WIN32_LOCAL_APPDATA_DENY_REASON);
+    if (hasValidHome) {
+      add(
+        win32.join(sources.homeDir, 'AppData', 'Local'),
+        'subtree',
+        WIN32_LOCAL_APPDATA_DENY_REASON,
+      );
+      for (const dir of WIN32_SENSITIVE_PROFILE_DIRS) {
+        add(
+          win32.join(sources.homeDir, dir),
+          'subtree',
+          `sensitive user ${dir} folder`,
+        );
+      }
+      const usersDir = win32.dirname(sources.homeDir);
+      for (const dir of WIN32_SYSTEM_PROFILE_DIRS) {
+        add(win32.join(usersDir, dir), 'subtree', `system user profile ${dir}`);
+      }
+      for (const dir of WIN32_USER_SELF_DIRS) {
+        add(win32.join(sources.homeDir, dir), 'self', `user ${dir} folder`);
+      }
+    }
+  }
   return entries;
 };
 

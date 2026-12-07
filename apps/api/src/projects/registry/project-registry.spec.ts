@@ -1,5 +1,9 @@
 import { execa } from 'execa';
-import { ProjectRegistry } from '@/projects/registry/project-registry';
+import {
+  PROJECT_REGISTRY,
+  ProjectRegistry,
+  REGISTRY_FETCH_TIMEOUT_MS,
+} from '@/projects/registry/project-registry';
 
 jest.mock('execa', () => ({ execa: jest.fn() }));
 
@@ -62,8 +66,11 @@ describe('ProjectRegistry fixed HTTP transport', () => {
       method: 'GET',
       redirect: 'error',
       credentials: 'omit',
-      signal: controller.signal,
     });
+    expect(options?.signal).toBeInstanceOf(AbortSignal);
+    expect(options?.signal?.aborted).toBe(false);
+    controller.abort();
+    expect(options?.signal?.aborted).toBe(true);
     const headers = new Headers(options?.headers);
     expect(headers.get('accept')).toBe('application/vnd.npm.install-v1+json');
     expect(headers.has('authorization')).toBe(false);
@@ -104,8 +111,11 @@ describe('ProjectRegistry fixed HTTP transport', () => {
       redirect: 'error',
       credentials: 'omit',
       body: JSON.stringify({ pkg: ['1.0.0'] }),
-      signal: controller.signal,
     });
+    expect(options?.signal).toBeInstanceOf(AbortSignal);
+    expect(options?.signal?.aborted).toBe(false);
+    controller.abort();
+    expect(options?.signal?.aborted).toBe(true);
     const headers = new Headers(options?.headers);
     expect(headers.get('content-type')).toBe('application/json');
     expect(headers.has('authorization')).toBe(false);
@@ -345,5 +355,85 @@ describe('ProjectRegistry fixed HTTP transport', () => {
     await Promise.all(active);
     expect(await queued).toMatchObject({ name: 'AbortError' });
     expect(fetcher).toHaveBeenCalledTimes(4);
+  });
+
+  it('bounds fetch and body reads with timeoutMs, prioritizes caller abort, and clears timers', async () => {
+    expect(REGISTRY_FETCH_TIMEOUT_MS).toBe(30_000);
+    expect(PROJECT_REGISTRY).toBeDefined();
+
+    const setSpy = jest.spyOn(globalThis, 'setTimeout');
+    const clearSpy = jest.spyOn(globalThis, 'clearTimeout');
+
+    // 1. Fetch hangs past timeout -> REGISTRY_UNAVAILABLE
+    const timedOutRegistry = new ProjectRegistry(fetcher, 20);
+    fetcher.mockImplementationOnce(
+      (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () =>
+              reject(
+                init.signal?.reason instanceof Error
+                  ? init.signal.reason
+                  : new Error('Aborted'),
+              ),
+            { once: true },
+          );
+        }),
+    );
+    await expect(
+      timedOutRegistry.getPackageMetadata('pkg', controller.signal),
+    ).rejects.toMatchObject({
+      code: 'REGISTRY_UNAVAILABLE',
+      stopScheduling: true,
+    });
+    expect(controller.signal.aborted).toBe(false);
+
+    // 2. Body stream hangs past timeout -> cancels stream and rejects REGISTRY_UNAVAILABLE
+    const cancel = jest.fn<Promise<void>, []>().mockResolvedValue(undefined);
+    fetcher.mockResolvedValueOnce(
+      new Response(new ReadableStream<Uint8Array>({ cancel })),
+    );
+    await expect(
+      timedOutRegistry.getPackageMetadata('pkg', controller.signal),
+    ).rejects.toMatchObject({
+      code: 'REGISTRY_UNAVAILABLE',
+      stopScheduling: true,
+    });
+    expect(cancel).toHaveBeenCalledTimes(1);
+
+    // 3. Caller abort wins over timeout and rethrows AbortError
+    const callerController = new AbortController();
+    const slowRegistry = new ProjectRegistry(fetcher, 5_000);
+    fetcher.mockImplementationOnce(
+      (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () =>
+              reject(
+                init.signal?.reason instanceof Error
+                  ? init.signal.reason
+                  : new Error('Aborted'),
+              ),
+            { once: true },
+          );
+        }),
+    );
+    const abortedTask = slowRegistry.getPackageMetadata(
+      'pkg',
+      callerController.signal,
+    );
+    await flush();
+    callerController.abort();
+    await expect(abortedTask).rejects.toMatchObject({ name: 'AbortError' });
+
+    // 4. Every timer created was cleared in finally (no leaked timers)
+    const createdTimers = setSpy.mock.results.map((r) => r.value as unknown);
+    const clearedTimers = new Set<unknown>(clearSpy.mock.calls.map(([t]) => t));
+    expect(createdTimers.length).toBeGreaterThanOrEqual(3);
+    for (const timer of createdTimers) {
+      expect(clearedTimers.has(timer)).toBe(true);
+    }
   });
 });
