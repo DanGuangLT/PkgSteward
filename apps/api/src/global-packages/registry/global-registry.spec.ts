@@ -1,5 +1,8 @@
 import 'reflect-metadata';
-import { GlobalRegistry } from '@/global-packages/registry/global-registry';
+import {
+  GlobalRegistry,
+  REGISTRY_FETCH_TIMEOUT_MS,
+} from '@/global-packages/registry/global-registry';
 import type { IGlobalRegistryRequest } from '@/global-packages/registry/global-registry';
 import { expectGlobalReason } from '@/global-packages/__fixtures__/global-adapters';
 import { ProjectRegistry } from '@/projects/registry/project-registry';
@@ -51,11 +54,11 @@ describe('fixed-origin global registry', () => {
     const fetcher = mockFetch().mockResolvedValue(
       json(manifest({ version: '1.2.3+build.1' })),
     );
-    const signal = new AbortController().signal;
+    const caller = new AbortController();
     const target = await new GlobalRegistry(fetcher).getTarget(
       request(),
       '1.2.3+build.1',
-      signal,
+      caller.signal,
     );
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher).toHaveBeenCalledWith(
@@ -64,9 +67,13 @@ describe('fixed-origin global registry', () => {
         method: 'GET',
         redirect: 'error',
         credentials: 'omit',
-        signal,
       }),
     );
+    const requestSignal = fetcher.mock.calls[0][1]?.signal;
+    expect(requestSignal).toBeInstanceOf(AbortSignal);
+    expect(requestSignal?.aborted).toBe(false);
+    caller.abort();
+    expect(requestSignal?.aborted).toBe(true);
     const headers = new Headers(fetcher.mock.calls[0][1]?.headers);
     expect(headers.has('authorization')).toBe(false);
     expect(headers.has('cookie')).toBe(false);
@@ -612,6 +619,88 @@ describe('registry cancellation and shared request capacity', () => {
     if (result[4].status === 'rejected') {
       const reason: unknown = result[4].reason;
       expect(reason).toEqual(new Error('TEST queued cancelled'));
+    }
+  });
+
+  it('bounds fetch and body reads with timeoutMs, prioritizes caller abort, and clears timers', async () => {
+    expect(REGISTRY_FETCH_TIMEOUT_MS).toBe(30_000);
+    const setSpy = jest.spyOn(globalThis, 'setTimeout');
+    const clearSpy = jest.spyOn(globalThis, 'clearTimeout');
+    try {
+      const abortingFetch: jest.MockedFunction<typeof fetch> = jest.fn(
+        (_url, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener(
+              'abort',
+              () =>
+                reject(
+                  init.signal?.reason instanceof Error
+                    ? init.signal.reason
+                    : new Error('Aborted'),
+                ),
+              { once: true },
+            );
+          }),
+      );
+      const timedOutRegistry = new GlobalRegistry(abortingFetch, 20);
+
+      // 1. getTarget times out during fetch -> REGISTRY_UNAVAILABLE
+      await expectGlobalReason(
+        () =>
+          timedOutRegistry.getTarget(
+            request(),
+            '1.2.3',
+            new AbortController().signal,
+          ),
+        'REGISTRY_UNAVAILABLE',
+      );
+
+      // 2. getTarget times out during readExactBody -> cancels stream and maps to REGISTRY_UNAVAILABLE
+      const cancel = jest.fn<Promise<void>, []>().mockResolvedValue(undefined);
+      const streamFetch = mockFetch().mockResolvedValueOnce(
+        new Response(new ReadableStream({ cancel })),
+      );
+      await expectGlobalReason(
+        () =>
+          new GlobalRegistry(streamFetch, 20).getTarget(
+            request(),
+            '1.2.3',
+            new AbortController().signal,
+          ),
+        'REGISTRY_UNAVAILABLE',
+      );
+      expect(cancel).toHaveBeenCalledTimes(1);
+
+      // 3. getVersions forwards timeoutMs to ProjectRegistry -> REGISTRY_UNAVAILABLE
+      await expectGlobalReason(
+        () =>
+          timedOutRegistry.getVersions(request(), new AbortController().signal),
+        'REGISTRY_UNAVAILABLE',
+      );
+
+      // 4. Caller abort takes precedence over timeout
+      const callerController = new AbortController();
+      const slowRegistry = new GlobalRegistry(abortingFetch, 5_000);
+      const pending = slowRegistry.getTarget(
+        request(),
+        '1.2.3',
+        callerController.signal,
+      );
+      await tick();
+      callerController.abort(new Error('TEST caller abort wins'));
+      await expect(pending).rejects.toThrow('TEST caller abort wins');
+
+      const createdTimers = setSpy.mock.results.map((r) => r.value as unknown);
+      const clearedTimers = new Set<unknown>(
+        clearSpy.mock.calls.map(([t]) => t),
+      );
+      expect(createdTimers.length).toBeGreaterThanOrEqual(4);
+      for (const timer of createdTimers) {
+        expect(clearedTimers.has(timer)).toBe(true);
+      }
+    } finally {
+      setSpy.mockRestore();
+      clearSpy.mockRestore();
     }
   });
 });

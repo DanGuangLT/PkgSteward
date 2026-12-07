@@ -20,6 +20,21 @@ export function windowsSystemRoot(value: string | undefined): string | null {
   return win32.normalize(value);
 }
 
+/** Resolves the canonical Windows PowerShell binary path under SystemRoot. */
+export function resolveWindowsPowerShellPath(
+  systemRoot: string | undefined = process.env.SystemRoot,
+): string | null {
+  const root = windowsSystemRoot(systemRoot);
+  if (!root) return null;
+  return win32.join(
+    root,
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe',
+  );
+}
+
 const creationTime = (value: unknown): string | null => {
   if (typeof value !== 'string' || !value) return null;
   const serialized = /^\/Date\((-?\d+)(?:[+-]\d{4})?\)\/$/.exec(value);
@@ -39,18 +54,13 @@ export class WindowsProcessSnapshot implements IProcessSnapshot {
   async capture(
     timeoutMs = PROCESS_SNAPSHOT_TIMEOUT_MS,
   ): Promise<ProcessSnapshotResult> {
-    const root = windowsSystemRoot(this.systemRoot);
-    if (!root) return { status: 'unknown', reason: 'invalid_system_root' };
+    const powershell = resolveWindowsPowerShellPath(this.systemRoot ?? '');
+    if (!powershell)
+      return { status: 'unknown', reason: 'invalid_system_root' };
     let stdout: string;
     try {
       ({ stdout } = await execa(
-        win32.join(
-          root,
-          'System32',
-          'WindowsPowerShell',
-          'v1.0',
-          'powershell.exe',
-        ),
+        powershell,
         ['-NoProfile', '-NonInteractive', '-Command', PROCESS_SNAPSHOT_SCRIPT],
         {
           timeout:

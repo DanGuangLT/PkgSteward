@@ -3,6 +3,7 @@ export const RECYCLE_BIN = Symbol('RECYCLE_BIN');
 export type RecycleFailureCode =
   | 'RECYCLE_BIN_DISABLED'
   | 'RECYCLE_BIN_TOO_SMALL'
+  | 'RECYCLE_PATH_TOO_LONG'
   | 'RECYCLE_UNAVAILABLE'
   | 'RECYCLE_FAILED';
 

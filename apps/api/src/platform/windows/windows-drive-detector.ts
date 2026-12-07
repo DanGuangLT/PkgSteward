@@ -1,6 +1,7 @@
 import { execa } from 'execa';
 import { InternalServerException } from '@/common/exceptions/app.exception';
 import type { IDriveDetector } from '@/platform/interfaces/drive-detector.interface';
+import { resolveWindowsPowerShellPath } from '@/platform/windows/windows-process-snapshot';
 
 // D9: lệnh hằng — KHÔNG BAO GIỜ ghép input người dùng vào đây.
 export const FIXED_DRIVES_COMMAND =
@@ -17,12 +18,22 @@ export const parseFixedDrives = (stdout: string): string[] => {
 };
 
 export class WindowsDriveDetector implements IDriveDetector {
+  constructor(
+    private readonly systemRoot: string | undefined = process.env.SystemRoot,
+  ) {}
+
   async listFixedDrives(): Promise<string[]> {
+    const powershell = resolveWindowsPowerShellPath(this.systemRoot ?? '');
+    if (!powershell) {
+      throw new InternalServerException(
+        'Failed to detect fixed drives: invalid SystemRoot',
+      );
+    }
     try {
       const { stdout } = await execa(
-        'powershell.exe',
+        powershell,
         ['-NoProfile', '-NonInteractive', '-Command', FIXED_DRIVES_COMMAND],
-        { timeout: DRIVE_DETECT_TIMEOUT_MS },
+        { timeout: DRIVE_DETECT_TIMEOUT_MS, windowsHide: true },
       );
       return parseFixedDrives(stdout);
     } catch (error) {

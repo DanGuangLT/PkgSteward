@@ -479,14 +479,14 @@ describe('walkScan', () => {
               add.mock.calls[index][0] as string,
             ),
         );
-        expect(keySets).toHaveLength(3);
+        expect(keySets).toHaveLength(4);
         const error = new Error('guard failed');
         if (termination === 'abort') f.controller.abort();
         else failure.reject(error);
         const terminal = await pending;
 
         expect(queue).toHaveLength(0);
-        expect(keySets.map((set) => set.size)).toEqual([0, 0, 0]);
+        expect(keySets.map((set) => set.size)).toEqual([0, 0, 0, 0]);
         if (termination === 'abort') {
           expect(terminal.result?.projects).toHaveLength(1);
           expect(terminal.result?.orphanNodeModules).toHaveLength(1);
@@ -707,5 +707,26 @@ describe('walkScan', () => {
     expect(result.projects[0].name).toBe('app');
     expect(result.projects[0].nodeModules.exists).toBe(false);
     expect(result.roots).toEqual([f.root]);
+  });
+
+  it('prevents infinite loops when a non-symlink directory resolves to an already-visited canonical path', async () => {
+    const f = fixture();
+    const sub = f.dir(f.api.join(f.root, 'sub'));
+    const loop = f.dir(f.api.join(sub, 'loop'));
+    f.file(f.api.join(sub, 'package.json'));
+    const realpath = f.fs.realpath.getMockImplementation()!;
+    f.fs.realpath.mockImplementation((p) =>
+      f.key(p) === f.key(loop) ? Promise.resolve(f.root) : realpath(p),
+    );
+    const result = await f.run();
+    expect(result.projects.map((p) => p.path)).toEqual([sub]);
+    expect(result.progress).toEqual({
+      visitedDirs: 2,
+      foundProjects: 1,
+      skippedCount: 0,
+    });
+    expect(
+      f.fs.readdir.mock.calls.filter(([p]) => f.key(p) === f.key(f.root)),
+    ).toHaveLength(1);
   });
 });

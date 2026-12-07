@@ -14,6 +14,7 @@ import {
 } from '@/projects/locks/project-lock-common';
 
 export const PROJECT_REGISTRY = Symbol('PROJECT_REGISTRY');
+export const REGISTRY_FETCH_TIMEOUT_MS = 30_000;
 
 const ORIGIN = 'https://registry.npmjs.org';
 const MIB = 1024 * 1024;
@@ -37,7 +38,10 @@ export class ProjectRegistry implements IProjectRegistry {
   private active = 0;
   private readonly waiting: IWaitingRequest[] = [];
 
-  constructor(private readonly fetcher: typeof fetch = fetch) {}
+  constructor(
+    private readonly fetcher: typeof fetch = fetch,
+    private readonly timeoutMs = REGISTRY_FETCH_TIMEOUT_MS,
+  ) {}
 
   async getPackageMetadata(
     name: string,
@@ -188,17 +192,28 @@ export class ProjectRegistry implements IProjectRegistry {
     metadata: boolean,
   ): Promise<unknown> {
     const release = await this.acquire(signal);
+    const timeoutController = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      timer = setTimeout(
+        () => timeoutController.abort(new Error('Registry request timed out')),
+        this.timeoutMs,
+      );
+      timer.unref?.();
       signal.throwIfAborted();
+      const requestSignal = AbortSignal.any([signal, timeoutController.signal]);
       const response = await this.fetcher(url, {
         ...options,
         redirect: 'error',
         credentials: 'omit',
-        signal,
+        signal: requestSignal,
       });
-      if (signal.aborted || !response.ok) {
+      if (requestSignal.aborted || !response.ok) {
         await response.body?.cancel().catch(() => undefined);
         signal.throwIfAborted();
+        if (timeoutController.signal.aborted) {
+          throw new RegistryFailure('REGISTRY_UNAVAILABLE', true);
+        }
         if (response.status === 401 || response.status === 403) {
           throw new RegistryFailure('REGISTRY_AUTH_REQUIRED', true);
         }
@@ -210,12 +225,16 @@ export class ProjectRegistry implements IProjectRegistry {
         }
         throw new RegistryFailure('REGISTRY_UNAVAILABLE', true);
       }
-      return await this.readBody(response, maximum, signal);
+      return await this.readBody(response, maximum, requestSignal);
     } catch (error) {
       signal.throwIfAborted();
+      if (timeoutController.signal.aborted) {
+        throw new RegistryFailure('REGISTRY_UNAVAILABLE', true);
+      }
       if (error instanceof RegistryFailure) throw error;
       throw new RegistryFailure('REGISTRY_UNAVAILABLE', true);
     } finally {
+      if (timer !== undefined) clearTimeout(timer);
       // Cancellation never frees a permit while its real fetch/body is pending.
       release();
     }
