@@ -136,6 +136,11 @@ export class FileOpsService implements IFileOpsService {
       });
     }
 
+    if (this.previews.isExpired(previewId)) {
+      throw new AppException(409, 'Preview has expired', 'CONFLICT', {
+        reason: 'PREVIEW_EXPIRED',
+      });
+    }
     const preview = this.getPreview(previewId);
     if (preview.status !== 'completed' && preview.status !== 'cancelled') {
       throw new AppException(
@@ -174,7 +179,8 @@ export class FileOpsService implements IFileOpsService {
     const token =
       this.scanner.hasRunningScan() ||
       this.diskUsage.hasRunningMeasurement() ||
-      this.previews.hasRunningPreview()
+      this.previews.hasRunningPreview() ||
+      Boolean(this.projects?.hasRunningAnalysis?.())
         ? null
         : this.gate.tryEnter();
     if (token === null) {
@@ -280,6 +286,11 @@ export class FileOpsService implements IFileOpsService {
   }
 
   cancelPreview(previewId: string): IFileOpsPreview {
+    if (this.previews.isExpired(previewId)) {
+      throw new AppException(409, 'Preview has expired', 'CONFLICT', {
+        reason: 'PREVIEW_EXPIRED',
+      });
+    }
     const preview = this.getPreview(previewId);
     if (
       preview.status === 'running' &&
@@ -291,6 +302,11 @@ export class FileOpsService implements IFileOpsService {
   }
 
   summarizePreview(previewId: string, paths: string[]): IPreviewSummary {
+    if (this.previews.isExpired(previewId)) {
+      throw new AppException(409, 'Preview has expired', 'CONFLICT', {
+        reason: 'PREVIEW_EXPIRED',
+      });
+    }
     const preview = this.getPreview(previewId);
     if (preview.status !== 'completed' && preview.status !== 'cancelled') {
       throw new AppException(
@@ -496,6 +512,10 @@ export class FileOpsService implements IFileOpsService {
       });
     const minSizeBytes =
       request.source === 'cleanup' ? request.input.minSizeBytes : undefined;
+    const isProtected =
+      queue.length > 0
+        ? await this.pathGuard.createProtectedTreeMatcher?.()
+        : undefined;
     let nextIndex = 0;
     const worker = async (): Promise<void> => {
       while (this.isRunning(record)) {
@@ -507,6 +527,7 @@ export class FileOpsService implements IFileOpsService {
           fs: this.diskFs,
           platform: this.platform,
           signal: deps.signal,
+          ...(isProtected ? { isProtected } : {}),
         });
         // Cancellation/failure may have returned a terminal response during this await.
         if (!this.isRunning(record)) return;

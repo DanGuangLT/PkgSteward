@@ -21,10 +21,19 @@ jest.mock('node:fs/promises', () => {
     lstat: jest.fn(actual.lstat),
     mkdir: jest.fn(actual.mkdir),
     realpath: jest.fn(actual.realpath),
+    rename: jest.fn(actual.rename),
     rm: jest.fn(actual.rm),
   };
 });
-import { ValidationException } from '@/common/exceptions/app.exception';
+import { readFileSync } from 'node:fs';
+import {
+  ConflictException,
+  ValidationException,
+} from '@/common/exceptions/app.exception';
+import type { DiskUsageService } from '@/disk-usage/disk-usage.service';
+import type { FileOpsService } from '@/file-ops/file-ops.service';
+import type { ProjectsService } from '@/projects/projects.service';
+import type { ScannerService } from '@/scanner/scanner.service';
 import type { PathPlatform } from '@/common/utils/path.util';
 import type { AppPathsService } from '@/core/app-paths/app-paths.service';
 import type { AuditLogService } from '@/core/audit-log/audit-log.service';
@@ -738,5 +747,202 @@ describe('PluginInstallerService', () => {
       resolvePluginsDirSpy.mockRestore();
       discoverSpy.mockRestore();
     }
+  });
+
+  it('blocks executeInstall and executeUninstall before gate.tryEnter when any reader is active', async () => {
+    const zip = makeSimpleZip([
+      {
+        name: 'reader-plugin/package.json',
+        content: Buffer.from(
+          JSON.stringify({ name: 'reader-plugin', version: '1.0.0' }),
+        ),
+      },
+    ]);
+    const scanner = { hasRunningScan: jest.fn(() => false) };
+    const diskUsage = { hasRunningMeasurement: jest.fn(() => false) };
+    const fileOps = { hasRunningPreview: jest.fn(() => false) };
+    const projects = { hasRunningAnalysis: jest.fn(() => false) };
+    const gate = new MutationGateService();
+    const tryEnterSpy = jest.spyOn(gate, 'tryEnter');
+    const pathGuard = {
+      isInsideProtectedTree: jest.fn(() => Promise.resolve(false)),
+      findDenyReason: jest.fn(() => Promise.resolve(null)),
+    } as unknown as PathGuardService;
+    const guardedInstaller = new PluginInstallerService(
+      registry,
+      pathGuard,
+      auditLog as unknown as AuditLogService,
+      gate,
+      scanner as unknown as ScannerService,
+      diskUsage as unknown as DiskUsageService,
+      fileOps as unknown as FileOpsService,
+      projects as unknown as ProjectsService,
+    );
+
+    const installPreview = await guardedInstaller.previewInstallFromFile(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      'reader-plugin.zip',
+      zip,
+    );
+
+    for (const readerMock of [
+      scanner.hasRunningScan,
+      diskUsage.hasRunningMeasurement,
+      fileOps.hasRunningPreview,
+      projects.hasRunningAnalysis,
+    ]) {
+      readerMock.mockReturnValueOnce(true);
+      await expect(
+        guardedInstaller.executeInstall(
+          { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+          { previewId: installPreview.previewId, confirm: true },
+          () => Promise.resolve(),
+        ),
+      ).rejects.toThrow(ConflictException);
+      expect(tryEnterSpy).not.toHaveBeenCalled();
+    }
+
+    await guardedInstaller.executeInstall(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      { previewId: installPreview.previewId, confirm: true },
+      () => Promise.resolve(),
+    );
+    const uninstallPreview = await guardedInstaller.previewUninstall(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      'reader-plugin',
+    );
+    tryEnterSpy.mockClear();
+
+    for (const readerMock of [
+      scanner.hasRunningScan,
+      diskUsage.hasRunningMeasurement,
+      fileOps.hasRunningPreview,
+      projects.hasRunningAnalysis,
+    ]) {
+      readerMock.mockReturnValueOnce(true);
+      await expect(
+        guardedInstaller.executeUninstall(
+          { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+          { previewId: uninstallPreview.previewId, confirm: true },
+          () => Promise.resolve(),
+        ),
+      ).rejects.toThrow(ConflictException);
+      expect(tryEnterSpy).not.toHaveBeenCalled();
+    }
+  });
+
+  it('uses 2-phase backup-and-swap on upgrade, restores backup on failure, and hides dot directories from discovery', async () => {
+    const v1Zip = makeSimpleZip([
+      {
+        name: 'swap-plugin/package.json',
+        content: Buffer.from(
+          JSON.stringify({ name: 'swap-plugin', version: '1.0.0' }),
+        ),
+      },
+    ]);
+    const p1 = await installer.previewInstallFromFile(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      'swap-plugin-1.zip',
+      v1Zip,
+    );
+    await installer.executeInstall(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      { previewId: p1.previewId, confirm: true },
+      () => Promise.resolve(),
+    );
+
+    // Hidden .staging-* / .backup-* dirs must not surface as invalid manifests.
+    mkdirSync(join(pluginsDir, '.staging-orphan'), { recursive: true });
+    mkdirSync(join(pluginsDir, '.backup-orphan'), { recursive: true });
+    const catalog = await registry.discover({
+      ...DEFAULT_PLUGINS_SETTINGS,
+      trustedRegistries: [],
+    });
+    expect(catalog.invalid).toEqual([]);
+
+    // Failure in onAfterInstall restores v1 from .backup-* and logs failed audit.
+    const v2Zip = makeSimpleZip([
+      {
+        name: 'swap-plugin/package.json',
+        content: Buffer.from(
+          JSON.stringify({ name: 'swap-plugin', version: '2.0.0' }),
+        ),
+      },
+    ]);
+    const p2Fail = await installer.previewInstallFromFile(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      'swap-plugin-2.zip',
+      v2Zip,
+    );
+    auditLog.append.mockClear();
+    await expect(
+      installer.executeInstall(
+        { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+        { previewId: p2Fail.previewId, confirm: true },
+        () => Promise.reject(new Error('settings write failed')),
+      ),
+    ).rejects.toThrow('settings write failed');
+    const restoredPkg = JSON.parse(
+      readFileSync(join(pluginsDir, 'swap-plugin', 'package.json'), 'utf8'),
+    ) as { version: string };
+    expect(restoredPkg.version).toBe('1.0.0');
+    expect(auditLog.append).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        operation: 'plugins.install',
+        phase: 'result',
+        result: 'failed',
+      }),
+    );
+
+    // Failure during second rename (staging -> target) also restores backup cleanly.
+    const p2RenameFail = await installer.previewInstallFromFile(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      'swap-plugin-2.zip',
+      v2Zip,
+    );
+    const actual =
+      jest.requireActual<typeof import('node:fs/promises')>('node:fs/promises');
+    const renameMock = fsPromises.rename as jest.MockedFunction<
+      typeof fsPromises.rename
+    >;
+    let renameCall = 0;
+    renameMock.mockImplementation((from, to) => {
+      renameCall += 1;
+      if (renameCall === 2) {
+        return Promise.reject(new Error('swap rename failed'));
+      }
+      return actual.rename(from, to);
+    });
+    try {
+      await expect(
+        installer.executeInstall(
+          { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+          { previewId: p2RenameFail.previewId, confirm: true },
+          () => Promise.resolve(),
+        ),
+      ).rejects.toThrow('swap rename failed');
+    } finally {
+      renameMock.mockImplementation(actual.rename);
+    }
+    const stillV1 = JSON.parse(
+      readFileSync(join(pluginsDir, 'swap-plugin', 'package.json'), 'utf8'),
+    ) as { version: string };
+    expect(stillV1.version).toBe('1.0.0');
+
+    // Successful upgrade swaps to v2 and removes backup directory.
+    const p2Ok = await installer.previewInstallFromFile(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      'swap-plugin-2.zip',
+      v2Zip,
+    );
+    await installer.executeInstall(
+      { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+      { previewId: p2Ok.previewId, confirm: true },
+      () => Promise.resolve(),
+    );
+    const upgradedPkg = JSON.parse(
+      readFileSync(join(pluginsDir, 'swap-plugin', 'package.json'), 'utf8'),
+    ) as { version: string };
+    expect(upgradedPkg.version).toBe('2.0.0');
   });
 });

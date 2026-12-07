@@ -9,6 +9,12 @@ import type {
 } from '@/file-ops/interfaces/file-ops.types';
 
 export const PREVIEW_TERMINAL_LIMIT = 16;
+export const PREVIEW_TTL_MS = 10 * 60 * 1000;
+
+export interface IPreviewStoreOptions {
+  now?: () => number;
+  ttlMs?: number;
+}
 
 /** Server-only facts retained for execute preflight; never part of the API. */
 export interface IPreviewFacts {
@@ -21,8 +27,20 @@ export interface IPreviewRecord extends IPreviewFacts {
   controller: AbortController;
 }
 
+interface IStoredPreviewRecord extends IPreviewRecord {
+  createdAtMs: number;
+  expiresAtMs: number;
+}
+
 export class PreviewStore {
-  private readonly records = new Map<string, IPreviewRecord>();
+  private readonly records = new Map<string, IStoredPreviewRecord>();
+  private readonly now: () => number;
+  private readonly ttlMs: number;
+
+  constructor(options: IPreviewStoreOptions = {}) {
+    this.now = options.now ?? Date.now;
+    this.ttlMs = options.ttlMs ?? PREVIEW_TTL_MS;
+  }
 
   create(record: IPreviewRecord): void {
     const { preview } = record;
@@ -36,11 +54,14 @@ export class PreviewStore {
         'CONFLICT',
       );
     }
+    const createdAtMs = this.now();
     this.records.set(preview.previewId, {
       preview: structuredClone(preview),
       identities: structuredClone(record.identities),
       measurements: structuredClone(record.measurements),
       controller: record.controller,
+      createdAtMs,
+      expiresAtMs: createdAtMs + this.ttlMs,
     });
     this.trimTerminals();
   }
@@ -51,19 +72,24 @@ export class PreviewStore {
     );
   }
 
+  isExpired(previewId: string): boolean {
+    const record = this.records.get(previewId);
+    return record ? this.isRecordExpired(record) : false;
+  }
+
   get(previewId: string): IFileOpsPreview | undefined {
     const record = this.records.get(previewId);
-    return record ? structuredClone(record.preview) : undefined;
+    if (!record || this.isRecordExpired(record)) return undefined;
+    return structuredClone(record.preview);
   }
 
   getFacts(previewId: string): IPreviewFacts | undefined {
     const record = this.records.get(previewId);
-    return record
-      ? structuredClone({
-          identities: record.identities,
-          measurements: record.measurements,
-        })
-      : undefined;
+    if (!record || this.isRecordExpired(record)) return undefined;
+    return structuredClone({
+      identities: record.identities,
+      measurements: record.measurements,
+    });
   }
 
   update(
@@ -80,6 +106,9 @@ export class PreviewStore {
       );
     }
     record.preview = structuredClone(preview);
+    if (preview.status !== 'running') {
+      record.expiresAtMs = this.now() + this.ttlMs;
+    }
     if (facts) {
       record.identities = structuredClone(facts.identities);
       record.measurements = structuredClone(facts.measurements);
@@ -95,6 +124,7 @@ export class PreviewStore {
     const record = this.records.get(previewId);
     if (
       !record ||
+      this.isRecordExpired(record) ||
       record.preview.status === 'running' ||
       record.preview.operationId !== null
     ) {
@@ -107,7 +137,24 @@ export class PreviewStore {
     record.preview.operationId = operationId;
   }
 
+  private isRecordExpired(
+    record: IStoredPreviewRecord,
+    nowMs = this.now(),
+  ): boolean {
+    return (
+      record.preview.status !== 'running' &&
+      record.preview.operationId === null &&
+      nowMs > record.expiresAtMs
+    );
+  }
+
   private trimTerminals(): void {
+    const nowMs = this.now();
+    for (const [id, record] of this.records) {
+      if (this.isRecordExpired(record, nowMs)) {
+        this.records.delete(id);
+      }
+    }
     const terminals = [...this.records.values()]
       .filter(({ preview }) => preview.status !== 'running')
       .sort(

@@ -235,6 +235,7 @@ export class GlobalPackagesService
     // backend 4.0: wrong consent fails the request itself (400), before the gate; rechecked after refresh.
     validateGlobalConfirmation(record.preview, request);
     this.assertWindows();
+    if (this.runtime.hasActiveReaders?.()) throw this.running();
     const token = this.runtime.gate.tryEnter();
     if (token === null) throw this.running();
     let active: IActiveGlobal;

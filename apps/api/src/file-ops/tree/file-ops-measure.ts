@@ -1,5 +1,9 @@
 import type { BigIntStats } from 'node:fs';
-import { pathApi, type PathPlatform } from '@/common/utils/path.util';
+import {
+  pathApi,
+  toComparable,
+  type PathPlatform,
+} from '@/common/utils/path.util';
 import {
   DISK_IDENTITY_LIMIT,
   fileIdentity,
@@ -32,10 +36,17 @@ export type MeasureResult =
 
 export async function measureTarget(
   targetPath: string,
-  deps: { fs: IDiskFs; platform: PathPlatform; signal: AbortSignal },
+  deps: {
+    fs: IDiskFs;
+    platform: PathPlatform;
+    signal: AbortSignal;
+    isProtected?: (absolutePath: string) => boolean;
+  },
 ): Promise<MeasureResult> {
-  const { fs, platform, signal } = deps;
+  const { fs, platform, signal, isProtected } = deps;
   if (signal.aborted) return { status: 'cancelled' };
+  if (isProtected?.(targetPath))
+    return { status: 'failed', reason: 'read_error' };
   const api = pathApi(platform);
   const maxSafe = BigInt(Number.MAX_SAFE_INTEGER);
   let apparentBytes = 0n;
@@ -90,15 +101,26 @@ export async function measureTarget(
       const reason = addFile(root);
       if (reason) return { status: 'failed', reason };
     } else if (root.isDirectory()) {
+      const visitedDirectories = new Set<string>();
       const directories = [targetPath];
       while (directories.length > 0) {
         signal.throwIfAborted();
         const directory = directories.pop()!;
+        const directoryKey = toComparable(directory, platform);
+        if (visitedDirectories.has(directoryKey)) continue;
+        visitedDirectories.add(directoryKey);
+        if (isProtected?.(directory)) {
+          if (directory === targetPath) {
+            return { status: 'failed', reason: 'read_error' };
+          }
+          continue;
+        }
         try {
           for await (const entry of fs.entries(directory, signal)) {
             signal.throwIfAborted();
             if (entry.isSymbolicLink()) continue;
             const child = api.join(directory, entry.name);
+            if (isProtected?.(child)) continue;
             if (entry.isDirectory()) {
               directories.push(child);
               continue;

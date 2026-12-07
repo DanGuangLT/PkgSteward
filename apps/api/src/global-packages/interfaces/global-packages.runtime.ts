@@ -267,6 +267,7 @@ export interface IGlobalServiceRuntime extends IGlobalRuntime {
     leave(token: symbol): void;
   };
   audit: IGlobalAuditSink;
+  hasActiveReaders?(): boolean;
   // Must retry stop/verification of retained probe identities, never launch another probe.
   verifyProbeTermination?(): Promise<boolean>;
 }

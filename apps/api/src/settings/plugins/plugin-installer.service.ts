@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { lookup as nodeDnsLookup } from 'node:dns/promises';
 import * as http from 'node:http';
@@ -32,6 +32,10 @@ import {
 import { AuditLogService } from '@/core/audit-log/audit-log.service';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
+import { DiskUsageService } from '@/disk-usage/disk-usage.service';
+import { FileOpsService } from '@/file-ops/file-ops.service';
+import { ProjectsService } from '@/projects/projects.service';
+import { ScannerService } from '@/scanner/scanner.service';
 import type {
   IPluginInstallPreviewResponse,
   IPluginUninstallPreviewResponse,
@@ -332,7 +336,24 @@ export class PluginInstallerService {
     private readonly pathGuard: PathGuardService,
     private readonly auditLog: AuditLogService,
     private readonly gate: MutationGateService,
+    @Optional() private readonly scanner?: ScannerService,
+    @Optional() private readonly diskUsage?: DiskUsageService,
+    @Optional() private readonly fileOps?: FileOpsService,
+    @Optional() private readonly projects?: ProjectsService,
   ) {}
+
+  private assertNoActiveReaders(): void {
+    if (
+      this.scanner?.hasRunningScan() ||
+      this.diskUsage?.hasRunningMeasurement() ||
+      this.fileOps?.hasRunningPreview() ||
+      this.projects?.hasRunningAnalysis()
+    ) {
+      throw new ConflictException(
+        'Cannot modify plugins while a scan, disk measurement, file preview, or project analysis is running',
+      );
+    }
+  }
 
   setNetworkAdaptersForTest(adapters: { lookup?: DnsLookupFn }): void {
     if (adapters.lookup) this.lookupImpl = adapters.lookup;
@@ -437,6 +458,7 @@ export class PluginInstallerService {
     const preview = this.getValidPreview(input.previewId, 'install');
     this.assertHighRiskAck(preview.risk, input.acknowledgedRisks);
     this.assertCanModifyPlugins(pluginsSettings);
+    this.assertNoActiveReaders();
 
     const token = this.gate.tryEnter();
     if (!token) {
@@ -470,6 +492,9 @@ export class PluginInstallerService {
       const pluginsDir = await this.resolveSafePluginsRoot(pluginsSettings);
       const targetDir = join(pluginsDir, preview.manifest.id);
       const stagingDir = join(pluginsDir, `.staging-${randomUUID()}`);
+      const backupDir = join(pluginsDir, `.backup-${randomUUID()}`);
+      let hasBackup = false;
+      let movedToTarget = false;
 
       try {
         await mkdir(stagingDir, { recursive: true });
@@ -494,13 +519,37 @@ export class PluginInstallerService {
           'utf8',
         );
 
-        await rm(targetDir, { recursive: true, force: true });
+        try {
+          const existingStat = await lstat(targetDir);
+          if (existingStat.isSymbolicLink() || !existingStat.isDirectory()) {
+            throw new ValidationException(
+              'Existing plugin target must be a non-symlink directory',
+            );
+          }
+          await rename(targetDir, backupDir);
+          hasBackup = true;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            throw error;
+          }
+        }
+
         await rename(stagingDir, targetDir);
+        movedToTarget = true;
 
         await onAfterInstall(
           preview.manifest,
           preview.manifest.id === DEFAULT_WALLPAPER_PLUGIN_ID,
         );
+
+        if (hasBackup) {
+          await rm(backupDir, { recursive: true, force: true }).catch((e) =>
+            this.logger.warn(
+              `Failed to remove backup plugin directory ${backupDir}`,
+              e,
+            ),
+          );
+        }
 
         await this.auditLog.append({
           operation: 'plugins.install',
@@ -516,6 +565,14 @@ export class PluginInstallerService {
           errorCode: null,
         });
       } catch (error) {
+        if (movedToTarget) {
+          await rm(targetDir, { recursive: true, force: true }).catch(
+            () => undefined,
+          );
+        }
+        if (hasBackup) {
+          await rename(backupDir, targetDir).catch(() => undefined);
+        }
         await rm(stagingDir, { recursive: true, force: true }).catch(
           () => undefined,
         );
@@ -615,6 +672,7 @@ export class PluginInstallerService {
       );
     }
     const preview = this.getValidPreview(input.previewId, 'uninstall');
+    this.assertNoActiveReaders();
     const token = this.gate.tryEnter();
     if (!token) {
       throw new ConflictException(

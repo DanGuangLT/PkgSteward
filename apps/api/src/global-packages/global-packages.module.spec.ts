@@ -104,7 +104,7 @@ describe('GlobalPackagesModule runtime bindings', () => {
     expect(b.launchProcess).not.toHaveBeenCalled();
   });
 
-  it('imports infrastructure without NpmRunnerModule or reader modules', () => {
+  it('imports reader modules without NpmRunnerModule and forwards hasActiveReaders', () => {
     const imports = (Reflect.getMetadata('imports', GlobalPackagesModule) ??
       []) as { name?: string }[];
     const names = imports.map((entry) => entry.name);
@@ -113,12 +113,21 @@ describe('GlobalPackagesModule runtime bindings', () => {
         'PlatformModule',
         'MutationGateModule',
         'ScannerModule',
+        'DiskUsageModule',
+        'FileOpsModule',
+        'ProjectsModule',
       ]),
     );
     expect(names).not.toEqual(expect.arrayContaining(['NpmRunnerModule']));
-    expect(names).not.toEqual(expect.arrayContaining(['ProjectsModule']));
-    expect(names).not.toEqual(expect.arrayContaining(['DiskUsageModule']));
-    expect(names).not.toEqual(expect.arrayContaining(['FileOpsModule']));
+
+    const b = bindings();
+    const hasActiveReaders = jest.fn(() => true);
+    const runtime = createGlobalPackagesRuntime({
+      ...b.input,
+      hasActiveReaders,
+    });
+    expect(runtime.hasActiveReaders?.()).toBe(true);
+    expect(hasActiveReaders).toHaveBeenCalledTimes(1);
   });
 
   it('snapshots environment once and binds paths, fetch, clock, UUID, gate and audit', async () => {

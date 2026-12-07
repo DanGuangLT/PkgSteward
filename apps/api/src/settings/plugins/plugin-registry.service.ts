@@ -188,7 +188,7 @@ export class PluginRegistryService {
     const discovered: IDiscoveredPlugin[] = [];
     const invalid: IInvalidPluginManifest[] = [];
     const subdirs = dirEntries
-      .filter((entry) => entry.isDirectory())
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
       .sort((a, b) => a.name.localeCompare(b.name))
       .slice(0, MAX_DISCOVERED_PLUGINS);
 

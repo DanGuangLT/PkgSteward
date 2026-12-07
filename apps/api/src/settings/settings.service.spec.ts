@@ -494,4 +494,105 @@ describe('SettingsService', () => {
       nowSpy.mockRestore();
     }
   });
+
+  it('enforces MutationGate, reader exclusion, and intent+result audit logs on updatePreferences, restoreDefaultPlugins, and uploadWallpaperMedia', async () => {
+    const f = createFixture();
+    const validPng = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
+
+    // 1. Busy MutationGate blocks all three with 409 CONFLICT
+    const token = f.gate.tryEnter()!;
+    await expect(
+      f.service.updatePreferences({ appearance: { fontScale: 105 } }),
+    ).rejects.toThrow(ConflictException);
+    await expect(f.service.restoreDefaultPlugins()).rejects.toThrow(
+      ConflictException,
+    );
+    await expect(
+      f.service.uploadWallpaperMedia('bg.png', validPng),
+    ).rejects.toThrow(ConflictException);
+    f.gate.leave(token);
+
+    // 2. Active readers block all three and always release the gate
+    for (const reader of [
+      f.scanner.hasRunningScan,
+      f.diskUsage.hasRunningMeasurement,
+      f.fileOps.hasRunningPreview,
+      f.projects.hasRunningAnalysis,
+    ]) {
+      reader.mockReturnValueOnce(true);
+      await expect(
+        f.service.updatePreferences({ appearance: { fontScale: 105 } }),
+      ).rejects.toThrow(ConflictException);
+      expect(f.gate.isBusy()).toBe(false);
+
+      reader.mockReturnValueOnce(true);
+      await expect(f.service.restoreDefaultPlugins()).rejects.toThrow(
+        ConflictException,
+      );
+      expect(f.gate.isBusy()).toBe(false);
+
+      reader.mockReturnValueOnce(true);
+      await expect(
+        f.service.uploadWallpaperMedia('bg.png', validPng),
+      ).rejects.toThrow(ConflictException);
+      expect(f.gate.isBusy()).toBe(false);
+    }
+
+    // 3. Success paths emit intent + completed result audit records
+    f.auditLog.append.mockClear();
+    await f.service.updatePreferences({ appearance: { fontScale: 105 } });
+    expect(f.auditLog.append).toHaveBeenCalledTimes(2);
+    expect(f.auditLog.append.mock.calls[0][0]).toMatchObject({
+      operation: 'settings.preferences',
+      phase: 'intent',
+      targets: ['appearance'],
+    });
+    expect(f.auditLog.append.mock.calls[1][0]).toMatchObject({
+      operation: 'settings.preferences',
+      phase: 'result',
+      result: 'completed',
+    });
+
+    f.auditLog.append.mockClear();
+    await f.service.restoreDefaultPlugins();
+    expect(f.auditLog.append).toHaveBeenCalledTimes(2);
+    expect(f.auditLog.append.mock.calls[0][0]).toMatchObject({
+      operation: 'plugins.restore-defaults',
+      phase: 'intent',
+    });
+    expect(f.auditLog.append.mock.calls[1][0]).toMatchObject({
+      operation: 'plugins.restore-defaults',
+      phase: 'result',
+      result: 'completed',
+    });
+
+    f.auditLog.append.mockClear();
+    await f.service.uploadWallpaperMedia('bg.png', validPng);
+    expect(f.auditLog.append).toHaveBeenCalledTimes(2);
+    expect(f.auditLog.append.mock.calls[0][0]).toMatchObject({
+      operation: 'plugins.wallpaper-media',
+      phase: 'intent',
+    });
+    expect(f.auditLog.append.mock.calls[1][0]).toMatchObject({
+      operation: 'plugins.wallpaper-media',
+      phase: 'result',
+      result: 'completed',
+    });
+
+    // 4. Failure inside uploadWallpaperMedia records failed result and releases gate
+    f.auditLog.append.mockClear();
+    await expect(
+      f.service.uploadWallpaperMedia('spoof.png', Buffer.from('not-a-png')),
+    ).rejects.toThrow(ValidationException);
+    expect(f.gate.isBusy()).toBe(false);
+    expect(f.auditLog.append).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        operation: 'plugins.wallpaper-media',
+        phase: 'result',
+        result: 'failed',
+      }),
+    );
+  });
 });
