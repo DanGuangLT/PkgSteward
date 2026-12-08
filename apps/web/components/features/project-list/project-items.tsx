@@ -22,6 +22,7 @@ import { useNavigationContinuity } from "@/hooks/use-navigation-continuity"
 import { diskRowBarWidthPercent } from "@/lib/disk-usage/disk-usage-metrics"
 import { projectDisplayName } from "@/lib/projects/project-list"
 import { projectDetailHref } from "@/lib/projects/project-detail-list"
+import { safeFormatDateTime, safeFormatRelativeTime } from "@/lib/ui/format-date-safe"
 import { appendReturnContext } from "@/lib/ui/navigation-targets"
 
 interface ProjectItemsProps {
@@ -79,7 +80,7 @@ function ProjectNodeModules({ project, maxBytes }: { project: ScannedProject; ma
         <p className="text-caption text-muted-foreground [overflow-wrap:anywhere]">
           {t("nodeModules.measuredAt")}{" "}
           <time dateTime={sizeMeasuredAt}>
-            {format.dateTime(new Date(sizeMeasuredAt), { dateStyle: "medium", timeStyle: "short" })}
+            {safeFormatDateTime(format, sizeMeasuredAt, { dateStyle: "medium", timeStyle: "short" })}
           </time>
         </p>
       ) : null}
@@ -111,7 +112,7 @@ function ProjectActions({ project, returnTo, originId }: {
 
 function ProjectActivity({ date, referenceTime }: { date: string; referenceTime: string }) {
   const format = useFormatter()
-  return <time dateTime={date}>{format.relativeTime(new Date(date), new Date(referenceTime))}</time>
+  return <time dateTime={date}>{safeFormatRelativeTime(format, date, referenceTime)}</time>
 }
 
 export function ProjectItems({ projects, referenceTime, maxNodeModulesBytes = 0 }: ProjectItemsProps) {

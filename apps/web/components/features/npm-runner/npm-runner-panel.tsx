@@ -17,6 +17,7 @@ import type { ConsoleShell } from "@/lib/api/types"
 import { runnerDisplay } from "@/lib/npm-runner/runner-display"
 import { isRunActive, normalizeConsoleShell, runnerFollowHref, type RunnerSelection } from "@/lib/npm-runner/runner-policy"
 import { appendReturnContext, makeViewStateKey, runnerShellCodec } from "@/lib/ui/navigation-targets"
+import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 import { revealRegion } from "@/lib/ui/reveal-region"
 import type messages from "@/messages/vi.json"
 
@@ -71,6 +72,13 @@ export function NpmRunnerPanel({ controller, contextError }: {
     const key = `errors.${code}` as `errors.${keyof typeof messages.npmRunner.errors}`
     return t(t.has(key) ? key : "errors.UNKNOWN")
   }
+  const statusKey = `status.${display.status}` as `status.${keyof typeof messages.npmRunner.status}`
+  const statusLabel = t(t.has(statusKey) ? statusKey : "outcome.unknown")
+  const jobPhaseKey = job ? (`phases.${job.phase}` as `phases.${keyof typeof messages.npmRunner.phases}`) : null
+  const jobActionKey = job ? (`actions.${job.action}` as `actions.${keyof typeof messages.npmRunner.actions}`) : null
+  const jobStopReasonKey = job?.stopReason
+    ? (`stopReasons.${job.stopReason}` as `stopReasons.${keyof typeof messages.npmRunner.stopReasons}`)
+    : null
 
   return <section className="min-w-0 space-y-4 rounded-md border border-border bg-card p-4 text-card-foreground md:p-6" aria-label={t("title")}>
     <h2 className="text-heading-lg">{t("title")}</h2>
@@ -101,11 +109,11 @@ export function NpmRunnerPanel({ controller, contextError }: {
     </NpmRunnerForm>
     <div ref={statusRef} tabIndex={-1} className="flex scroll-mt-24 flex-wrap items-center gap-3 rounded-sm focus-ring">
       <Badge variant={display.status === "success" ? "success" : "secondary"} className="h-auto min-h-6 max-w-full whitespace-normal">
-        <Icon aria-hidden="true" />{t(`status.${display.status}`)}
+        <Icon aria-hidden="true" />{statusLabel}
       </Badge>
-      {job ? <span className="text-body-sm">{t(`phases.${job.phase}`)}</span> : null}
+      {job && jobPhaseKey ? <span className="text-body-sm">{t.has(jobPhaseKey) ? t(jobPhaseKey) : t("outcome.unknown")}</span> : null}
     </div>
-    <p aria-live="polite" aria-atomic="true" className="sr-only">{t(`status.${display.status}`)}</p>
+    <p aria-live="polite" aria-atomic="true" className="sr-only">{statusLabel}</p>
     <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
       {display.canCancel ? (
         <DisabledTooltip reason={cancelDisabledReason}>
@@ -133,15 +141,15 @@ export function NpmRunnerPanel({ controller, contextError }: {
     </div> : null}
     {job ? <div className="min-w-0 space-y-3 text-body-sm [overflow-wrap:anywhere]">
       <p className="font-mono">{job.path}</p>
-      <p>{t(`actions.${job.action}`)}{job.package ? <>: <span>{job.package}</span></> : null}{job.script ? <>: <span className="font-mono">{job.script}</span></> : null}</p>
+      <p>{jobActionKey && t.has(jobActionKey) ? t(jobActionKey) : job.action}{job.package ? <>: <span>{job.package}</span></> : null}{job.script ? <>: <span className="font-mono">{job.script}</span></> : null}</p>
       <dl className="grid gap-3 sm:grid-cols-2">
         <div><dt className="text-muted-foreground">{t("outcome.exitCode")}</dt><dd>{job.exitCode === null ? t("outcome.unknown") : format.number(job.exitCode)}</dd></div>
         <div><dt className="text-muted-foreground">{t("outcome.signal")}</dt><dd className="font-mono">{job.signal ?? t("outcome.none")}</dd></div>
-        <div><dt className="text-muted-foreground">{t("outcome.stopReason")}</dt><dd>{job.stopReason ? t(`stopReasons.${job.stopReason}`) : t("outcome.none")}</dd></div>
+        <div><dt className="text-muted-foreground">{t("outcome.stopReason")}</dt><dd>{jobStopReasonKey ? (t.has(jobStopReasonKey) ? t(jobStopReasonKey) : t("outcome.unknown")) : t("outcome.none")}</dd></div>
         <div><dt className="text-muted-foreground">{t("outcome.failureCode")}</dt><dd className="font-mono">{job.failureCode ?? t("outcome.none")}</dd></div>
       </dl>
-      <p>{t("outcome.startedAt")} <time dateTime={job.startedAt}>{format.dateTime(new Date(job.startedAt), { dateStyle: "medium", timeStyle: "short" })}</time></p>
-      {job.finishedAt ? <p>{t("outcome.finishedAt")} <time dateTime={job.finishedAt}>{format.dateTime(new Date(job.finishedAt), { dateStyle: "medium", timeStyle: "short" })}</time></p> : null}
+      <p>{t("outcome.startedAt")} <time dateTime={job.startedAt}>{safeFormatDateTime(format, job.startedAt, { dateStyle: "medium", timeStyle: "short" })}</time></p>
+      {job.finishedAt ? <p>{t("outcome.finishedAt")} <time dateTime={job.finishedAt}>{safeFormatDateTime(format, job.finishedAt, { dateStyle: "medium", timeStyle: "short" })}</time></p> : null}
       {job.failureCode ? <p>{errorMessage(job.failureCode)}</p> : null}
       {job.nativeSession ? (
         <NativeSessionDetails nativeSession={job.nativeSession} initialCommand={job.initialCommand ?? null} />

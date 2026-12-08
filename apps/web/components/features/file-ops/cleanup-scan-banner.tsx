@@ -6,6 +6,7 @@ import { useFormatter, useTranslations } from "next-intl"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 
 export interface CleanupScanProjectItem {
   path: string
@@ -49,10 +50,12 @@ export function CleanupScanBanner({ scanContext }: { scanContext: CleanupScanCon
     )
   }
 
-  const finishedDate = new Date(scanContext.finishedAt)
-  const formattedTime = Number.isNaN(finishedDate.getTime())
-    ? scanContext.finishedAt
-    : format.dateTime(finishedDate, { dateStyle: "medium", timeStyle: "short" })
+  const formattedTime = safeFormatDateTime(
+    format,
+    scanContext.finishedAt,
+    { dateStyle: "medium", timeStyle: "short" },
+    scanContext.finishedAt,
+  )
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-card px-4 py-3 text-body-sm">

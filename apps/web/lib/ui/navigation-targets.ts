@@ -21,6 +21,7 @@ export const ALLOWED_INTERNAL_ROUTES: readonly string[] = [
   "/cleanup",
   "/global-packages",
   "/node-runtime",
+  "/settings",
   "/design-system",
 ]
 

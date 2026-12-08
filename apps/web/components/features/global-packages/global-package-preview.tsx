@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { globalConsentError, globalPreviewWarningCodes } from "@/lib/global-packages/global-preview-form"
 import { consentConfirmDisabledReason } from "@/lib/ui/disabled-reasons"
+import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 import type { GlobalController } from "@/components/features/global-packages/global-packages-panel"
 
 const permanentWarnings = ["lifecycle", "consumers", "partial", "crash", "rollback"] as const
@@ -101,7 +102,7 @@ export function GlobalPackagePreview({ controller, blocked, onCloseAutoFocus, on
             {preview.bins.replaced.length ? <ul className="break-all font-mono">{preview.bins.replaced.map(bin => <li key={bin.before.name}>{bin.before.name}: {bin.before.target} → {bin.after.target}</li>)}</ul> : <p>{t("none")}</p>}
           </div>
         </div>}
-        <p>{t("dialog.expiresAt", { time: format.dateTime(new Date(preview.expiresAt), { timeStyle: "medium" }) })}</p>
+        <p>{t("dialog.expiresAt", { time: safeFormatDateTime(format, preview.expiresAt, { timeStyle: "medium" }) })}</p>
         {expired ? <div role="alert" className="space-y-3 rounded-md border border-border p-4">
           <p>{t("errors.PREVIEW_EXPIRED")}</p>
           <DisabledTooltip reason={blocked ? tDisabled("globalBusy") : null}>

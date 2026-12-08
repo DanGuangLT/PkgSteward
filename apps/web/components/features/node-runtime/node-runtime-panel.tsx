@@ -12,6 +12,7 @@ import {
   ShieldCheckIcon,
 } from "lucide-react"
 import { useFormatter, useTranslations } from "next-intl"
+import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 
 import {
   ManagerCommandsList,
@@ -439,7 +440,7 @@ export function NodeRuntimePanel({
                     dateTime={overview.checkedAt}
                     className="font-medium text-foreground"
                   >
-                    {format.dateTime(new Date(overview.checkedAt), {
+                    {safeFormatDateTime(format, overview.checkedAt, {
                       dateStyle: "medium",
                       timeStyle: "short",
                     })}

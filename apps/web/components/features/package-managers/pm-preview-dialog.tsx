@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label"
 import type { PackageManagersController } from "@/hooks/use-package-managers"
 import { pmConsentError } from "@/lib/package-managers/pm-preview-form"
 import { consentConfirmDisabledReason } from "@/lib/ui/disabled-reasons"
+import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 
 export function PmPreviewDialog({ controller, blocked, onCloseAutoFocus, onCancel }: {
   controller: PackageManagersController
@@ -74,7 +75,7 @@ export function PmPreviewDialog({ controller, blocked, onCloseAutoFocus, onCance
             <ul className="space-y-2">{preview.limitations.map(code => <li key={code}><PmCodeMessage kind="limitations" code={code} /></li>)}</ul>
           </> : null}
         </div>
-        <p>{t("dialog.expiresAt", { time: format.dateTime(new Date(preview.expiresAt), { timeStyle: "medium" }) })}</p>
+        <p>{t("dialog.expiresAt", { time: safeFormatDateTime(format, preview.expiresAt, { timeStyle: "medium" }) })}</p>
         {expired && selection ? <div role="alert" className="space-y-3 rounded-md border border-border p-4">
           <p><PmCodeMessage code="PREVIEW_EXPIRED" /></p>
           <DisabledTooltip reason={blocked ? tDisabled("pmBusy") : null}>

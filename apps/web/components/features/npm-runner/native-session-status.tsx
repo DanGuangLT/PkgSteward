@@ -45,6 +45,7 @@ export function NativeSessionDetails({
 }) {
   const t = useTranslations("npmRunner")
   const format = useFormatter()
+  const shellKey = `shells.${nativeSession.shell}` as `shells.${keyof typeof messages.npmRunner.shells}`
   const phaseKey = `nativePhases.${nativeSession.phase}` as `nativePhases.${keyof typeof messages.npmRunner.nativePhases}`
   const isOpen = nativeSession.phase === "shell_open" || nativeSession.phase === "initial_finished"
 
@@ -53,7 +54,7 @@ export function NativeSessionDetails({
       <dl className="grid gap-3 sm:grid-cols-2">
         <div>
           <dt className="text-muted-foreground">{t("native.shell")}</dt>
-          <dd>{t(`shells.${nativeSession.shell}`)}</dd>
+          <dd>{t.has(shellKey) ? t(shellKey) : nativeSession.shell}</dd>
         </div>
         <div>
           <dt className="text-muted-foreground">{t("native.consoleState")}</dt>
@@ -171,6 +172,8 @@ export function NativeSessionStatus() {
 
   const display = runnerDisplay(state, { action: job?.action ?? "install_all" }, state.contextError)
   const badgeStatus = !job && state.error?.conflict?.reason === "RUNNING" ? "running" : display.status
+  const badgeStatusKey = `status.${badgeStatus}` as `status.${keyof typeof messages.npmRunner.status}`
+  const badgeStatusLabel = t(t.has(badgeStatusKey) ? badgeStatusKey : "outcome.unknown")
   const Icon = badgeStatus === "success"
     ? CheckIcon
     : ["idle", "starting", "running", "stopping"].includes(badgeStatus)
@@ -219,7 +222,7 @@ export function NativeSessionStatus() {
             <span className="text-body-sm font-semibold">{t("native.dockTitle")}</span>
             <Badge variant={badgeStatus === "success" ? "success" : "secondary"} className="h-auto min-h-6 whitespace-normal">
               <Icon aria-hidden="true" />
-              {t(`status.${badgeStatus}`)}
+              {badgeStatusLabel}
             </Badge>
             {shellKey ? (
               <span className="text-body-sm text-muted-foreground">

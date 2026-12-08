@@ -17,6 +17,7 @@ import { useGlobalPackages } from "@/hooks/use-global-packages"
 import { isRunActive } from "@/lib/npm-runner/runner-policy"
 import { computeGlobalManagerMetrics } from "@/lib/global-packages/global-metrics"
 import { globalActionPending } from "@/lib/global-packages/global-session"
+import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 import { revealRegion } from "@/lib/ui/reveal-region"
 import type { GlobalSelection } from "@/lib/global-packages/global-preview-form"
 import type { GlobalJob, GlobalSnapshot } from "@/lib/global-packages/global-types"
@@ -116,7 +117,7 @@ export function GlobalPackagesPanel({ snapshot, latest }: { snapshot: GlobalSnap
 
         {state.snapshot ? (
           <div className="flex flex-wrap items-center gap-2.5 text-caption text-muted-foreground">
-            <p>{t("asOf", { time: format.dateTime(new Date(state.snapshot.asOf), { dateStyle: "medium", timeStyle: "short" }) })}</p>
+            <p>{t("asOf", { time: safeFormatDateTime(format, state.snapshot.asOf, { dateStyle: "medium", timeStyle: "short" }) })}</p>
             {state.snapshot.stale ? <Badge variant="outline">{t("stale")}</Badge> : null}
           </div>
         ) : (

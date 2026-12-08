@@ -61,7 +61,9 @@ import {
   readProjectListUrlOverrides,
   type ProjectListViewState,
 } from "@/lib/ui/navigation-targets"
+import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 import { cn } from "@/lib/utils"
+import type messages from "@/messages/vi.json"
 
 const PROJECT_LIST_KEY = makeViewStateKey("projects")
 const PROJECT_QUICK_VIEW_KEY = makeViewStateKey("projects-quick-view")
@@ -291,7 +293,7 @@ export function ProjectList({ initial, activeScan, referenceTime }: ProjectListP
           <p className="text-body-sm text-muted-foreground">
             {t("summary.scannedAt")}{" "}
             <time dateTime={snapshot.finishedAt} className="font-medium text-foreground">
-              {format.dateTime(new Date(snapshot.finishedAt), { dateStyle: "medium", timeStyle: "short" })}
+              {safeFormatDateTime(format, snapshot.finishedAt, { dateStyle: "medium", timeStyle: "short" })}
             </time>
           </p>
         ) : <div />}
@@ -337,12 +339,15 @@ export function ProjectList({ initial, activeScan, referenceTime }: ProjectListP
                 <p>{t("drift.description")}</p>
               </div>
               <ul className="space-y-1 text-caption">
-                {driftedItems.slice(0, 3).map((item) => (
+                {driftedItems.slice(0, 3).map((item) => {
+                  const statusKey = `drift.statuses.${item.status}` as `drift.statuses.${keyof typeof messages.projects.drift.statuses}`
+                  return (
                   <li key={item.path} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                     <span className="font-mono [overflow-wrap:anywhere]">{item.path}</span>
-                    <span>· {t(`drift.statuses.${item.status}`)}</span>
+                    <span>· {t.has(statusKey) ? t(statusKey) : item.status}</span>
                   </li>
-                ))}
+                  )
+                })}
               </ul>
               {driftedItems.length > 3 ? (
                 <p className="text-caption">

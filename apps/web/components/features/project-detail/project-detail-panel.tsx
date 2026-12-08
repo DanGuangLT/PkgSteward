@@ -27,6 +27,7 @@ import { projectAnalysisStatusKey, projectAuditIsClean, projectDetailHref } from
 import { resolveProjectDriftState } from "@/lib/projects/project-drift"
 import { analysisProgressPercent, computeProjectDetailMetrics } from "@/lib/projects/project-metrics"
 import { projectAnalysisDisabledReason } from "@/lib/ui/disabled-reasons"
+import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 import { appendReturnContext, makeViewStateKey } from "@/lib/ui/navigation-targets"
 
 export { ProjectErrorMessage }
@@ -303,14 +304,14 @@ export function ProjectDetailPanel({
                   <p>
                     {t("analysis.startedAt")}{" "}
                     <time dateTime={job.startedAt} className="text-foreground">
-                      {format.dateTime(new Date(job.startedAt), { dateStyle: "medium", timeStyle: "short" })}
+                      {safeFormatDateTime(format, job.startedAt, { dateStyle: "medium", timeStyle: "short" })}
                     </time>
                   </p>
                   {job.finishedAt !== null ? (
                     <p>
                       {t("analysis.finishedAt")}{" "}
                       <time dateTime={job.finishedAt} className="text-foreground">
-                        {format.dateTime(new Date(job.finishedAt), { dateStyle: "medium", timeStyle: "short" })}
+                        {safeFormatDateTime(format, job.finishedAt, { dateStyle: "medium", timeStyle: "short" })}
                       </time>
                     </p>
                   ) : null}
@@ -318,7 +319,7 @@ export function ProjectDetailPanel({
                     <p>
                       {t("analysis.checkedAt")}{" "}
                       <time dateTime={job.checkedAt} className="text-foreground">
-                        {format.dateTime(new Date(job.checkedAt), { dateStyle: "medium", timeStyle: "short" })}
+                        {safeFormatDateTime(format, job.checkedAt, { dateStyle: "medium", timeStyle: "short" })}
                       </time>
                     </p>
                   ) : null}
@@ -389,7 +390,7 @@ export function ProjectDetailPanel({
                   <p className="text-caption text-muted-foreground">
                     {t("diskUsage.measuredAt")}{" "}
                     <time dateTime={local.diskUsage.measuredAt}>
-                      {format.dateTime(new Date(local.diskUsage.measuredAt), { dateStyle: "medium", timeStyle: "short" })}
+                      {safeFormatDateTime(format, local.diskUsage.measuredAt, { dateStyle: "medium", timeStyle: "short" })}
                     </time>
                   </p>
                 </div>

@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { FileOpsTarget } from "@/lib/api/types"
+import { safeFormatDateTime, safeParseDate } from "@/lib/ui/format-date-safe"
 import {
   defaultCleanupSortDirection,
   fileManagerHref,
@@ -85,16 +86,15 @@ function TargetSizeCell({ target, maxBytes }: { target: FileOpsTarget; maxBytes:
 function TargetActivityCell({ isoDate, referenceNowMs }: { isoDate: string | null; referenceNowMs: number }) {
   const t = useTranslations("fileOps")
   const format = useFormatter()
-  if (!isoDate) return <span className="text-muted-foreground">—</span>
-  const parsed = new Date(isoDate)
-  if (Number.isNaN(parsed.getTime())) return <span className="text-muted-foreground">—</span>
+  const parsed = safeParseDate(isoDate)
+  if (!isoDate || parsed === null) return <span className="text-muted-foreground">—</span>
   const days = formatRelativeDays(isoDate, referenceNowMs)
   return (
     <div className="space-y-0.5 whitespace-nowrap">
       <time dateTime={isoDate} className="block font-medium text-foreground">
         {days === null ? "—" : days === 0 ? t("reviewTools.today") : t("reviewTools.daysAgo", { days: format.number(days) })}
       </time>
-      <p className="text-caption text-muted-foreground">{format.dateTime(parsed, { dateStyle: "medium" })}</p>
+      <p className="text-caption text-muted-foreground">{safeFormatDateTime(format, parsed, { dateStyle: "medium" })}</p>
     </div>
   )
 }
