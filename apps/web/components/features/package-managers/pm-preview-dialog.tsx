@@ -30,13 +30,14 @@ export function PmPreviewDialog({ controller, blocked, onCloseAutoFocus, onCance
   const tr = useTranslations("fileOps")
   const format = useFormatter()
   const id = useId()
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [])
   const { state, acknowledge, execute, preview: previewAgain } = controller
   const preview = state.form.preview
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!preview) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [preview])
   if (!preview) return null
   const error = pmConsentError(state.form, now)
   const expired = error === "PREVIEW_EXPIRED"

@@ -1812,6 +1812,8 @@
       "clearsScanCache": "Thay đổi thư mục quét hoặc độ sâu sẽ xoá kết quả quét và bộ nhớ đệm dung lượng hiện tại (nếu đang rảnh). Bạn cần quét lại sau khi áp dụng.",
       "restartRequired": "Các trường cần khởi động lại backend sau khi lưu: {fields}.",
       "acknowledgeHighRisk": "Tôi hiểu rủi ro này và xác nhận áp dụng.",
+      "expiresAt": "Hiệu lực xem trước đến: {time}",
+      "previewExpired": "Bản xem trước đã hết hạn. Hãy đóng hộp thoại này và tạo lại bản xem trước mới.",
       "changesTitle": "Danh sách thay đổi ({count})",
       "noChanges": "Không có giá trị nào thay đổi so với cấu hình đang dùng.",
       "colField": "Trường",

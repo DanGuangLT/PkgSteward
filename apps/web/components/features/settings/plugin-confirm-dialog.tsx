@@ -1,8 +1,8 @@
 "use client"
 
 import { AlertTriangleIcon, ShieldAlertIcon, Trash2Icon } from "lucide-react"
-import { useState } from "react"
-import { useTranslations } from "next-intl"
+import { useEffect, useState } from "react"
+import { useFormatter, useTranslations } from "next-intl"
 
 import {
   AlertDialog,
@@ -16,10 +16,12 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import { isPreviewExpired } from "@/lib/settings/dialog-guards"
 import type {
   PluginInstallPreviewResponse,
   PluginUninstallPreviewResponse,
 } from "@/lib/settings/types"
+import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 
 export type PendingPluginAction =
   | { kind: "install"; data: PluginInstallPreviewResponse }
@@ -53,24 +55,35 @@ function getRiskReasonText(
 export function PluginConfirmDialog({
   pending,
   submitting,
+  errorMessage = null,
   onClose,
   onConfirm,
 }: {
   pending: PendingPluginAction | null
   submitting: boolean
+  errorMessage?: string | null
   onClose: () => void
-  onConfirm: (acknowledgedRisks: string[]) => Promise<void>
+  onConfirm: (acknowledgedRisks: string[]) => Promise<boolean>
 }) {
   const t = useTranslations("settings.pluginDialog")
   const tConfirm = useTranslations("settings.confirmDialog")
   const tCommon = useTranslations("common")
+  const format = useFormatter()
   const [acknowledged, setAcknowledged] = useState<string[]>([])
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!pending) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [pending])
 
   const reasons = pending?.data.risk.reasons ?? []
   const highRiskCodes = [
     ...new Set(reasons.filter((reason) => reason.level === "high").map((reason) => reason.code)),
   ]
   const missingHighAck = highRiskCodes.some((code) => !acknowledged.includes(code))
+  const expired = isPreviewExpired(pending?.data.expiresAt, now)
 
   const handleOpenChange = (open: boolean) => {
     if (!open && !submitting) {
@@ -214,6 +227,29 @@ export function PluginConfirmDialog({
                 })}
               </div>
             )}
+            {pending.data.expiresAt && (
+              <p className="text-caption text-muted-foreground">
+                {tConfirm("expiresAt", {
+                  time: safeFormatDateTime(format, pending.data.expiresAt, { timeStyle: "medium" }),
+                })}
+              </p>
+            )}
+            {expired && (
+              <div
+                role="alert"
+                className="rounded-md border border-warning/40 bg-warning-soft p-3 text-body-sm text-warning"
+              >
+                {tConfirm("previewExpired")}
+              </div>
+            )}
+            {errorMessage && (
+              <div
+                role="alert"
+                className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-body-sm text-destructive [overflow-wrap:anywhere]"
+              >
+                {errorMessage}
+              </div>
+            )}
           </div>
         )}
 
@@ -224,10 +260,12 @@ export function PluginConfirmDialog({
           <Button
             type="button"
             variant={pending?.kind === "uninstall" ? "destructive" : "default"}
-            disabled={!pending || submitting || missingHighAck}
+            disabled={!pending || submitting || expired || missingHighAck}
             onClick={async () => {
-              await onConfirm(acknowledged)
-              setAcknowledged([])
+              const ok = await onConfirm(acknowledged)
+              if (ok) {
+                setAcknowledged([])
+              }
             }}
           >
             {submitting

@@ -1802,6 +1802,8 @@
       "clearsScanCache": "Changing scan roots or depth clears cached scan and disk-usage results when idle. Run a fresh scan afterward.",
       "restartRequired": "Fields requiring a backend restart to take effect: {fields}.",
       "acknowledgeHighRisk": "I understand this risk and confirm applying these settings.",
+      "expiresAt": "Preview expires at: {time}",
+      "previewExpired": "This preview has expired. Close this dialog and create a fresh preview.",
       "changesTitle": "Pending changes ({count})",
       "noChanges": "No settings differ from the current effective configuration.",
       "colField": "Field",

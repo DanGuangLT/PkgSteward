@@ -20,27 +20,30 @@ function isTargetInsideNestedAlertDialog(target: EventTarget | null): boolean {
 
 export function SettingsWindowModal() {
   const t = useTranslations("settings")
-  const { settingsOpen, setSettingsOpen, closeSettings } = useSettingsModal()
+  const { settingsOpen, setSettingsOpen, closeSettings, isModalDismissBlocked } = useSettingsModal()
 
   return (
-    <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+    <Dialog
+      open={settingsOpen}
+      onOpenChange={(open) => {
+        if (!open && isModalDismissBlocked()) return
+        setSettingsOpen(open)
+      }}
+    >
       <DialogContent
         showCloseButton={false}
         onPointerDownOutside={(event) => {
-          if (isTargetInsideNestedAlertDialog(event.target)) {
+          if (isTargetInsideNestedAlertDialog(event.target) || isModalDismissBlocked()) {
             event.preventDefault()
           }
         }}
         onInteractOutside={(event) => {
-          if (isTargetInsideNestedAlertDialog(event.target)) {
+          if (isTargetInsideNestedAlertDialog(event.target) || isModalDismissBlocked()) {
             event.preventDefault()
           }
         }}
         onEscapeKeyDown={(event) => {
-          if (
-            typeof document !== "undefined" &&
-            document.querySelector('[data-slot="alert-dialog-content"]')
-          ) {
+          if (isModalDismissBlocked()) {
             event.preventDefault()
           }
         }}

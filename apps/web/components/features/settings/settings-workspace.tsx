@@ -12,7 +12,7 @@ import {
   WrenchIcon,
   XIcon,
 } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { toast } from "sonner"
 import { useTranslations } from "next-intl"
 
@@ -91,6 +91,7 @@ export function SettingsWorkspace({
     updatePreferences,
     applySnapshot,
     refreshSettings,
+    acquireModalBusy,
   } = useSettings()
 
   const activeSnapshot = ctxSnapshot ?? initialSnapshot
@@ -103,10 +104,18 @@ export function SettingsWorkspace({
 
   const [preview, setPreview] = useState<SettingsPreviewResponse | null>(null)
   const [pendingPlugin, setPendingPlugin] = useState<PendingPluginAction | null>(null)
+  const [dialogError, setDialogError] = useState<string | null>(null)
+  const [commitGeneration, setCommitGeneration] = useState(0)
   const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (!busy) return
+    return acquireModalBusy()
+  }, [acquireModalBusy, busy])
 
   const runPreview = async (factory: () => Promise<SettingsPreviewResponse>) => {
     setBusy(true)
+    setDialogError(null)
     try {
       const next = await factory()
       setPreview(next)
@@ -119,6 +128,7 @@ export function SettingsWorkspace({
 
   const runPluginPreview = async (factory: () => Promise<PendingPluginAction>) => {
     setBusy(true)
+    setDialogError(null)
     try {
       const next = await factory()
       setPendingPlugin(next)
@@ -129,9 +139,10 @@ export function SettingsWorkspace({
     }
   }
 
-  const handleConfirm = async (acknowledgedRisks: string[]) => {
-    if (!preview) return
+  const handleConfirm = async (acknowledgedRisks: string[]): Promise<boolean> => {
+    if (!preview) return false
     setBusy(true)
+    setDialogError(null)
     try {
       const body = {
         previewId: preview.previewId,
@@ -146,17 +157,23 @@ export function SettingsWorkspace({
             : await executeBrowserSettingsUpdate(body)
       applySnapshot(nextSnapshot)
       setPreview(null)
+      setCommitGeneration((gen) => gen + 1)
       toast.success(t("messages.appliedSuccess"))
+      return true
     } catch (error) {
-      toast.error(t(resolveSettingsErrorKey(error, "applyFailed")))
+      const message = t(resolveSettingsErrorKey(error, "applyFailed"))
+      setDialogError(message)
+      toast.error(message)
+      return false
     } finally {
       setBusy(false)
     }
   }
 
-  const handleConfirmPlugin = async (acknowledgedRisks: string[]) => {
-    if (!pendingPlugin) return
+  const handleConfirmPlugin = async (acknowledgedRisks: string[]): Promise<boolean> => {
+    if (!pendingPlugin) return false
     setBusy(true)
+    setDialogError(null)
     try {
       const nextSnapshot =
         pendingPlugin.kind === "install"
@@ -171,9 +188,14 @@ export function SettingsWorkspace({
             })
       applySnapshot(nextSnapshot)
       setPendingPlugin(null)
+      setCommitGeneration((gen) => gen + 1)
       toast.success(t("messages.appliedSuccess"))
+      return true
     } catch (error) {
-      toast.error(t(resolveSettingsErrorKey(error, "applyFailed")))
+      const message = t(resolveSettingsErrorKey(error, "applyFailed"))
+      setDialogError(message)
+      toast.error(message)
+      return false
     } finally {
       setBusy(false)
     }
@@ -235,8 +257,8 @@ export function SettingsWorkspace({
       case "runtime":
         return activeSnapshot ? (
           <RuntimeTab
-            key={JSON.stringify([activeSnapshot.document.runtime, activeSnapshot.availableDrives])}
             snapshot={activeSnapshot}
+            commitGeneration={commitGeneration}
             busy={busy}
             onPreviewUpdate={(patch: PrivilegedSettingsPatch) =>
               runPreview(() => previewBrowserSettingsUpdate(patch))
@@ -252,8 +274,8 @@ export function SettingsWorkspace({
       case "server":
         return activeSnapshot ? (
           <ServerTab
-            key={JSON.stringify(activeSnapshot.document.server)}
             snapshot={activeSnapshot}
+            commitGeneration={commitGeneration}
             busy={busy}
             onPreviewUpdate={(patch: PrivilegedSettingsPatch) =>
               runPreview(() => previewBrowserSettingsUpdate(patch))
@@ -477,16 +499,26 @@ export function SettingsWorkspace({
   const dialogs = (
     <>
       <SettingsConfirmDialog
+        key={preview?.previewId ?? "closed"}
         preview={preview}
         submitting={busy}
-        onClose={() => setPreview(null)}
+        errorMessage={dialogError}
+        onClose={() => {
+          setDialogError(null)
+          setPreview(null)
+        }}
         onConfirm={handleConfirm}
       />
 
       <PluginConfirmDialog
+        key={pendingPlugin?.data.previewId ?? "closed"}
         pending={pendingPlugin}
         submitting={busy}
-        onClose={() => setPendingPlugin(null)}
+        errorMessage={dialogError}
+        onClose={() => {
+          setDialogError(null)
+          setPendingPlugin(null)
+        }}
         onConfirm={handleConfirmPlugin}
       />
     </>

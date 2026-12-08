@@ -21,6 +21,7 @@ import type { PmState } from "@/lib/package-managers/pm-session"
 import type { PmJob, PmManager, PmWritableManager } from "@/lib/package-managers/pm-types"
 import { projectDetailHref } from "@/lib/projects/project-detail-list"
 import { pmActionDisabledReason } from "@/lib/ui/disabled-reasons"
+import { shouldAcceptEscapeCancelPreview } from "@/lib/settings/dialog-guards"
 import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 import { revealRegion } from "@/lib/ui/reveal-region"
 
@@ -107,7 +108,7 @@ export function ProjectManagerPanel({ path }: { path: string }) {
   useEffect(() => {
     if (!previewPending) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || !stopPreview()) return
+      if (!shouldAcceptEscapeCancelPreview(event) || !stopPreview()) return
       event.preventDefault()
       previewButtonRef.current?.focus()
     }

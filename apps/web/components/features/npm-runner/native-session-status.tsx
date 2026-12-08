@@ -136,9 +136,12 @@ export function RecoveryHoldBanner({
                 variant="destructive"
                 disabled={clearPending}
                 className="h-auto min-h-10 w-full whitespace-normal sm:w-auto"
-                onClick={() => {
-                  setConfirmOpen(false)
-                  void onClear()
+                onClick={async () => {
+                  try {
+                    await onClear()
+                  } finally {
+                    setConfirmOpen(false)
+                  }
                 }}
               >
                 {clearPending ? t("recovery.clearing") : t("recovery.dialogConfirm")}

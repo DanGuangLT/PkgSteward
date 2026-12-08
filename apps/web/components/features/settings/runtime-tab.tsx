@@ -28,12 +28,26 @@ function SourceBadge({ source }: { source: SettingValueSource }) {
   return <Badge variant={source === "settings" ? "default" : "secondary"}>{t(source)}</Badge>
 }
 
+interface RuntimeDraftState {
+  commitGeneration: number
+  scanMode: "all" | "drives" | "custom"
+  selectedDrives: string[]
+  scanPaths: string[]
+  maxScanDepth: string
+  scanTimeoutEnabled: boolean
+  scanTimeoutMs: string
+  npmTimeoutEnabled: boolean
+  npmTimeoutMs: string
+}
+
 export function RuntimeTab({
   snapshot,
+  commitGeneration = 0,
   busy,
   onPreviewUpdate,
 }: {
   snapshot: SettingsSnapshot
+  commitGeneration?: number
   busy: boolean
   onPreviewUpdate: (patch: PrivilegedSettingsPatch) => Promise<void>
 }) {
@@ -44,18 +58,77 @@ export function RuntimeTab({
   const initial = snapshot.document.runtime
   const availableDrives = snapshot.availableDrives ?? []
 
-  const initialInferred = inferScanRootMode(initial.scanRootPaths, availableDrives)
-  const [scanMode, setScanMode] = useState<"all" | "drives" | "custom">(initialInferred.mode)
-  const [selectedDrives, setSelectedDrives] = useState<string[]>(initialInferred.selectedDrives)
-  const [scanPaths, setScanPaths] = useState<string[]>(initialInferred.customPaths)
+  const baseInferred = inferScanRootMode(initial.scanRootPaths, availableDrives)
+  const [draft, setDraft] = useState<RuntimeDraftState | null>(null)
+  const activeDraft: RuntimeDraftState =
+    draft && draft.commitGeneration === commitGeneration
+      ? draft
+      : {
+          commitGeneration,
+          scanMode: baseInferred.mode,
+          selectedDrives: baseInferred.selectedDrives,
+          scanPaths: baseInferred.customPaths,
+          maxScanDepth: String(initial.maxScanDepth),
+          scanTimeoutEnabled: initial.scanTimeoutMs !== null,
+          scanTimeoutMs: String(initial.scanTimeoutMs ?? 900_000),
+          npmTimeoutEnabled: initial.npmCommandTimeoutMs !== null,
+          npmTimeoutMs: String(initial.npmCommandTimeoutMs ?? 300_000),
+        }
+
+  const scanMode = activeDraft.scanMode
+  const selectedDrives = activeDraft.selectedDrives
+  const scanPaths = activeDraft.scanPaths
+  const maxScanDepth = activeDraft.maxScanDepth
+  const scanTimeoutEnabled = activeDraft.scanTimeoutEnabled
+  const scanTimeoutMs = activeDraft.scanTimeoutMs
+  const npmTimeoutEnabled = activeDraft.npmTimeoutEnabled
+  const npmTimeoutMs = activeDraft.npmTimeoutMs
+
+  const updateDraft = (updater: (current: RuntimeDraftState) => RuntimeDraftState) => {
+    setDraft((prev) => {
+      const current =
+        prev && prev.commitGeneration === commitGeneration
+          ? prev
+          : {
+              commitGeneration,
+              scanMode: baseInferred.mode,
+              selectedDrives: baseInferred.selectedDrives,
+              scanPaths: baseInferred.customPaths,
+              maxScanDepth: String(initial.maxScanDepth),
+              scanTimeoutEnabled: initial.scanTimeoutMs !== null,
+              scanTimeoutMs: String(initial.scanTimeoutMs ?? 900_000),
+              npmTimeoutEnabled: initial.npmCommandTimeoutMs !== null,
+              npmTimeoutMs: String(initial.npmCommandTimeoutMs ?? 300_000),
+            }
+      return { ...updater(current), commitGeneration }
+    })
+  }
+
+  const setScanMode = (next: "all" | "drives" | "custom") =>
+    updateDraft((current) => ({ ...current, scanMode: next }))
+  const setSelectedDrives = (next: string[] | ((prev: string[]) => string[])) =>
+    updateDraft((current) => ({
+      ...current,
+      selectedDrives: typeof next === "function" ? next(current.selectedDrives) : next,
+    }))
+  const setScanPaths = (next: string[] | ((prev: string[]) => string[])) =>
+    updateDraft((current) => ({
+      ...current,
+      scanPaths: typeof next === "function" ? next(current.scanPaths) : next,
+    }))
+  const setMaxScanDepth = (next: string) =>
+    updateDraft((current) => ({ ...current, maxScanDepth: next }))
+  const setScanTimeoutEnabled = (next: boolean) =>
+    updateDraft((current) => ({ ...current, scanTimeoutEnabled: next }))
+  const setScanTimeoutMs = (next: string) =>
+    updateDraft((current) => ({ ...current, scanTimeoutMs: next }))
+  const setNpmTimeoutEnabled = (next: boolean) =>
+    updateDraft((current) => ({ ...current, npmTimeoutEnabled: next }))
+  const setNpmTimeoutMs = (next: string) =>
+    updateDraft((current) => ({ ...current, npmTimeoutMs: next }))
+
   const [newPathInput, setNewPathInput] = useState("")
   const [addAttempted, setAddAttempted] = useState(false)
-
-  const [maxScanDepth, setMaxScanDepth] = useState(String(initial.maxScanDepth))
-  const [scanTimeoutEnabled, setScanTimeoutEnabled] = useState(initial.scanTimeoutMs !== null)
-  const [scanTimeoutMs, setScanTimeoutMs] = useState(String(initial.scanTimeoutMs ?? 900_000))
-  const [npmTimeoutEnabled, setNpmTimeoutEnabled] = useState(initial.npmCommandTimeoutMs !== null)
-  const [npmTimeoutMs, setNpmTimeoutMs] = useState(String(initial.npmCommandTimeoutMs ?? 300_000))
   const [submitted, setSubmitted] = useState(false)
 
   const livePathError =
