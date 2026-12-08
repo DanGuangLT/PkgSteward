@@ -2312,5 +2312,12 @@
       "NOT_FOUND": "Không tìm thấy thư mục dự án trên đĩa.",
       "generic": "Đã xảy ra lỗi khi kiểm tra môi trường Node.js."
     }
+  },
+  "routeError": {
+    "title": "Không thể hiển thị trang này",
+    "description": "Đã xảy ra lỗi ngoài dự kiến khi tải hoặc hiển thị nội dung. Dữ liệu cục bộ vẫn an toàn; bạn có thể thử lại hoặc quay về trang chính.",
+    "retry": "Thử lại",
+    "goHome": "Về danh sách dự án",
+    "digest": "Mã tham chiếu lỗi: {digest}"
   }
 }

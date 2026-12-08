@@ -2302,5 +2302,12 @@
       "NOT_FOUND": "The project could not be found on disk.",
       "generic": "An unexpected error occurred while inspecting Node.js runtimes."
     }
+  },
+  "routeError": {
+    "title": "Unable to display this page",
+    "description": "An unexpected error occurred while loading or rendering this view. Your local project data is safe; you can retry or return to the projects list.",
+    "retry": "Try again",
+    "goHome": "Back to Projects",
+    "digest": "Error reference: {digest}"
   }
 }
