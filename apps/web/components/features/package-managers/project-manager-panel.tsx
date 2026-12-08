@@ -8,6 +8,7 @@ import { DiscoveryControls, DiscoveryFilter, DiscoveryEmpty } from "@/components
 import { useNavigationContinuity, useViewState } from "@/hooks/use-navigation-continuity"
 import { appendReturnContext, makeViewStateKey } from "@/lib/ui/navigation-targets"
 import { VERSION_DISCOVERY, VERSION_SUPPORT, VERSION_DEPRECATION, versionDiscoveryCodec, selectManagerVersions } from "@/lib/package-managers/discovery"
+import { collectVersionTags, getVersionOptionMeta, resolveProjectVersionContext } from "@/lib/package-managers/version-option-meta"
 
 import { PmActionLabel, PmCodeMessage } from "@/components/features/package-managers/pm-messages"
 import { PmPreviewDialog } from "@/components/features/package-managers/pm-preview-dialog"
@@ -74,7 +75,24 @@ export function ProjectManagerPanel({ path }: { path: string }) {
   const catalog = state.versions?.manager === manager ? state.versions : null
   const visible = selectManagerVersions(catalog?.versions ?? [], view, catalog?.tags ?? {}, target)
   const options = visible.options
-  const tagOf = new Map(Object.entries(catalog?.tags ?? {}).map(([tag, version]) => [version, tag]))
+  const tagsByVersion = collectVersionTags(catalog?.tags ?? {})
+  const versionContext = resolveProjectVersionContext(context, manager, catalog?.versions ?? [])
+  const currentVersionSummary = !context
+    ? null
+    : versionContext.pinnedVersion
+      ? versionContext.pinnedInCatalog
+        ? t("currentVersionInList", { manager, version: versionContext.pinnedVersion })
+        : t("currentVersionOutsideList", { manager, version: versionContext.pinnedVersion })
+      : versionContext.pinnedOtherManager
+        ? t("currentVersionOtherManager", {
+            manager: versionContext.pinnedOtherManager.manager,
+            version: versionContext.pinnedOtherManager.version,
+          })
+        : context.pinState === "missing"
+          ? versionContext.installedVersion && versionContext.installedInCatalog
+            ? t("currentVersionUnpinnedInstalled", { manager, version: versionContext.installedVersion })
+            : t("currentVersionUnpinned")
+          : null
   const cleanupPending = pmCleanupPending(state.job)
   const busy = state.phase !== "idle" || state.startUnknown || state.cancelPending || cleanupPending
   const otherRunning = state.otherJob !== null && (pmJobSettling(state.otherJob) || pmCleanupPending(state.otherJob))
@@ -269,6 +287,9 @@ export function ProjectManagerPanel({ path }: { path: string }) {
 
             <div className="min-w-0 space-y-2">
               <Label htmlFor={`${id}-version`}>{t("version")}</Label>
+              {currentVersionSummary ? (
+                <p className="text-caption text-muted-foreground">{currentVersionSummary}</p>
+              ) : null}
               <Select
                 value={target}
                 disabled={blocked || options.length === 0}
@@ -286,15 +307,34 @@ export function ProjectManagerPanel({ path }: { path: string }) {
                   </SelectTrigger>
                 </DisabledTooltip>
                 <SelectContent>
-                  {options.map(item => (
-                    <SelectItem key={item.version} value={item.version} disabled={!item.supported} className="font-mono">
-                      {visible.selectedHidden && item.version === target
-                        ? d("selectedHidden", { version: item.version })
-                        : tagOf.has(item.version)
-                          ? t("tagged", { version: item.version, tag: tagOf.get(item.version) ?? "" })
-                          : item.version}
-                    </SelectItem>
-                  ))}
+                  {options.map(item => {
+                    const meta = getVersionOptionMeta(
+                      item.version,
+                      tagsByVersion,
+                      versionContext.pinnedVersion,
+                      versionContext.installedVersion,
+                    )
+                    const annotations = [
+                      ...(meta.isCurrentPin ? [t("versionBadge.currentPin")] : []),
+                      ...(meta.isInstalled ? [t("versionBadge.installed")] : []),
+                      ...meta.tags,
+                    ]
+                    const label = visible.selectedHidden && item.version === target
+                      ? d("selectedHidden", { version: item.version })
+                      : annotations.length > 0
+                        ? t("versionWithAnnotations", { version: item.version, annotations: annotations.join(" · ") })
+                        : item.version
+                    return (
+                      <SelectItem
+                        key={item.version}
+                        value={item.version}
+                        disabled={!item.supported}
+                        className={meta.isCurrentPin ? "font-mono font-semibold" : "font-mono"}
+                      >
+                        {label}
+                      </SelectItem>
+                    )
+                  })}
                 </SelectContent>
               </Select>
             </div>

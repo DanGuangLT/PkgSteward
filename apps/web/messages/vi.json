@@ -1544,6 +1544,16 @@
     "version": "Phiên bản",
     "versionPlaceholder": "Chọn phiên bản",
     "tagged": "{version} ({tag})",
+    "versionWithAnnotations": "{version} ({annotations})",
+    "versionBadge": {
+      "currentPin": "hiện tại của dự án",
+      "installed": "đã cài trên máy"
+    },
+    "currentVersionInList": "Dự án đang ở: {manager}@{version} (được đánh dấu trong danh sách)",
+    "currentVersionOutsideList": "Dự án đang ở: {manager}@{version} (không nằm trong danh sách đã tải)",
+    "currentVersionOtherManager": "Dự án đang khai báo {manager}@{version}",
+    "currentVersionUnpinned": "Dự án chưa khai báo phiên bản packageManager.",
+    "currentVersionUnpinnedInstalled": "Dự án chưa khai báo pin · công cụ đã cài: {manager} {version}",
     "versionsHint": "Chỉ hiện bản ổn định, chưa bị deprecate, cùng major với công cụ đã cài. Bấm Tải danh sách phiên bản trước.",
     "versionsEmpty": "Không có phiên bản phù hợp.",
     "versionsStale": "Danh sách có thể đã cũ.",

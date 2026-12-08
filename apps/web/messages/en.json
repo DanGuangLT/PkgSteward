@@ -1534,6 +1534,16 @@
     "version": "Version",
     "versionPlaceholder": "Choose a version",
     "tagged": "{version} ({tag})",
+    "versionWithAnnotations": "{version} ({annotations})",
+    "versionBadge": {
+      "currentPin": "project current",
+      "installed": "installed"
+    },
+    "currentVersionInList": "Project currently pinned to: {manager}@{version} (marked in list)",
+    "currentVersionOutsideList": "Project currently pinned to: {manager}@{version} (not in loaded list)",
+    "currentVersionOtherManager": "Project currently pinned to {manager}@{version}",
+    "currentVersionUnpinned": "Project has no packageManager pin declared yet.",
+    "currentVersionUnpinnedInstalled": "No project pin declared · installed tool: {manager} {version}",
     "versionsHint": "Only stable, non-deprecated versions with the installed tool's major are listed. Load versions first.",
     "versionsEmpty": "No matching versions.",
     "versionsStale": "The list may be outdated.",
