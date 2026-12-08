@@ -685,3 +685,35 @@ test("Case 10: rollback after deferred drag error restores confirmed appearance 
   assert.equal(coordinator.getState().appearance.textCustomColor, "#112233")
   assert.equal(states.at(-1)?.appearance.textCustomColor, "#112233")
 })
+
+test("Case 11: failed locale PATCH reverts behavior.locale and syncs locale cookie back to confirmed locale", async () => {
+  const initial = makeSnapshot({
+    behavior: {
+      locale: "vi",
+    },
+  })
+  const syncedLocales = []
+  const errors = []
+  const coordinator = createPreferencesCoordinator({
+    initialAppearance: initial.document.appearance,
+    initialBehavior: initial.document.behavior,
+    initialSnapshot: initial,
+    sendPatch: async () => {
+      throw new Error("BACKEND_UNAVAILABLE")
+    },
+    syncLocaleCookie: async (locale) => {
+      syncedLocales.push(locale)
+    },
+    onError: (info) => {
+      errors.push(info)
+    },
+  })
+
+  const result = await coordinator.scheduleUpdate({ behavior: { locale: "en" } })
+  assert.equal(result, null)
+  assert.equal(coordinator.getState().behavior.locale, "vi")
+  assert.deepEqual(syncedLocales, ["en", "vi"])
+  assert.equal(errors.length, 1)
+  assert.equal(errors[0]?.previousLocale, "vi")
+  assert.equal(errors[0]?.revertedLocale, true)
+})

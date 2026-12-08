@@ -25,6 +25,15 @@ import { useTranslations } from "next-intl"
 
 import { UnitNumberInput } from "@/components/features/settings/unit-number-input"
 import { useSettings } from "@/components/settings/settings-provider"
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -66,10 +75,12 @@ import {
   THEME_PRESET_IDS,
 } from "@/lib/settings/appearance-prefs"
 import type { ScheduleUpdateOptions } from "@/lib/settings/preferences-coordinator"
+import { resolveSettingsErrorCodeKey } from "@/lib/settings/settings-error"
 import {
   validateSurfaceGlassDraft,
   validateTextReadabilityDraft,
   resolveWallpaperImagePreviewUrl,
+  validateUploadFileSize,
   validateWallpaperMediaUrl,
   validateWallpaperTuningDraft,
 } from "@/lib/settings/settings-validation"
@@ -1810,11 +1821,16 @@ const EMPTY_WP_CONFIG: Record<string, PrimitiveConfigValue> = {}
 
 export function AppearanceTab() {
   const t = useTranslations("settings.appearance")
+  const tSettings = useTranslations("settings")
+  const tVal = useTranslations("settings.validation")
+  const tPlugins = useTranslations("settings.plugins")
+  const tCommon = useTranslations("common")
   const tPresets = useTranslations("theme.presets")
   const tTheme = useTranslations("theme")
   const { appearance, behavior, snapshot, updatePreferences, flushPreferences, applySnapshot } =
     useSettings()
   const [wallpaperBusy, setWallpaperBusy] = useState(false)
+  const [restoreConfirmOpen, setRestoreConfirmOpen] = useState(false)
 
   const patchAppearance = useCallback(
     (patch: Partial<AppearanceSettings>, options?: ScheduleUpdateOptions) => {
@@ -1883,18 +1899,24 @@ export function AppearanceTab() {
 
   const handleUploadWallpaperMedia = useCallback(
     async (file: File) => {
+      const sizeErr = validateUploadFileSize(file.size)
+      if (sizeErr) {
+        toast.error(tVal(sizeErr))
+        return
+      }
       setWallpaperBusy(true)
       try {
         const next = await uploadBrowserWallpaperMedia(file)
         applySnapshot(next)
         toast.success(t("wallpaperMediaUploaded"))
       } catch (error) {
-        toast.error(error instanceof Error ? error.message : t("wallpaperMediaUploadFailed"))
+        const codeKey = resolveSettingsErrorCodeKey(error)
+        toast.error(codeKey ? tSettings(codeKey) : t("wallpaperMediaUploadFailed"))
       } finally {
         setWallpaperBusy(false)
       }
     },
-    [applySnapshot, t]
+    [applySnapshot, t, tSettings, tVal]
   )
 
   const handleRestoreWallpaperPlugin = useCallback(async () => {
@@ -1904,11 +1926,12 @@ export function AppearanceTab() {
       applySnapshot(next)
       toast.success(t("wallpaperRestored"))
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("wallpaperRestoreFailed"))
+      const codeKey = resolveSettingsErrorCodeKey(error)
+      toast.error(codeKey ? tSettings(codeKey) : t("wallpaperRestoreFailed"))
     } finally {
       setWallpaperBusy(false)
     }
-  }, [applySnapshot, t])
+  }, [applySnapshot, t, tSettings])
 
   const handleUseLocalMedia = useCallback(
     (assetPath: string) => {
@@ -2177,11 +2200,40 @@ export function AppearanceTab() {
                   size="sm"
                   variant="secondary"
                   disabled={wallpaperBusy}
-                  onClick={() => void handleRestoreWallpaperPlugin()}
+                  onClick={() => setRestoreConfirmOpen(true)}
                 >
                   <RotateCcwIcon className="size-4" aria-hidden />
                   {t("restoreWallpaperCta")}
                 </Button>
+                <AlertDialog
+                  open={restoreConfirmOpen}
+                  onOpenChange={(open) => {
+                    if (!open && !wallpaperBusy) setRestoreConfirmOpen(false)
+                  }}
+                >
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>{tPlugins("restoreConfirmTitle")}</AlertDialogTitle>
+                      <AlertDialogDescription>{tPlugins("restoreConfirmDescription")}</AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel disabled={wallpaperBusy}>{tCommon("cancel")}</AlertDialogCancel>
+                      <Button
+                        type="button"
+                        disabled={wallpaperBusy}
+                        onClick={async () => {
+                          try {
+                            await handleRestoreWallpaperPlugin()
+                          } finally {
+                            setRestoreConfirmOpen(false)
+                          }
+                        }}
+                      >
+                        {wallpaperBusy ? tCommon("loading") : tPlugins("restoreConfirmCta")}
+                      </Button>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
               </div>
             ) : (
               <>

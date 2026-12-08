@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/badge"
 import type { ProjectAnalysisJob, ProjectDetail } from "@/lib/api/types"
 import { projectAuditIsClean } from "@/lib/projects/project-detail-list"
 import type { ProjectDetailMetrics } from "@/lib/projects/project-metrics"
+import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 
 interface ProjectDetailHeaderProps {
   detail: ProjectDetail
@@ -67,7 +68,7 @@ export function ProjectDetailHeader({
           <p className="shrink-0 text-caption text-muted-foreground">
             {t("summary.readAt")}{" "}
             <time dateTime={detail.readAt} className="font-medium text-foreground">
-              {format.dateTime(new Date(detail.readAt), { dateStyle: "medium", timeStyle: "short" })}
+              {safeFormatDateTime(format, detail.readAt, { dateStyle: "medium", timeStyle: "short" })}
             </time>
           </p>
         </div>

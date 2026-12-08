@@ -13,15 +13,29 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { useNavigationLeaveGuard } from "@/hooks/use-navigation-leave-guard"
 import { validateServerDraftFields } from "@/lib/settings/settings-validation"
 import type { PrivilegedSettingsPatch, SettingsSnapshot } from "@/lib/settings/types"
 
+interface ServerDraftState {
+  commitGeneration: number
+  mode: "development" | "production"
+  host: "127.0.0.1" | "localhost" | "::1"
+  port: string
+  globalPrefix: string
+  version: string
+  listOriginCors: string
+  exportSwaggerApiJson: boolean
+}
+
 export function ServerTab({
   snapshot,
+  commitGeneration = 0,
   busy,
   onPreviewUpdate,
 }: {
   snapshot: SettingsSnapshot
+  commitGeneration?: number
   busy: boolean
   onPreviewUpdate: (patch: PrivilegedSettingsPatch) => Promise<void>
 }) {
@@ -31,13 +45,73 @@ export function ServerTab({
   const srv = snapshot.document.server
   const paths = snapshot.systemPaths
 
-  const [mode, setMode] = useState<"development" | "production">(srv.mode)
-  const [host, setHost] = useState<"127.0.0.1" | "localhost" | "::1">(srv.host)
-  const [port, setPort] = useState(String(srv.port))
-  const [globalPrefix, setGlobalPrefix] = useState(srv.globalPrefix)
-  const [version, setVersion] = useState(srv.version)
-  const [listOriginCors, setListOriginCors] = useState(srv.listOriginCors)
-  const [exportSwaggerApiJson, setExportSwaggerApiJson] = useState(srv.exportSwaggerApiJson)
+  const [draft, setDraft] = useState<ServerDraftState | null>(null)
+  const activeDraft: ServerDraftState =
+    draft && draft.commitGeneration === commitGeneration
+      ? draft
+      : {
+          commitGeneration,
+          mode: srv.mode,
+          host: srv.host,
+          port: String(srv.port),
+          globalPrefix: srv.globalPrefix,
+          version: srv.version,
+          listOriginCors: srv.listOriginCors,
+          exportSwaggerApiJson: srv.exportSwaggerApiJson,
+        }
+
+  const mode = activeDraft.mode
+  const host = activeDraft.host
+  const port = activeDraft.port
+  const globalPrefix = activeDraft.globalPrefix
+  const version = activeDraft.version
+  const listOriginCors = activeDraft.listOriginCors
+  const exportSwaggerApiJson = activeDraft.exportSwaggerApiJson
+
+  const updateDraft = (updater: (current: ServerDraftState) => ServerDraftState) => {
+    setDraft((prev) => {
+      const current =
+        prev && prev.commitGeneration === commitGeneration
+          ? prev
+          : {
+              commitGeneration,
+              mode: srv.mode,
+              host: srv.host,
+              port: String(srv.port),
+              globalPrefix: srv.globalPrefix,
+              version: srv.version,
+              listOriginCors: srv.listOriginCors,
+              exportSwaggerApiJson: srv.exportSwaggerApiJson,
+            }
+      return { ...updater(current), commitGeneration }
+    })
+  }
+
+  const setMode = (next: "development" | "production") =>
+    updateDraft((current) => ({ ...current, mode: next }))
+  const setHost = (next: "127.0.0.1" | "localhost" | "::1") =>
+    updateDraft((current) => ({ ...current, host: next }))
+  const setPort = (next: string) => updateDraft((current) => ({ ...current, port: next }))
+  const setGlobalPrefix = (next: string) =>
+    updateDraft((current) => ({ ...current, globalPrefix: next }))
+  const setVersion = (next: string) => updateDraft((current) => ({ ...current, version: next }))
+  const setListOriginCors = (next: string) =>
+    updateDraft((current) => ({ ...current, listOriginCors: next }))
+  const setExportSwaggerApiJson = (next: boolean) =>
+    updateDraft((current) => ({ ...current, exportSwaggerApiJson: next }))
+
+  const isDirty =
+    draft !== null &&
+    draft.commitGeneration === commitGeneration &&
+    (mode !== srv.mode ||
+      host !== srv.host ||
+      port !== String(srv.port) ||
+      globalPrefix !== srv.globalPrefix ||
+      version !== srv.version ||
+      listOriginCors !== srv.listOriginCors ||
+      exportSwaggerApiJson !== srv.exportSwaggerApiJson)
+
+  useNavigationLeaveGuard(isDirty)
 
   const fieldErrors = validateServerDraftFields({
     host,

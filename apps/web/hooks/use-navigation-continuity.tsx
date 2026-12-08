@@ -15,6 +15,7 @@ import {
 } from "react"
 
 import { useSettingsBehaviorOptional } from "@/components/settings/settings-provider"
+import { getDefaultBeforeUnloadRegistry, shouldBlockBeforeUnload } from "@/lib/ui/before-unload-guard"
 import { createCrossTabSync, createFocusRefreshGuard } from "@/lib/ui/cross-tab-sync"
 import {
   getDefaultNavigationStore,
@@ -126,7 +127,25 @@ function NavigationRuntimeSync({ store }: { store: NavigationStore }) {
   const isPendingRef = useRef(false)
   const behavior = useSettingsBehaviorOptional()
   const autoRefreshOnFocus = behavior?.autoRefreshOnFocus === true
+  const confirmBeforeNavigation = behavior?.confirmBeforeNavigation === true
+  const beforeUnloadRegistry = getDefaultBeforeUnloadRegistry()
+  const activeLeaveGuardCount = useSyncExternalStore(
+    beforeUnloadRegistry.subscribe,
+    beforeUnloadRegistry.getActiveCount,
+    serverZero,
+  )
+  const warnBeforeUnload = shouldBlockBeforeUnload(confirmBeforeNavigation, activeLeaveGuardCount)
   const [focusGuard] = useState(() => createFocusRefreshGuard())
+
+  useEffect(() => {
+    if (!warnBeforeUnload || typeof window === "undefined") return
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ""
+    }
+    window.addEventListener("beforeunload", handleBeforeUnload)
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload)
+  }, [warnBeforeUnload])
 
   useEffect(() => {
     isPendingRef.current = isPending

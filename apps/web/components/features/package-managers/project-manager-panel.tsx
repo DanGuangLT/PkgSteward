@@ -21,6 +21,8 @@ import type { PmState } from "@/lib/package-managers/pm-session"
 import type { PmJob, PmManager, PmWritableManager } from "@/lib/package-managers/pm-types"
 import { projectDetailHref } from "@/lib/projects/project-detail-list"
 import { pmActionDisabledReason } from "@/lib/ui/disabled-reasons"
+import { shouldAcceptEscapeCancelPreview } from "@/lib/settings/dialog-guards"
+import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 import { revealRegion } from "@/lib/ui/reveal-region"
 
 const WRITABLE: readonly PmWritableManager[] = ["npm", "pnpm"]
@@ -106,7 +108,7 @@ export function ProjectManagerPanel({ path }: { path: string }) {
   useEffect(() => {
     if (!previewPending) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || !stopPreview()) return
+      if (!shouldAcceptEscapeCancelPreview(event) || !stopPreview()) return
       event.preventDefault()
       previewButtonRef.current?.focus()
     }
@@ -172,7 +174,7 @@ export function ProjectManagerPanel({ path }: { path: string }) {
           <div className="min-w-0 border-t border-border/60 pt-2.5 sm:col-span-2">
             <dt className="sr-only">{t("asOfLabel")}</dt>
             <dd className="text-caption text-muted-foreground">
-              {t("asOf", { time: format.dateTime(new Date(context.asOf), { dateStyle: "medium", timeStyle: "short" }) })}
+              {t("asOf", { time: safeFormatDateTime(format, context.asOf, { dateStyle: "medium", timeStyle: "short" }) })}
             </dd>
           </div>
         </dl>

@@ -29,6 +29,8 @@ import {
   type PreferencesCoordinator,
   type ScheduleUpdateOptions,
 } from "@/lib/settings/preferences-coordinator"
+import { shouldToggleSettingsModalShortcut } from "@/lib/settings/dialog-guards"
+import { resolveSettingsErrorKey } from "@/lib/settings/settings-error"
 import {
   resolveActiveWallpaper,
   resolvedWallpaperEquals,
@@ -57,10 +59,12 @@ export interface SettingsActionsValue {
   ) => Promise<SettingsSnapshot | null>
   flushPreferences: () => Promise<SettingsSnapshot | null>
   applySnapshot: (next: SettingsSnapshot) => void
-  refreshSettings: () => Promise<SettingsSnapshot | null>
+  refreshSettings: (options?: { silent?: boolean }) => Promise<SettingsSnapshot | null>
   setSettingsOpen: (open: boolean) => void
   openSettings: () => void
   closeSettings: () => void
+  acquireModalBusy: () => () => void
+  isModalDismissBlocked: () => boolean
 }
 
 export interface SettingsModalValue {
@@ -69,6 +73,7 @@ export interface SettingsModalValue {
   setSettingsOpen: (open: boolean) => void
   openSettings: () => void
   closeSettings: () => void
+  isModalDismissBlocked: () => boolean
 }
 
 export interface SettingsLayoutValue {
@@ -131,7 +136,7 @@ export function SettingsProvider({
   initialLocale: string
   children: React.ReactNode
 }) {
-  const t = useTranslations("settings.messages")
+  const t = useTranslations("settings")
   const router = useRouter()
   const { setTheme } = useTheme()
 
@@ -163,11 +168,31 @@ export function SettingsProvider({
   const [settingsOpen, setSettingsOpenState] = useState(false)
 
   const snapshotRef = useRef<SettingsSnapshot | null>(null)
+  const settingsOpenRef = useRef(false)
   const callbacksRef = useRef({ router, setTheme, t })
   const coordinatorRef = useRef<PreferencesCoordinator | null>(null)
   const lastThemeModeRef = useRef<SettingsThemeMode | null>(null)
   const previewRafRef = useRef<number | null>(null)
   const pendingPreviewAppearanceRef = useRef<AppearanceSettings | null>(null)
+  const modalBusyCountRef = useRef(0)
+
+  const hasOpenAlertDialog = useCallback(() => {
+    return typeof document !== "undefined" && Boolean(document.querySelector('[data-slot="alert-dialog-content"]'))
+  }, [])
+
+  const isModalDismissBlocked = useCallback(() => {
+    return modalBusyCountRef.current > 0 || hasOpenAlertDialog()
+  }, [hasOpenAlertDialog])
+
+  const acquireModalBusy = useCallback(() => {
+    modalBusyCountRef.current += 1
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      modalBusyCountRef.current = Math.max(0, modalBusyCountRef.current - 1)
+    }
+  }, [])
 
   useEffect(() => {
     callbacksRef.current = { router, setTheme, t }
@@ -176,6 +201,10 @@ export function SettingsProvider({
   useEffect(() => {
     snapshotRef.current = snapshot
   }, [snapshot])
+
+  useEffect(() => {
+    settingsOpenRef.current = settingsOpen
+  }, [settingsOpen])
 
   const getCoordinator = useCallback((): PreferencesCoordinator => {
     if (!coordinatorRef.current) {
@@ -252,9 +281,7 @@ export function SettingsProvider({
           broadcastNavigationMutation("settings")
         },
         onError: ({ error }) => {
-          toast.error(
-            error instanceof Error ? error.message : callbacksRef.current.t("saveFailed")
-          )
+          toast.error(callbacksRef.current.t(resolveSettingsErrorKey(error, "saveFailed")))
         },
       })
     }
@@ -269,22 +296,28 @@ export function SettingsProvider({
     [getCoordinator]
   )
 
-  const refreshSettings = useCallback(async (): Promise<SettingsSnapshot | null> => {
-    try {
-      const next = await getBrowserSettings()
-      getCoordinator().applyAuthoritativeSnapshot(next)
-      return next
-    } catch {
-      return null
-    } finally {
-      setLoading(false)
-    }
-  }, [getCoordinator])
+  const refreshSettings = useCallback(
+    async (options?: { silent?: boolean }): Promise<SettingsSnapshot | null> => {
+      try {
+        const next = await getBrowserSettings()
+        getCoordinator().applyAuthoritativeSnapshot(next)
+        return next
+      } catch (error) {
+        if (!options?.silent) {
+          toast.error(callbacksRef.current.t(resolveSettingsErrorKey(error, "refreshFailed")))
+        }
+        return null
+      } finally {
+        setLoading(false)
+      }
+    },
+    [getCoordinator]
+  )
 
   useEffect(() => {
     return getDefaultNavigationStore().subscribeRemoteMutation((reason) => {
       if (reason === "settings") {
-        void refreshSettings()
+        void refreshSettings({ silent: true })
       }
     })
   }, [refreshSettings])
@@ -339,16 +372,19 @@ export function SettingsProvider({
 
   const setSettingsOpen = useCallback(
     (open: boolean) => {
+      if (!open && isModalDismissBlocked()) {
+        return
+      }
       setSettingsOpenState(open)
       if (!open) {
         void getCoordinator().flush()
         return
       }
       if (!snapshotRef.current) {
-        void refreshSettings()
+        void refreshSettings({ silent: true })
       }
     },
-    [getCoordinator, refreshSettings]
+    [getCoordinator, isModalDismissBlocked, refreshSettings]
   )
 
   const openSettings = useCallback(() => {
@@ -356,31 +392,36 @@ export function SettingsProvider({
   }, [setSettingsOpen])
 
   const closeSettings = useCallback(() => {
+    if (isModalDismissBlocked()) return
     setSettingsOpenState(false)
     void getCoordinator().flush()
-  }, [getCoordinator])
+  }, [getCoordinator, isModalDismissBlocked])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === ",") {
-        if (typeof window !== "undefined" && window.location.pathname === "/settings") {
-          return
-        }
-        event.preventDefault()
-        setSettingsOpenState((prev) => {
-          const next = !prev
-          if (!next) {
-            void getCoordinator().flush()
-          } else if (!snapshotRef.current) {
-            void refreshSettings()
-          }
-          return next
+      const pathname = typeof window !== "undefined" ? window.location.pathname : null
+      if (
+        !shouldToggleSettingsModalShortcut({
+          key: event.key,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+          altKey: event.altKey,
+          shiftKey: event.shiftKey,
+          repeat: event.repeat,
+          isComposing: event.isComposing,
+          pathname,
+          hasOpenAlertDialog: hasOpenAlertDialog(),
+          isBusy: modalBusyCountRef.current > 0,
         })
+      ) {
+        return
       }
+      event.preventDefault()
+      setSettingsOpen(!settingsOpenRef.current)
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [getCoordinator, refreshSettings])
+  }, [hasOpenAlertDialog, setSettingsOpen])
 
   const actionsValue = useMemo<SettingsActionsValue>(
     () => ({
@@ -391,11 +432,15 @@ export function SettingsProvider({
       setSettingsOpen,
       openSettings,
       closeSettings,
+      acquireModalBusy,
+      isModalDismissBlocked,
     }),
     [
+      acquireModalBusy,
       applySnapshot,
       closeSettings,
       flushPreferences,
+      isModalDismissBlocked,
       openSettings,
       refreshSettings,
       setSettingsOpen,
@@ -411,8 +456,9 @@ export function SettingsProvider({
       setSettingsOpen,
       openSettings,
       closeSettings,
+      isModalDismissBlocked,
     }),
-    [closeSettings, hasRestartPending, openSettings, setSettingsOpen, settingsOpen]
+    [closeSettings, hasRestartPending, isModalDismissBlocked, openSettings, setSettingsOpen, settingsOpen]
   )
 
   const fullValue = useMemo<SettingsContextValue>(

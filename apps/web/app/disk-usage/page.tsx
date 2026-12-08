@@ -3,6 +3,7 @@ import { getTranslations } from "next-intl/server"
 import { DiskUsagePanel } from "@/components/features/disk-usage/disk-usage-panel"
 import { Container } from "@/components/layout/container"
 import { getActiveDiskUsage } from "@/lib/api/disk-usage/disk-usage"
+import { loadLatestScanState } from "@/lib/api/scan-load"
 import { getLatestScan } from "@/lib/api/scans/scans"
 import { diskUsageHref } from "@/lib/disk-usage/disk-usage-list"
 import { resolveReturnTarget } from "@/lib/ui/navigation-targets"
@@ -15,12 +16,20 @@ export default async function DiskUsagePage({ searchParams }: {
     origin?: string | string[]
   }>
 }) {
-  const [query, t, activeJob, latestScan] = await Promise.all([
+  const [query, t, activeLoad, scanState] = await Promise.all([
     searchParams,
     getTranslations("diskUsage"),
-    getActiveDiskUsage().catch(() => null),
-    getLatestScan().catch(() => null),
+    loadLatestScanState(getActiveDiskUsage),
+    loadLatestScanState(getLatestScan),
   ])
+  const activeJob = activeLoad.kind === "ready" ? activeLoad.data : null
+  const latestScan = scanState.kind === "ready" ? scanState.data : null
+  const scanLoadErrorCode =
+    scanState.kind === "error"
+      ? scanState.code
+      : activeLoad.kind === "error"
+        ? activeLoad.code
+        : null
   const hasExplicitPath = typeof query.path === "string"
   const hasExplicitView = query.view === "directory" || query.view === "packages"
   const path = typeof query.path === "string" ? query.path : ""
@@ -45,6 +54,7 @@ export default async function DiskUsagePage({ searchParams }: {
         scanRoots={latestScan?.roots ?? []}
         scannedProjects={latestScan?.projects ?? []}
         hasScan={latestScan !== null}
+        scanLoadErrorCode={scanLoadErrorCode}
       />
     </Container>
   )

@@ -35,9 +35,11 @@ test("makeViewStateKey and normalizeResourceKey preserve lexical Windows/Unicode
 })
 
 test("validateReturnTarget accepts allowed same-origin routes with Windows & Unicode params", () => {
+  assert.equal(ALLOWED_INTERNAL_ROUTES.includes("/settings"), true)
   for (const route of ALLOWED_INTERNAL_ROUTES) {
     assert.equal(validateReturnTarget(route), route)
   }
+  assert.equal(validateReturnTarget("/settings"), "/settings")
   const winTarget = "/projects?path=D%3A%5CTEST%5CTh%C6%B0+m%E1%BB%A5c+%23%26%2B%25%3F"
   assert.equal(validateReturnTarget(winTarget), winTarget)
   assert.equal(validateReturnTarget("/?q=widget&sort=name"), "/?q=widget&sort=name")

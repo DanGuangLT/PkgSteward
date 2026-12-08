@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge"
 import type { ProjectAdvisory } from "@/lib/api/types"
 import { selectAdvisories, ADVISORY_SEVERITY_FILTERS, ADVISORY_EXPOSURE_FILTERS } from "@/lib/projects/detail-filters"
 import { ADVISORY_DISCOVERY, advisoryDiscoveryCodec } from "@/lib/projects/detail-discovery-state"
+import type messages from "@/messages/vi.json"
 
 export function ProjectAdvisories({ items, resourceKey }: { items: readonly ProjectAdvisory[]; resourceKey?: string }) {
   const t = useTranslations("projectDetail")
@@ -42,9 +43,11 @@ export function ProjectAdvisories({ items, resourceKey }: { items: readonly Proj
       </DiscoveryControls>
       {sorted.length === 0 ? <DiscoveryEmpty total={items.length} /> : (
         <div ref={listAnchorRef} className="min-w-0 scroll-mt-20 space-y-4">
-          <ul className="min-w-0 space-y-4">{advisoriesPagination.items.map(item => (
+          <ul className="min-w-0 space-y-4">{advisoriesPagination.items.map(item => {
+            const severityKey = `audit.severities.${item.severity}` as `audit.severities.${keyof typeof messages.projectDetail.audit.severities}`
+            return (
             <li key={JSON.stringify([item.name, item.id, item.range])} className="min-w-0 space-y-3 rounded-md border border-border bg-card p-4 text-body-sm text-card-foreground [overflow-wrap:anywhere]">
-              <Badge variant="outline" className="h-auto min-h-6 max-w-full py-1 leading-tight whitespace-normal"><AlertTriangleIcon aria-hidden="true" />{t("audit.severity")}: {t(`audit.severities.${item.severity}`)}</Badge>
+              <Badge variant="outline" className="h-auto min-h-6 max-w-full py-1 leading-tight whitespace-normal"><AlertTriangleIcon aria-hidden="true" />{t("audit.severity")}: {t.has(severityKey) ? t(severityKey) : item.severity}</Badge>
               <h3 className="text-heading-md">{item.url !== null ? (
                 <a href={item.url} rel="noreferrer" target="_blank" className="rounded-sm text-ink-soft underline focus-ring">{item.title}</a>
               ) : item.title}</h3>
@@ -55,7 +58,8 @@ export function ProjectAdvisories({ items, resourceKey }: { items: readonly Proj
                 <div><dt className="text-muted-foreground">{t("audit.range")}</dt><dd className="font-mono">{item.range}</dd></div>
               </dl>
             </li>
-          ))}</ul>
+            )
+          })}</ul>
           <ListPagination
             meta={advisoriesPagination.meta}
             pageSize={advisoriesPagination.pageSize}

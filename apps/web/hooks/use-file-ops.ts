@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 
+import { useNavigationLeaveGuard } from "@/hooks/use-navigation-leave-guard"
 import {
   createFileOpsSession, type FileOpsActions, type FileOpsEnvironment, type FileOpsSnapshot,
 } from "@/lib/file-ops/file-ops-session"
@@ -38,6 +39,14 @@ export function useFileOps(): FileOpsController {
   const [session] = useState(() => createFileOpsSession(browserEnvironment))
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot)
   const invalidatedKeyRef = useRef<string | null>(null)
+  const fileOpsPhase = snapshot.state.phase
+  useNavigationLeaveGuard(
+    fileOpsPhase === "starting" ||
+      fileOpsPhase === "measuring" ||
+      fileOpsPhase === "executing" ||
+      fileOpsPhase === "operating" ||
+      fileOpsPhase === "unconfirmed"
+  )
   useEffect(() => session.connect(), [session])
   useEffect(() => {
     const { phase, operation } = snapshot.state

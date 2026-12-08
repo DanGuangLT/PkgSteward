@@ -15,6 +15,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { ProjectAnalysisCode, ProjectAnalysisJob, ProjectDependency, ProjectOutdated } from "@/lib/api/types"
 import { createProjectDependencyBadgeReader, createProjectDependencyRowsReader } from "@/lib/projects/project-detail-list"
+import type messages from "@/messages/vi.json"
 
 function DependencyName({ dependency, badges }: {
   dependency: ProjectDependency
@@ -46,7 +47,9 @@ function DependencyName({ dependency, badges }: {
 
 function DependencyWarning({ warning }: { warning: ProjectAnalysisCode | null | undefined }) {
   const t = useTranslations("projectDetail")
-  return warning ? <p className="mt-2 text-body-sm font-medium text-warning"><AlertTriangleIcon aria-hidden="true" className="mr-1.5 inline size-4" />{t(`errors.${warning}`)}</p> : null
+  if (!warning) return null
+  const key = `errors.${warning}` as `errors.${keyof typeof messages.projectDetail.errors}`
+  return <p className="mt-2 text-body-sm font-medium text-warning"><AlertTriangleIcon aria-hidden="true" className="mr-1.5 inline size-4" />{t.has(key) ? t(key) : t("errors.UNKNOWN")}</p>
 }
 
 function DependencyVersions({ lockedVersions, result }: { lockedVersions: readonly string[]; result?: ProjectOutdated }) {

@@ -29,7 +29,13 @@ interface SubmittedCriteria {
   label: string | null
 }
 
-export function CleanupPanel({ scanContext }: { scanContext: CleanupScanContext | null }) {
+export function CleanupPanel({
+  scanContext,
+  scanLoadErrorCode = null,
+}: {
+  scanContext: CleanupScanContext | null
+  scanLoadErrorCode?: string | null
+}) {
   const t = useTranslations("fileOps")
   const tDisabled = useTranslations("disabledReasons")
   const controller = useFileOps()
@@ -156,7 +162,7 @@ export function CleanupPanel({ scanContext }: { scanContext: CleanupScanContext 
 
   return (
     <section className="flex min-w-0 flex-col gap-6" aria-label={t("cleanup.title")}>
-      <CleanupScanBanner scanContext={scanContext} />
+      <CleanupScanBanner scanContext={scanContext} scanLoadErrorCode={scanLoadErrorCode} />
 
       {isCleanupReview ? (
         <ActiveCriteriaBar

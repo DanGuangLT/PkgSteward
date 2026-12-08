@@ -6,6 +6,15 @@ import { useLocale, useTranslations } from "next-intl"
 
 import { UnitNumberInput } from "@/components/features/settings/unit-number-input"
 import { useSettingsBehavior } from "@/components/settings/settings-provider"
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -13,6 +22,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { useNavigationLeaveGuard } from "@/hooks/use-navigation-leave-guard"
 import {
   formatDurationHintMs,
   inferScanRootMode,
@@ -20,6 +30,7 @@ import {
   validateMaxDepthInput,
   validateScanRootInput,
   validateTimeoutInput,
+  willWildcardReplaceCustomPaths,
 } from "@/lib/settings/settings-validation"
 import type { PrivilegedSettingsPatch, SettingsSnapshot, SettingValueSource } from "@/lib/settings/types"
 
@@ -28,35 +39,124 @@ function SourceBadge({ source }: { source: SettingValueSource }) {
   return <Badge variant={source === "settings" ? "default" : "secondary"}>{t(source)}</Badge>
 }
 
+interface RuntimeDraftState {
+  commitGeneration: number
+  scanMode: "all" | "drives" | "custom"
+  selectedDrives: string[]
+  scanPaths: string[]
+  maxScanDepth: string
+  scanTimeoutEnabled: boolean
+  scanTimeoutMs: string
+  npmTimeoutEnabled: boolean
+  npmTimeoutMs: string
+}
+
 export function RuntimeTab({
   snapshot,
+  commitGeneration = 0,
   busy,
   onPreviewUpdate,
 }: {
   snapshot: SettingsSnapshot
+  commitGeneration?: number
   busy: boolean
   onPreviewUpdate: (patch: PrivilegedSettingsPatch) => Promise<void>
 }) {
   const t = useTranslations("settings.runtime")
   const tVal = useTranslations("settings.validation")
+  const tCommon = useTranslations("common")
   const locale = useLocale() === "en" ? "en" : "vi"
   const behavior = useSettingsBehavior()
   const initial = snapshot.document.runtime
   const availableDrives = snapshot.availableDrives ?? []
 
-  const initialInferred = inferScanRootMode(initial.scanRootPaths, availableDrives)
-  const [scanMode, setScanMode] = useState<"all" | "drives" | "custom">(initialInferred.mode)
-  const [selectedDrives, setSelectedDrives] = useState<string[]>(initialInferred.selectedDrives)
-  const [scanPaths, setScanPaths] = useState<string[]>(initialInferred.customPaths)
+  const baseInferred = inferScanRootMode(initial.scanRootPaths, availableDrives)
+  const [draft, setDraft] = useState<RuntimeDraftState | null>(null)
+  const activeDraft: RuntimeDraftState =
+    draft && draft.commitGeneration === commitGeneration
+      ? draft
+      : {
+          commitGeneration,
+          scanMode: baseInferred.mode,
+          selectedDrives: baseInferred.selectedDrives,
+          scanPaths: baseInferred.customPaths,
+          maxScanDepth: String(initial.maxScanDepth),
+          scanTimeoutEnabled: initial.scanTimeoutMs !== null,
+          scanTimeoutMs: String(initial.scanTimeoutMs ?? 900_000),
+          npmTimeoutEnabled: initial.npmCommandTimeoutMs !== null,
+          npmTimeoutMs: String(initial.npmCommandTimeoutMs ?? 300_000),
+        }
+
+  const scanMode = activeDraft.scanMode
+  const selectedDrives = activeDraft.selectedDrives
+  const scanPaths = activeDraft.scanPaths
+  const maxScanDepth = activeDraft.maxScanDepth
+  const scanTimeoutEnabled = activeDraft.scanTimeoutEnabled
+  const scanTimeoutMs = activeDraft.scanTimeoutMs
+  const npmTimeoutEnabled = activeDraft.npmTimeoutEnabled
+  const npmTimeoutMs = activeDraft.npmTimeoutMs
+
+  const updateDraft = (updater: (current: RuntimeDraftState) => RuntimeDraftState) => {
+    setDraft((prev) => {
+      const current =
+        prev && prev.commitGeneration === commitGeneration
+          ? prev
+          : {
+              commitGeneration,
+              scanMode: baseInferred.mode,
+              selectedDrives: baseInferred.selectedDrives,
+              scanPaths: baseInferred.customPaths,
+              maxScanDepth: String(initial.maxScanDepth),
+              scanTimeoutEnabled: initial.scanTimeoutMs !== null,
+              scanTimeoutMs: String(initial.scanTimeoutMs ?? 900_000),
+              npmTimeoutEnabled: initial.npmCommandTimeoutMs !== null,
+              npmTimeoutMs: String(initial.npmCommandTimeoutMs ?? 300_000),
+            }
+      return { ...updater(current), commitGeneration }
+    })
+  }
+
+  const setScanMode = (next: "all" | "drives" | "custom") =>
+    updateDraft((current) => ({ ...current, scanMode: next }))
+  const setSelectedDrives = (next: string[] | ((prev: string[]) => string[])) =>
+    updateDraft((current) => ({
+      ...current,
+      selectedDrives: typeof next === "function" ? next(current.selectedDrives) : next,
+    }))
+  const setScanPaths = (next: string[] | ((prev: string[]) => string[])) =>
+    updateDraft((current) => ({
+      ...current,
+      scanPaths: typeof next === "function" ? next(current.scanPaths) : next,
+    }))
+  const setMaxScanDepth = (next: string) =>
+    updateDraft((current) => ({ ...current, maxScanDepth: next }))
+  const setScanTimeoutEnabled = (next: boolean) =>
+    updateDraft((current) => ({ ...current, scanTimeoutEnabled: next }))
+  const setScanTimeoutMs = (next: string) =>
+    updateDraft((current) => ({ ...current, scanTimeoutMs: next }))
+  const setNpmTimeoutEnabled = (next: boolean) =>
+    updateDraft((current) => ({ ...current, npmTimeoutEnabled: next }))
+  const setNpmTimeoutMs = (next: string) =>
+    updateDraft((current) => ({ ...current, npmTimeoutMs: next }))
+
   const [newPathInput, setNewPathInput] = useState("")
   const [addAttempted, setAddAttempted] = useState(false)
-
-  const [maxScanDepth, setMaxScanDepth] = useState(String(initial.maxScanDepth))
-  const [scanTimeoutEnabled, setScanTimeoutEnabled] = useState(initial.scanTimeoutMs !== null)
-  const [scanTimeoutMs, setScanTimeoutMs] = useState(String(initial.scanTimeoutMs ?? 900_000))
-  const [npmTimeoutEnabled, setNpmTimeoutEnabled] = useState(initial.npmCommandTimeoutMs !== null)
-  const [npmTimeoutMs, setNpmTimeoutMs] = useState(String(initial.npmCommandTimeoutMs ?? 300_000))
   const [submitted, setSubmitted] = useState(false)
+  const [wildcardConfirmOpen, setWildcardConfirmOpen] = useState(false)
+
+  const isDirty =
+    draft !== null &&
+    draft.commitGeneration === commitGeneration &&
+    (scanMode !== baseInferred.mode ||
+      JSON.stringify(selectedDrives) !== JSON.stringify(baseInferred.selectedDrives) ||
+      JSON.stringify(scanPaths) !== JSON.stringify(baseInferred.customPaths) ||
+      maxScanDepth !== String(initial.maxScanDepth) ||
+      scanTimeoutEnabled !== (initial.scanTimeoutMs !== null) ||
+      (scanTimeoutEnabled && scanTimeoutMs !== String(initial.scanTimeoutMs ?? 900_000)) ||
+      npmTimeoutEnabled !== (initial.npmCommandTimeoutMs !== null) ||
+      (npmTimeoutEnabled && npmTimeoutMs !== String(initial.npmCommandTimeoutMs ?? 300_000)))
+
+  useNavigationLeaveGuard(isDirty)
 
   const livePathError =
     newPathInput.trim() !== "" || addAttempted ? validateScanRootInput(newPathInput) : null
@@ -88,6 +188,10 @@ export function RuntimeTab({
     if (code) return
 
     if (trimmed === "*") {
+      if (willWildcardReplaceCustomPaths(trimmed, scanPaths)) {
+        setWildcardConfirmOpen(true)
+        return
+      }
       setScanMode("all")
       setScanPaths([])
       setNewPathInput("")
@@ -413,6 +517,30 @@ export function RuntimeTab({
           </CardContent>
         </Card>
       )}
+      <AlertDialog open={wildcardConfirmOpen} onOpenChange={setWildcardConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("wildcardConfirmTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>{t("wildcardConfirmDescription")}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{tCommon("cancel")}</AlertDialogCancel>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                setScanMode("all")
+                setScanPaths([])
+                setNewPathInput("")
+                setAddAttempted(false)
+                setWildcardConfirmOpen(false)
+              }}
+            >
+              {t("wildcardConfirmCta")}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </form>
   )
 }

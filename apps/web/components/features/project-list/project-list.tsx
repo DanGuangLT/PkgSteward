@@ -9,6 +9,7 @@ import { ProjectListKpiStrip } from "@/components/features/project-list/project-
 import { ScanControls } from "@/components/features/project-list/scan-controls"
 import { ListDiscoveryFilter } from "@/components/shared/list-discovery"
 import { ListPagination, useListPagination } from "@/components/shared/list-pagination"
+import { RetryRefreshButton } from "@/components/shared/retry-refresh-button"
 import { Button } from "@/components/ui/button"
 import {
   Empty,
@@ -61,7 +62,9 @@ import {
   readProjectListUrlOverrides,
   type ProjectListViewState,
 } from "@/lib/ui/navigation-targets"
+import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 import { cn } from "@/lib/utils"
+import type messages from "@/messages/vi.json"
 
 const PROJECT_LIST_KEY = makeViewStateKey("projects")
 const PROJECT_QUICK_VIEW_KEY = makeViewStateKey("projects-quick-view")
@@ -291,7 +294,7 @@ export function ProjectList({ initial, activeScan, referenceTime }: ProjectListP
           <p className="text-body-sm text-muted-foreground">
             {t("summary.scannedAt")}{" "}
             <time dateTime={snapshot.finishedAt} className="font-medium text-foreground">
-              {format.dateTime(new Date(snapshot.finishedAt), { dateStyle: "medium", timeStyle: "short" })}
+              {safeFormatDateTime(format, snapshot.finishedAt, { dateStyle: "medium", timeStyle: "short" })}
             </time>
           </p>
         ) : <div />}
@@ -337,12 +340,15 @@ export function ProjectList({ initial, activeScan, referenceTime }: ProjectListP
                 <p>{t("drift.description")}</p>
               </div>
               <ul className="space-y-1 text-caption">
-                {driftedItems.slice(0, 3).map((item) => (
+                {driftedItems.slice(0, 3).map((item) => {
+                  const statusKey = `drift.statuses.${item.status}` as `drift.statuses.${keyof typeof messages.projects.drift.statuses}`
+                  return (
                   <li key={item.path} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                     <span className="font-mono [overflow-wrap:anywhere]">{item.path}</span>
-                    <span>· {t(`drift.statuses.${item.status}`)}</span>
+                    <span>· {t.has(statusKey) ? t(statusKey) : item.status}</span>
                   </li>
-                ))}
+                  )
+                })}
               </ul>
               {driftedItems.length > 3 ? (
                 <p className="text-caption">
@@ -369,7 +375,10 @@ export function ProjectList({ initial, activeScan, referenceTime }: ProjectListP
 
       {initial.kind === "error" ? (
         <ProjectEmpty title={t("errors.title")} description={errorMessage}>
-          <p className="text-muted-foreground">{t("errors.backendHint")}</p>
+          <div className="flex flex-col items-center gap-3">
+            <p className="text-muted-foreground">{t("errors.backendHint")}</p>
+            <RetryRefreshButton />
+          </div>
         </ProjectEmpty>
       ) : initial.kind === "empty" ? (
         <ProjectEmpty title={t("empty.title")} description={t("empty.description")} />

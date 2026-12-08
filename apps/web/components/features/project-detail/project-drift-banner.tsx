@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { useNavigationContinuity } from "@/hooks/use-navigation-continuity"
 import { refreshBrowserProject, startBrowserScan } from "@/lib/api/scans/scan-browser"
 import type { ScanDriftStatus } from "@/lib/api/types"
+import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 
 type DriftBannerFeedback = "unchanged" | "updated" | "removed" | "inaccessible" | "error" | "rescanError"
 
@@ -120,7 +121,7 @@ export function ProjectDriftBanner({
           <p>
             {t("drift.scannedAt")}{" "}
             <time dateTime={scanFinishedAt} className="font-medium text-foreground">
-              {format.dateTime(new Date(scanFinishedAt), { dateStyle: "medium", timeStyle: "short" })}
+              {safeFormatDateTime(format, scanFinishedAt, { dateStyle: "medium", timeStyle: "short" })}
             </time>
           </p>
         ) : null}

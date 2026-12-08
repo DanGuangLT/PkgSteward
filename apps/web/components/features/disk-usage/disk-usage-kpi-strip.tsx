@@ -7,6 +7,8 @@ import { DiskSize } from "@/components/features/disk-usage/disk-usage-items"
 import { Badge } from "@/components/ui/badge"
 import type { DiskUsageJob } from "@/lib/api/types"
 import type { DiskUsageMetrics } from "@/lib/disk-usage/disk-usage-metrics"
+import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
+import type messages from "@/messages/vi.json"
 
 interface DiskUsageKpiStripProps {
   job: DiskUsageJob
@@ -17,6 +19,9 @@ interface DiskUsageKpiStripProps {
 export function DiskUsageKpiStrip({ job, metrics, previousSnapshot }: DiskUsageKpiStripProps) {
   const t = useTranslations("diskUsage")
   const format = useFormatter()
+  const statusKey = `status.${job.status}` as `status.${keyof typeof messages.diskUsage.status}`
+  const stopKey = job.stopReason ? (`stops.${job.stopReason}` as `stops.${keyof typeof messages.diskUsage.stops}`) : null
+  const failureKey = job.failureCode ? (`failures.${job.failureCode}` as `failures.${keyof typeof messages.diskUsage.failures}`) : null
 
   return (
     <div className="space-y-3">
@@ -82,10 +87,10 @@ export function DiskUsageKpiStrip({ job, metrics, previousSnapshot }: DiskUsageK
           <p className="text-body-sm font-semibold text-foreground">
             {job.measuredAt ? (
               <time dateTime={job.measuredAt}>
-                {format.dateTime(new Date(job.measuredAt), { dateStyle: "medium", timeStyle: "short" })}
+                {safeFormatDateTime(format, job.measuredAt, { dateStyle: "medium", timeStyle: "short" })}
               </time>
             ) : (
-              t(`status.${job.status}`)
+              t.has(statusKey) ? t(statusKey) : job.status
             )}
           </p>
           <p className="text-caption text-muted-foreground">
@@ -105,8 +110,8 @@ export function DiskUsageKpiStrip({ job, metrics, previousSnapshot }: DiskUsageK
 
       {job.stopReason || job.failureCode ? (
         <div role="status" className="space-y-1 rounded-md border border-warning/40 bg-warning-soft px-3.5 py-2.5 text-body-sm font-medium text-warning">
-          {job.stopReason ? <p>{t(`stops.${job.stopReason}`)}</p> : null}
-          {job.failureCode ? <p>{t(`failures.${job.failureCode}`)}</p> : null}
+          {stopKey ? <p>{t.has(stopKey) ? t(stopKey) : t("errors.generic")}</p> : null}
+          {failureKey ? <p>{t.has(failureKey) ? t(failureKey) : t("errors.generic")}</p> : null}
         </div>
       ) : null}
 
