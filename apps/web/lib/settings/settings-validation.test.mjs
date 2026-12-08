@@ -3,11 +3,14 @@ import assert from "node:assert/strict"
 import {
   formatDurationHintMs,
   inferScanRootMode,
+  MAX_BACKUP_JSON_BYTES,
   MAX_TIMEOUT_MS,
+  MAX_UPLOAD_BYTES,
   normalizeDrivePath,
   parseImportSettingsJson,
   resolvePluginFieldUnit,
   resolveWallpaperImagePreviewUrl,
+  validateBackupFileSize,
   validateBackupImportText,
   validateMaxDepthInput,
   validatePluginConfigDraft,
@@ -20,8 +23,10 @@ import {
   validateTrustedRegistriesInput,
   validateSurfaceGlassDraft,
   validateTextReadabilityDraft,
+  validateUploadFileSize,
   validateWallpaperMediaUrl,
   validateWallpaperTuningDraft,
+  willWildcardReplaceCustomPaths,
 } from "./settings-validation.ts"
 
 test("validateScanRootInput accepts absolute paths and rejects relative, traversal, and mixed wildcards", () => {
@@ -299,4 +304,24 @@ test("validateTextReadabilityDraft checks custom HEX color and integer ranges", 
       textOutlineWidthPx: "TEXT_OUTLINE_RANGE",
     }
   )
+})
+
+test("validateBackupFileSize and validateUploadFileSize reject oversized files before upload or text read", () => {
+  assert.equal(MAX_BACKUP_JSON_BYTES, 256 * 1024)
+  assert.equal(MAX_UPLOAD_BYTES, 25 * 1024 * 1024)
+
+  assert.equal(validateBackupFileSize(0), null)
+  assert.equal(validateBackupFileSize(MAX_BACKUP_JSON_BYTES), null)
+  assert.equal(validateBackupFileSize(MAX_BACKUP_JSON_BYTES + 1), "BACKUP_TOO_LARGE")
+
+  assert.equal(validateUploadFileSize(1024), null)
+  assert.equal(validateUploadFileSize(MAX_UPLOAD_BYTES), null)
+  assert.equal(validateUploadFileSize(MAX_UPLOAD_BYTES + 1), "UPLOAD_TOO_LARGE")
+})
+
+test("willWildcardReplaceCustomPaths detects when * would wipe an existing custom paths list", () => {
+  assert.equal(willWildcardReplaceCustomPaths("*", ["D:\\Projects"]), true)
+  assert.equal(willWildcardReplaceCustomPaths(" * ", ["D:\\Projects", "E:\\Work"]), true)
+  assert.equal(willWildcardReplaceCustomPaths("*", []), false)
+  assert.equal(willWildcardReplaceCustomPaths("D:\\Other", ["D:\\Projects"]), false)
 })

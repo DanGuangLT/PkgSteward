@@ -1789,6 +1789,7 @@
       "PLUGIN_CONFIG_STRING_TOO_LONG": "Plugin text setting cannot exceed 1024 characters.",
       "BACKUP_EMPTY": "Paste or choose a settings JSON file first.",
       "BACKUP_TOO_LARGE": "Settings JSON exceeds the 256 KB size limit.",
+      "UPLOAD_TOO_LARGE": "Selected file exceeds the 25 MB maximum upload limit.",
       "BACKUP_INVALID_JSON": "Input is not a valid JSON object.",
       "BACKUP_FORBIDDEN_KEY": "JSON contains forbidden prototype keys (__proto__, constructor, prototype).",
       "BACKUP_DATA_DIR_FORBIDDEN": "PKGSTEWARD_DATA_DIR cannot be imported into settings.json.",
@@ -2110,7 +2111,10 @@
       "scanTimeoutLabel": "Scan timeout (SCAN_TIMEOUT_MS)",
       "npmTimeoutLabel": "Command runner timeout (NPM_COMMAND_TIMEOUT_MS)",
       "noTimeLimit": "No time limit (default)",
-      "previewSaveCta": "Preview & apply changes"
+      "previewSaveCta": "Preview & apply changes",
+      "wildcardConfirmTitle": "Replace custom folders with \"*\"?",
+      "wildcardConfirmDescription": "Switching to \"*\" clears your current custom folders list and scans all fixed drives instead.",
+      "wildcardConfirmCta": "Switch to \"*\""
     },
     "server": {
       "restartPendingBanner": "Saved server settings ({fields}) differ from the running process. Restart the backend to apply.",
@@ -2158,6 +2162,9 @@
       "installUrlLabel": "Or install from GitHub link, npm:package, or HTTPS URL",
       "installFromUrlCta": "Preview & install",
       "restoreDefaultsCta": "Restore defaults",
+      "restoreConfirmTitle": "Restore pre-installed default plugins?",
+      "restoreConfirmDescription": "This restores the built-in default plugins back into your plugins directory.",
+      "restoreConfirmCta": "Restore defaults",
       "preinstalledBadge": "Pre-installed",
       "uninstallCta": "Uninstall",
       "uninstallAria": "Uninstall {name}",

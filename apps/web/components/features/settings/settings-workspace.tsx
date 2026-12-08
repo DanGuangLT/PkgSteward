@@ -32,6 +32,7 @@ import { useSettings } from "@/components/settings/settings-provider"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { useNavigationLeaveGuard } from "@/hooks/use-navigation-leave-guard"
 import {
   executeBrowserPluginInstall,
   executeBrowserPluginUninstall,
@@ -112,6 +113,8 @@ export function SettingsWorkspace({
     if (!busy) return
     return acquireModalBusy()
   }, [acquireModalBusy, busy])
+
+  useNavigationLeaveGuard(busy)
 
   const runPreview = async (factory: () => Promise<SettingsPreviewResponse>) => {
     setBusy(true)

@@ -1799,6 +1799,7 @@
       "PLUGIN_CONFIG_STRING_TOO_LONG": "Chuỗi cấu hình plugin không được vượt quá 1024 ký tự.",
       "BACKUP_EMPTY": "Hãy chọn hoặc dán nội dung JSON settings trước.",
       "BACKUP_TOO_LARGE": "Nội dung JSON vượt quá giới hạn 256 KB.",
+      "UPLOAD_TOO_LARGE": "Tệp tải lên vượt quá giới hạn tối đa 25 MB.",
       "BACKUP_INVALID_JSON": "Nội dung không phải JSON object hợp lệ.",
       "BACKUP_FORBIDDEN_KEY": "JSON chứa khóa bị cấm (__proto__, constructor, prototype).",
       "BACKUP_DATA_DIR_FORBIDDEN": "Không thể nhập trường PKGSTEWARD_DATA_DIR từ tệp JSON.",
@@ -2120,7 +2121,10 @@
       "scanTimeoutLabel": "Giới hạn thời gian quét (SCAN_TIMEOUT_MS)",
       "npmTimeoutLabel": "Giới hạn thời gian chạy lệnh npm/pnpm (NPM_COMMAND_TIMEOUT_MS)",
       "noTimeLimit": "Không giới hạn thời gian (mặc định an toàn)",
-      "previewSaveCta": "Xem lại & áp dụng thay đổi"
+      "previewSaveCta": "Xem lại & áp dụng thay đổi",
+      "wildcardConfirmTitle": "Thay thế danh sách thư mục bằng \"*\"?",
+      "wildcardConfirmDescription": "Bạn đang có các thư mục quét tùy chỉnh. Chuyển sang \"*\" sẽ xoá danh sách đó và cho phép quét toàn bộ ổ đĩa cố định.",
+      "wildcardConfirmCta": "Chuyển sang \"*\""
     },
     "server": {
       "restartPendingBanner": "Cấu hình máy chủ đã lưu thay đổi ({fields}) nhưng backend đang chạy vẫn giữ giá trị lúc khởi động. Khởi động lại backend để áp dụng hoàn toàn.",
@@ -2168,6 +2172,9 @@
       "installUrlLabel": "Hoặc dán liên kết GitHub, npm:tên-gói hay URL HTTPS",
       "installFromUrlCta": "Xem trước & cài đặt",
       "restoreDefaultsCta": "Khôi phục mặc định",
+      "restoreConfirmTitle": "Khôi phục các plugin mặc định?",
+      "restoreConfirmDescription": "Thao tác này sẽ khôi phục các plugin cài sẵn mặc định của hệ thống vào thư mục plugin.",
+      "restoreConfirmCta": "Khôi phục mặc định",
       "preinstalledBadge": "Cài sẵn",
       "uninstallCta": "Gỡ cài đặt",
       "uninstallAria": "Gỡ cài đặt {name}",

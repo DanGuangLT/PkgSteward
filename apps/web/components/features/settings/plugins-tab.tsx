@@ -17,6 +17,15 @@ import { useTranslations } from "next-intl"
 
 import { UnitNumberInput } from "@/components/features/settings/unit-number-input"
 import { useSettingsBehavior } from "@/components/settings/settings-provider"
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -29,6 +38,7 @@ import {
   validatePluginDirectoryInput,
   validatePluginInstallUrlInput,
   validateTrustedRegistriesInput,
+  validateUploadFileSize,
 } from "@/lib/settings/settings-validation"
 import type {
   DiscoveredPlugin,
@@ -111,6 +121,7 @@ export function PluginsTab({
 }) {
   const t = useTranslations("settings.plugins")
   const tVal = useTranslations("settings.validation")
+  const tCommon = useTranslations("common")
   const behavior = useSettingsBehavior()
   const pluginsState = snapshot.document.plugins
   const catalog = snapshot.plugins
@@ -164,9 +175,19 @@ export function PluginsTab({
   const [dragging, setDragging] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [refreshing, setRefreshing] = useState(false)
+  const [restoreConfirmOpen, setRestoreConfirmOpen] = useState(false)
   const [editedConfigs, setEditedConfigs] = useState<
     Record<string, { sig: string; draft: RawPluginDraft }>
   >({})
+
+  const handleSelectedInstallFile = (file: File) => {
+    const sizeErr = validateUploadFileSize(file.size)
+    if (sizeErr) {
+      toast.error(tVal(sizeErr))
+      return
+    }
+    void onPreviewInstallFile(file)
+  }
 
   const urlInputError =
     installUrlInput.trim() !== "" || installUrlSubmitted
@@ -318,7 +339,7 @@ export function PluginsTab({
               setDragging(false)
               const dropped = e.dataTransfer.files?.[0]
               if (dropped && !busy) {
-                void onPreviewInstallFile(dropped)
+                handleSelectedInstallFile(dropped)
               }
             }}
             className={
@@ -338,7 +359,7 @@ export function PluginsTab({
               onChange={(e) => {
                 const picked = e.target.files?.[0]
                 if (picked) {
-                  void onPreviewInstallFile(picked)
+                  handleSelectedInstallFile(picked)
                 }
                 e.target.value = ""
               }}
@@ -476,7 +497,7 @@ export function PluginsTab({
                   size="sm"
                   variant="secondary"
                   disabled={busy}
-                  onClick={() => void onRestoreDefaults()}
+                  onClick={() => setRestoreConfirmOpen(true)}
                 >
                   <RotateCcwIcon className="size-4" aria-hidden />
                   {t("restoreDefaultsCta")}
@@ -725,6 +746,36 @@ export function PluginsTab({
           )}
         </CardContent>
       </Card>
+
+      <AlertDialog
+        open={restoreConfirmOpen}
+        onOpenChange={(open) => {
+          if (!open && !busy) setRestoreConfirmOpen(false)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("restoreConfirmTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>{t("restoreConfirmDescription")}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>{tCommon("cancel")}</AlertDialogCancel>
+            <Button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                try {
+                  await onRestoreDefaults()
+                } finally {
+                  setRestoreConfirmOpen(false)
+                }
+              }}
+            >
+              {busy ? tCommon("loading") : t("restoreConfirmCta")}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

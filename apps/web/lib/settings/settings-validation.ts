@@ -3,6 +3,7 @@ import { inferMediaKindFromUrl, normalizeWallpaperMediaUrl } from "./wallpaper-p
 
 export const MAX_TIMEOUT_MS = 86_400_000
 export const MAX_BACKUP_JSON_BYTES = 256 * 1024
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 export const MAX_CONFIG_STRING_LENGTH = 2048
 export const MAX_PLUGIN_URL_LENGTH = 2048
 export const MAX_TRUSTED_REGISTRIES = 20
@@ -80,6 +81,8 @@ export type BackupValidationCode =
   | "BACKUP_DATA_DIR_FORBIDDEN"
   | "BACKUP_SCHEMA_UNSUPPORTED"
 
+export type UploadValidationCode = "UPLOAD_TOO_LARGE"
+
 export type AnySettingsValidationCode =
   | ScanRootValidationCode
   | TimeoutValidationCode
@@ -90,6 +93,7 @@ export type AnySettingsValidationCode =
   | TextReadabilityValidationCode
   | PluginValidationCode
   | BackupValidationCode
+  | UploadValidationCode
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"])
 const SERVER_BIND_HOSTS = new Set(["127.0.0.1", "localhost", "::1"])
@@ -565,6 +569,25 @@ function hasForbiddenKeysDeep(value: unknown, depth = 0): boolean {
     }
   }
   return false
+}
+
+export function validateBackupFileSize(byteLength: number): BackupValidationCode | null {
+  return Number.isFinite(byteLength) && byteLength > MAX_BACKUP_JSON_BYTES
+    ? "BACKUP_TOO_LARGE"
+    : null
+}
+
+export function validateUploadFileSize(byteLength: number): UploadValidationCode | null {
+  return Number.isFinite(byteLength) && byteLength > MAX_UPLOAD_BYTES
+    ? "UPLOAD_TOO_LARGE"
+    : null
+}
+
+export function willWildcardReplaceCustomPaths(
+  rawInput: string,
+  existingCustomPaths: readonly string[]
+): boolean {
+  return rawInput.trim() === "*" && existingCustomPaths.length > 0
 }
 
 export function validateBackupImportText(

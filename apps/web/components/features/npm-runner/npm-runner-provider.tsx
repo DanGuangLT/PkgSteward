@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react"
 
+import { useNavigationLeaveGuard } from "@/hooks/use-navigation-leave-guard"
 import {
   cancelBrowserNpmRun,
   clearBrowserRecoveryHold,
@@ -21,7 +22,7 @@ import {
   startBrowserNpmRun,
 } from "@/lib/api/npm-runs/npm-runs-browser"
 import type { RunJob, RunnerContext } from "@/lib/api/types"
-import { initialRunnerState, type RunnerSelection, type RunnerState } from "@/lib/npm-runner/runner-policy"
+import { initialRunnerState, isRunActive, type RunnerSelection, type RunnerState } from "@/lib/npm-runner/runner-policy"
 import { createRunnerSession, type RunnerSession } from "@/lib/npm-runner/runner-session"
 import { invalidateNavigationSnapshots } from "@/lib/ui/navigation-store"
 
@@ -44,6 +45,13 @@ export function NpmRunnerProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<RunnerState>(() => initialRunnerState())
   const session = useRef<RunnerSession | null>(null)
   const mutationListeners = useRef(new Set<(job: RunJob) => void>())
+
+  useNavigationLeaveGuard(
+    state.phase === "starting" ||
+      state.phase === "tracking" ||
+      state.cancelPending ||
+      (state.job !== null && isRunActive(state.job))
+  )
 
   useEffect(() => {
     const current = createRunnerSession({

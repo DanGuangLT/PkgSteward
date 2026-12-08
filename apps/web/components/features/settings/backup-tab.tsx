@@ -9,9 +9,13 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { useNavigationLeaveGuard } from "@/hooks/use-navigation-leave-guard"
 import { exportBrowserSettings } from "@/lib/api/settings/settings-browser"
 import { resolveSettingsErrorCodeKey } from "@/lib/settings/settings-error"
-import { validateBackupImportText } from "@/lib/settings/settings-validation"
+import {
+  validateBackupFileSize,
+  validateBackupImportText,
+} from "@/lib/settings/settings-validation"
 import type { SettingsResetScope } from "@/lib/settings/types"
 
 const RESET_SCOPES: readonly SettingsResetScope[] = [
@@ -39,6 +43,8 @@ export function BackupTab({
   const [readError, setReadError] = useState<string | null>(null)
   const [submitted, setSubmitted] = useState(false)
   const [resetScope, setResetScope] = useState<SettingsResetScope>("appearance")
+
+  useNavigationLeaveGuard(importText.trim() !== "")
 
   const validation =
     importText.trim() !== "" || submitted ? validateBackupImportText(importText) : null
@@ -78,15 +84,23 @@ export function BackupTab({
   }
 
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
+    const input = event.target
+    const file = input.files?.[0]
     if (!file) return
     try {
+      const sizeError = validateBackupFileSize(file.size)
+      if (sizeError) {
+        setReadError(tVal(sizeError))
+        return
+      }
       const text = await file.text()
       setImportText(text)
       setReadError(null)
       setSubmitted(false)
     } catch {
       setReadError(t("fileReadFailed"))
+    } finally {
+      input.value = ""
     }
   }
 

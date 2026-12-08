@@ -13,6 +13,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { useNavigationLeaveGuard } from "@/hooks/use-navigation-leave-guard"
 import { validateServerDraftFields } from "@/lib/settings/settings-validation"
 import type { PrivilegedSettingsPatch, SettingsSnapshot } from "@/lib/settings/types"
 
@@ -98,6 +99,19 @@ export function ServerTab({
     updateDraft((current) => ({ ...current, listOriginCors: next }))
   const setExportSwaggerApiJson = (next: boolean) =>
     updateDraft((current) => ({ ...current, exportSwaggerApiJson: next }))
+
+  const isDirty =
+    draft !== null &&
+    draft.commitGeneration === commitGeneration &&
+    (mode !== srv.mode ||
+      host !== srv.host ||
+      port !== String(srv.port) ||
+      globalPrefix !== srv.globalPrefix ||
+      version !== srv.version ||
+      listOriginCors !== srv.listOriginCors ||
+      exportSwaggerApiJson !== srv.exportSwaggerApiJson)
+
+  useNavigationLeaveGuard(isDirty)
 
   const fieldErrors = validateServerDraftFields({
     host,
