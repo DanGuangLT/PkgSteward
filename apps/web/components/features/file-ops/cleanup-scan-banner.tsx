@@ -1,9 +1,10 @@
 "use client"
 
 import Link from "next/link"
-import { FolderSearchIcon, RefreshCwIcon, ScanSearchIcon } from "lucide-react"
+import { AlertTriangleIcon, FolderSearchIcon, RefreshCwIcon, ScanSearchIcon } from "lucide-react"
 import { useFormatter, useTranslations } from "next-intl"
 
+import { RetryRefreshButton } from "@/components/shared/retry-refresh-button"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
@@ -27,9 +28,37 @@ export interface CleanupScanContext {
   projects: CleanupScanProjectItem[]
 }
 
-export function CleanupScanBanner({ scanContext }: { scanContext: CleanupScanContext | null }) {
+export function CleanupScanBanner({
+  scanContext,
+  scanLoadErrorCode = null,
+}: {
+  scanContext: CleanupScanContext | null
+  scanLoadErrorCode?: string | null
+}) {
   const t = useTranslations("fileOps")
   const format = useFormatter()
+
+  if (scanContext === null && scanLoadErrorCode !== null) {
+    return (
+      <div
+        role="alert"
+        className="flex flex-col gap-4 rounded-md border border-warning/40 bg-warning-soft p-5 text-warning sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div className="flex min-w-0 items-start gap-3">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-full border border-warning/30 bg-background text-warning">
+            <AlertTriangleIcon className="size-5" aria-hidden="true" />
+          </div>
+          <div className="min-w-0 space-y-1">
+            <p className="text-heading-md text-foreground">{t("scanContext.offlineTitle")}</p>
+            <p className="text-body-sm text-foreground">{t("scanContext.offlineDescription")}</p>
+          </div>
+        </div>
+        <div className="self-start sm:self-center">
+          <RetryRefreshButton />
+        </div>
+      </div>
+    )
+  }
 
   if (scanContext === null) {
     return (

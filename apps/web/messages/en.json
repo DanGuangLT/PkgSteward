@@ -289,7 +289,8 @@
     "cancel": "Cancel",
     "confirm": "Confirm",
     "loading": "Loading…",
-    "back": "Back"
+    "back": "Back",
+    "retry": "Retry"
   },
   "navigationState": {
     "backToProjects": "Back to projects",
@@ -907,7 +908,9 @@
       "rescan": "Scan again",
       "missingTitle": "No scan result yet",
       "missingDescription": "Scan your project roots first to discover node_modules, orphan folders, and build caches eligible for cleanup.",
-      "goScan": "Go to scan"
+      "goScan": "Go to scan",
+      "offlineTitle": "Could not load scan data from backend",
+      "offlineDescription": "Unable to fetch the latest scan result because the local backend did not respond. Make sure the backend is running and retry."
     },
     "presets": {
       "quickHeading": "Quick presets — 1 click to find & measure",
@@ -1730,7 +1733,23 @@
       "saveFailed": "Could not save preference.",
       "previewFailed": "Could not build settings preview.",
       "applyFailed": "Could not apply settings changes.",
+      "refreshFailed": "Could not refresh settings from the backend.",
       "appliedSuccess": "Settings saved and applied."
+    },
+    "errorCodes": {
+      "BACKEND_UNAVAILABLE": "Could not connect to the local backend service.",
+      "CONFLICT": "Another operation currently holds the settings lock.",
+      "VALIDATION_ERROR": "The submitted settings payload is invalid.",
+      "FORBIDDEN": "Request rejected by local security policy.",
+      "NOT_FOUND": "The requested settings resource or plugin was not found.",
+      "RATE_LIMITED": "Too many requests right now. Please wait a moment and try again.",
+      "PREVIEW_EXPIRED": "This preview has expired. Create a new preview and try again.",
+      "PREVIEW_NOT_FOUND": "Preview session was not found on the backend. Create a new preview and try again.",
+      "INPUT_CHANGED": "Underlying settings changed externally. Refresh and create a new preview.",
+      "PAYLOAD_TOO_LARGE": "The uploaded file or payload exceeds the allowed size limit.",
+      "INVALID_RESPONSE": "The backend returned an invalid response.",
+      "REQUEST_TIMEOUT": "The backend request timed out.",
+      "NETWORK_ERROR": "A local network error occurred while contacting the backend."
     },
     "validation": {
       "SCAN_ROOTS_WILDCARD": "\"*\" must stand alone and cannot be mixed with directory paths.",

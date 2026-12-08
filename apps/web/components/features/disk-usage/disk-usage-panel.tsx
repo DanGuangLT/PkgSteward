@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react"
 import {
+  AlertTriangleIcon,
   BookmarkCheckIcon,
   BookmarkPlusIcon,
   ChevronRightIcon,
@@ -16,6 +17,7 @@ import { DiskUsageItems } from "@/components/features/disk-usage/disk-usage-item
 import { DiskUsageKpiStrip } from "@/components/features/disk-usage/disk-usage-kpi-strip"
 import { DiskUsageQuickTargets } from "@/components/features/disk-usage/disk-usage-quick-targets"
 import { DisabledTooltip } from "@/components/shared/disabled-tooltip"
+import { RetryRefreshButton } from "@/components/shared/retry-refresh-button"
 import { ReturnLink } from "@/components/shared/return-link"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -60,6 +62,7 @@ export function DiskUsagePanel({
   scanRoots = [],
   scannedProjects = [],
   hasScan = false,
+  scanLoadErrorCode = null,
   embedded = false,
   active = true,
 }: {
@@ -72,6 +75,7 @@ export function DiskUsagePanel({
   scanRoots?: readonly string[]
   scannedProjects?: readonly ScannedProject[]
   hasScan?: boolean
+  scanLoadErrorCode?: string | null
   embedded?: boolean
   active?: boolean
 }) {
@@ -269,9 +273,32 @@ export function DiskUsagePanel({
   const busyReason = busy ? tDisabled(cancelPending ? "diskCancelling" : "diskRunning") : null
   const cancelReason = cancelPending ? tDisabled("diskCancelling") : null
 
+  const scanLoadErrorMessage = scanLoadErrorCode ? (() => {
+    switch (scanLoadErrorCode) {
+      case "CONFLICT": return t("errors.conflict")
+      case "RATE_LIMITED": return t("errors.rateLimited")
+      case "BACKEND_UNAVAILABLE": return t("errors.backendUnavailable")
+      case "INVALID_RESPONSE": return t("errors.invalidResponse")
+      default: return t("errors.generic")
+    }
+  })() : null
+
   return (
     <section className="flex min-w-0 flex-col gap-5" aria-label={t("title")}>
       {embedded ? <p className="text-body-sm text-muted-foreground">{t("description")}</p> : null}
+
+      {scanLoadErrorMessage ? (
+        <div
+          role="alert"
+          className="flex flex-col gap-3 rounded-md border border-warning/40 bg-warning-soft p-4 text-body-sm text-warning sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex min-w-0 items-start gap-2.5">
+            <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <p className="text-foreground">{scanLoadErrorMessage}</p>
+          </div>
+          <RetryRefreshButton size="sm" />
+        </div>
+      ) : null}
 
       {job !== null && !controlsExpanded ? (
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-card px-4 py-3">

@@ -29,6 +29,7 @@ import {
   type PreferencesCoordinator,
   type ScheduleUpdateOptions,
 } from "@/lib/settings/preferences-coordinator"
+import { resolveSettingsErrorKey } from "@/lib/settings/settings-error"
 import {
   resolveActiveWallpaper,
   resolvedWallpaperEquals,
@@ -57,7 +58,7 @@ export interface SettingsActionsValue {
   ) => Promise<SettingsSnapshot | null>
   flushPreferences: () => Promise<SettingsSnapshot | null>
   applySnapshot: (next: SettingsSnapshot) => void
-  refreshSettings: () => Promise<SettingsSnapshot | null>
+  refreshSettings: (options?: { silent?: boolean }) => Promise<SettingsSnapshot | null>
   setSettingsOpen: (open: boolean) => void
   openSettings: () => void
   closeSettings: () => void
@@ -131,7 +132,7 @@ export function SettingsProvider({
   initialLocale: string
   children: React.ReactNode
 }) {
-  const t = useTranslations("settings.messages")
+  const t = useTranslations("settings")
   const router = useRouter()
   const { setTheme } = useTheme()
 
@@ -252,9 +253,7 @@ export function SettingsProvider({
           broadcastNavigationMutation("settings")
         },
         onError: ({ error }) => {
-          toast.error(
-            error instanceof Error ? error.message : callbacksRef.current.t("saveFailed")
-          )
+          toast.error(callbacksRef.current.t(resolveSettingsErrorKey(error, "saveFailed")))
         },
       })
     }
@@ -269,22 +268,28 @@ export function SettingsProvider({
     [getCoordinator]
   )
 
-  const refreshSettings = useCallback(async (): Promise<SettingsSnapshot | null> => {
-    try {
-      const next = await getBrowserSettings()
-      getCoordinator().applyAuthoritativeSnapshot(next)
-      return next
-    } catch {
-      return null
-    } finally {
-      setLoading(false)
-    }
-  }, [getCoordinator])
+  const refreshSettings = useCallback(
+    async (options?: { silent?: boolean }): Promise<SettingsSnapshot | null> => {
+      try {
+        const next = await getBrowserSettings()
+        getCoordinator().applyAuthoritativeSnapshot(next)
+        return next
+      } catch (error) {
+        if (!options?.silent) {
+          toast.error(callbacksRef.current.t(resolveSettingsErrorKey(error, "refreshFailed")))
+        }
+        return null
+      } finally {
+        setLoading(false)
+      }
+    },
+    [getCoordinator]
+  )
 
   useEffect(() => {
     return getDefaultNavigationStore().subscribeRemoteMutation((reason) => {
       if (reason === "settings") {
-        void refreshSettings()
+        void refreshSettings({ silent: true })
       }
     })
   }, [refreshSettings])
@@ -345,7 +350,7 @@ export function SettingsProvider({
         return
       }
       if (!snapshotRef.current) {
-        void refreshSettings()
+        void refreshSettings({ silent: true })
       }
     },
     [getCoordinator, refreshSettings]
@@ -372,7 +377,7 @@ export function SettingsProvider({
           if (!next) {
             void getCoordinator().flush()
           } else if (!snapshotRef.current) {
-            void refreshSettings()
+            void refreshSettings({ silent: true })
           }
           return next
         })

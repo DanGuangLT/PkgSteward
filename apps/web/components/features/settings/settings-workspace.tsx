@@ -46,6 +46,7 @@ import {
   previewBrowserSettingsUpdate,
   restoreBrowserDefaultPlugins,
 } from "@/lib/api/settings/settings-browser"
+import { resolveSettingsErrorKey } from "@/lib/settings/settings-error"
 import type {
   PrivilegedSettingsPatch,
   SettingsPreviewResponse,
@@ -110,7 +111,7 @@ export function SettingsWorkspace({
       const next = await factory()
       setPreview(next)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("messages.previewFailed"))
+      toast.error(t(resolveSettingsErrorKey(error, "previewFailed")))
     } finally {
       setBusy(false)
     }
@@ -122,7 +123,7 @@ export function SettingsWorkspace({
       const next = await factory()
       setPendingPlugin(next)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("messages.previewFailed"))
+      toast.error(t(resolveSettingsErrorKey(error, "previewFailed")))
     } finally {
       setBusy(false)
     }
@@ -147,7 +148,7 @@ export function SettingsWorkspace({
       setPreview(null)
       toast.success(t("messages.appliedSuccess"))
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("messages.applyFailed"))
+      toast.error(t(resolveSettingsErrorKey(error, "applyFailed")))
     } finally {
       setBusy(false)
     }
@@ -172,7 +173,7 @@ export function SettingsWorkspace({
       setPendingPlugin(null)
       toast.success(t("messages.appliedSuccess"))
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("messages.applyFailed"))
+      toast.error(t(resolveSettingsErrorKey(error, "applyFailed")))
     } finally {
       setBusy(false)
     }
@@ -185,7 +186,7 @@ export function SettingsWorkspace({
       applySnapshot(nextSnapshot)
       toast.success(t("messages.appliedSuccess"))
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("messages.applyFailed"))
+      toast.error(t(resolveSettingsErrorKey(error, "applyFailed")))
     } finally {
       setBusy(false)
     }

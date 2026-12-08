@@ -3,6 +3,7 @@ import { getTranslations } from "next-intl/server"
 import { FilesPanel } from "@/components/features/file-ops/files-panel"
 import { ProjectDriftBanner } from "@/components/features/project-detail/project-drift-banner"
 import { Container } from "@/components/layout/container"
+import { RetryRefreshButton } from "@/components/shared/retry-refresh-button"
 import { ReturnLink } from "@/components/shared/return-link"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { extractApiReason, isDriftErrorCode } from "@/lib/api/error-reason"
@@ -80,9 +81,12 @@ export default async function FilesPage({ searchParams }: {
             <EmptyDescription>{t(`files.${message}.description`)}</EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <ReturnLink href={backTarget.href} originId={backTarget.originId}>
-              {emptyBackLabel}
-            </ReturnLink>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              {failed ? <RetryRefreshButton /> : null}
+              <ReturnLink href={backTarget.href} originId={backTarget.originId}>
+                {emptyBackLabel}
+              </ReturnLink>
+            </div>
           </EmptyContent>
         </Empty>
       )}

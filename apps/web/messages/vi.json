@@ -289,7 +289,8 @@
     "cancel": "Huỷ",
     "confirm": "Xác nhận",
     "loading": "Đang tải…",
-    "back": "Quay lại"
+    "back": "Quay lại",
+    "retry": "Thử lại"
   },
   "navigationState": {
     "backToProjects": "Về danh sách dự án",
@@ -917,7 +918,9 @@
       "rescan": "Quét lại",
       "missingTitle": "Chưa có bản quét nào",
       "missingDescription": "Quét các thư mục dự án trước để tìm node_modules, thư mục mồ côi và cache build có thể dọn.",
-      "goScan": "Đi tới trang quét"
+      "goScan": "Đi tới trang quét",
+      "offlineTitle": "Không tải được dữ liệu quét từ backend",
+      "offlineDescription": "Không thể kiểm tra kết quả quét gần nhất do dịch vụ backend chưa phản hồi. Hãy bảo đảm backend đang chạy rồi thử lại."
     },
     "presets": {
       "quickHeading": "Chọn nhanh — 1 chạm để tìm và đo",
@@ -1740,7 +1743,23 @@
       "saveFailed": "Không lưu được tùy chọn.",
       "previewFailed": "Không tạo được bản xem trước thay đổi.",
       "applyFailed": "Không áp dụng được cấu hình mới.",
+      "refreshFailed": "Không làm mới được cấu hình từ backend.",
       "appliedSuccess": "Đã lưu và áp dụng cài đặt thành công."
+    },
+    "errorCodes": {
+      "BACKEND_UNAVAILABLE": "Không kết nối được tới dịch vụ Backend cục bộ.",
+      "CONFLICT": "Có thao tác hoặc tiến trình khác đang giữ khóa cấu hình.",
+      "VALIDATION_ERROR": "Dữ liệu cấu hình không hợp lệ.",
+      "FORBIDDEN": "Yêu cầu bị từ chối bởi chính sách bảo mật cục bộ.",
+      "NOT_FOUND": "Không tìm thấy cấu hình hoặc plugin được yêu cầu.",
+      "RATE_LIMITED": "Bạn thao tác quá nhanh, vui lòng thử lại sau ít giây.",
+      "PREVIEW_EXPIRED": "Bản xem trước đã hết hạn. Vui lòng tạo lại bản xem trước.",
+      "PREVIEW_NOT_FOUND": "Không tìm thấy bản xem trước trên backend. Vui lòng tạo lại bản xem trước.",
+      "INPUT_CHANGED": "Cấu hình nguồn đã thay đổi bên ngoài. Vui lòng làm mới và tạo lại bản xem trước.",
+      "PAYLOAD_TOO_LARGE": "Dữ liệu hoặc tệp tải lên vượt quá giới hạn dung lượng cho phép.",
+      "INVALID_RESPONSE": "Backend trả về dữ liệu không hợp lệ.",
+      "REQUEST_TIMEOUT": "Yêu cầu tới backend đã quá thời gian chờ.",
+      "NETWORK_ERROR": "Lỗi kết nối mạng cục bộ khi liên lạc với backend."
     },
     "validation": {
       "SCAN_ROOTS_WILDCARD": "Ký tự \"*\" phải đứng một mình, không ghép chung với đường dẫn khác.",

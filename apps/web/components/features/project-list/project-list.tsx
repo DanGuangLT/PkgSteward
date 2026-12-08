@@ -9,6 +9,7 @@ import { ProjectListKpiStrip } from "@/components/features/project-list/project-
 import { ScanControls } from "@/components/features/project-list/scan-controls"
 import { ListDiscoveryFilter } from "@/components/shared/list-discovery"
 import { ListPagination, useListPagination } from "@/components/shared/list-pagination"
+import { RetryRefreshButton } from "@/components/shared/retry-refresh-button"
 import { Button } from "@/components/ui/button"
 import {
   Empty,
@@ -374,7 +375,10 @@ export function ProjectList({ initial, activeScan, referenceTime }: ProjectListP
 
       {initial.kind === "error" ? (
         <ProjectEmpty title={t("errors.title")} description={errorMessage}>
-          <p className="text-muted-foreground">{t("errors.backendHint")}</p>
+          <div className="flex flex-col items-center gap-3">
+            <p className="text-muted-foreground">{t("errors.backendHint")}</p>
+            <RetryRefreshButton />
+          </div>
         </ProjectEmpty>
       ) : initial.kind === "empty" ? (
         <ProjectEmpty title={t("empty.title")} description={t("empty.description")} />

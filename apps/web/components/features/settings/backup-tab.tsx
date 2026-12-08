@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Label } from "@/components/ui/label"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { exportBrowserSettings } from "@/lib/api/settings/settings-browser"
+import { resolveSettingsErrorCodeKey } from "@/lib/settings/settings-error"
 import { validateBackupImportText } from "@/lib/settings/settings-validation"
 import type { SettingsResetScope } from "@/lib/settings/types"
 
@@ -32,6 +33,7 @@ export function BackupTab({
   onPreviewReset: (scope: SettingsResetScope) => Promise<void>
 }) {
   const t = useTranslations("settings.backup")
+  const tSettings = useTranslations("settings")
   const tVal = useTranslations("settings.validation")
   const [importText, setImportText] = useState("")
   const [readError, setReadError] = useState<string | null>(null)
@@ -59,7 +61,8 @@ export function BackupTab({
       URL.revokeObjectURL(url)
       toast.success(t("exportSuccess"))
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("exportFailed"))
+      const codeKey = resolveSettingsErrorCodeKey(error)
+      toast.error(codeKey ? tSettings(codeKey) : t("exportFailed"))
     }
   }
 
@@ -69,7 +72,8 @@ export function BackupTab({
       await navigator.clipboard.writeText(`${JSON.stringify(exported.document, null, 2)}\n`)
       toast.success(t("copySuccess"))
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("exportFailed"))
+      const codeKey = resolveSettingsErrorCodeKey(error)
+      toast.error(codeKey ? tSettings(codeKey) : t("exportFailed"))
     }
   }
 

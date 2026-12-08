@@ -66,6 +66,7 @@ import {
   THEME_PRESET_IDS,
 } from "@/lib/settings/appearance-prefs"
 import type { ScheduleUpdateOptions } from "@/lib/settings/preferences-coordinator"
+import { resolveSettingsErrorCodeKey } from "@/lib/settings/settings-error"
 import {
   validateSurfaceGlassDraft,
   validateTextReadabilityDraft,
@@ -1810,6 +1811,7 @@ const EMPTY_WP_CONFIG: Record<string, PrimitiveConfigValue> = {}
 
 export function AppearanceTab() {
   const t = useTranslations("settings.appearance")
+  const tSettings = useTranslations("settings")
   const tPresets = useTranslations("theme.presets")
   const tTheme = useTranslations("theme")
   const { appearance, behavior, snapshot, updatePreferences, flushPreferences, applySnapshot } =
@@ -1889,12 +1891,13 @@ export function AppearanceTab() {
         applySnapshot(next)
         toast.success(t("wallpaperMediaUploaded"))
       } catch (error) {
-        toast.error(error instanceof Error ? error.message : t("wallpaperMediaUploadFailed"))
+        const codeKey = resolveSettingsErrorCodeKey(error)
+        toast.error(codeKey ? tSettings(codeKey) : t("wallpaperMediaUploadFailed"))
       } finally {
         setWallpaperBusy(false)
       }
     },
-    [applySnapshot, t]
+    [applySnapshot, t, tSettings]
   )
 
   const handleRestoreWallpaperPlugin = useCallback(async () => {
@@ -1904,11 +1907,12 @@ export function AppearanceTab() {
       applySnapshot(next)
       toast.success(t("wallpaperRestored"))
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("wallpaperRestoreFailed"))
+      const codeKey = resolveSettingsErrorCodeKey(error)
+      toast.error(codeKey ? tSettings(codeKey) : t("wallpaperRestoreFailed"))
     } finally {
       setWallpaperBusy(false)
     }
-  }, [applySnapshot, t])
+  }, [applySnapshot, t, tSettings])
 
   const handleUseLocalMedia = useCallback(
     (assetPath: string) => {

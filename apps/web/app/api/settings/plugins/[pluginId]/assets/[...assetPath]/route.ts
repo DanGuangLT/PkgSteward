@@ -40,7 +40,7 @@ export async function GET(
           : "HTTP_EXCEPTION"
       const { body, status } = toApiErrorResponse(
         new ApiError(upstream.status, message, code),
-        request.url
+        new URL(request.url).pathname
       )
       return Response.json(body, { status, headers: { "Cache-Control": "no-store" } })
     }
@@ -63,7 +63,7 @@ export async function GET(
       error instanceof ApiError
         ? error
         : new ApiError(503, "The backend is unavailable.", "BACKEND_UNAVAILABLE")
-    const { body, status } = toApiErrorResponse(wrapped, request.url)
+    const { body, status } = toApiErrorResponse(wrapped, new URL(request.url).pathname)
     return Response.json(body, { status, headers: { "Cache-Control": "no-store" } })
   }
 }
