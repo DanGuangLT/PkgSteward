@@ -19,8 +19,9 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { useDateFormat } from "@/hooks/use-date-format"
 import type { FileOpsTarget } from "@/lib/api/types"
-import { safeFormatDateTime, safeParseDate } from "@/lib/ui/format-date-safe"
+import { safeParseDate } from "@/lib/ui/format-date-safe"
 import {
   defaultCleanupSortDirection,
   fileManagerHref,
@@ -86,6 +87,7 @@ function TargetSizeCell({ target, maxBytes }: { target: FileOpsTarget; maxBytes:
 function TargetActivityCell({ isoDate, referenceNowMs }: { isoDate: string | null; referenceNowMs: number }) {
   const t = useTranslations("fileOps")
   const format = useFormatter()
+  const { formatTimestamp } = useDateFormat()
   const parsed = safeParseDate(isoDate)
   if (!isoDate || parsed === null) return <span className="text-muted-foreground">—</span>
   const days = formatRelativeDays(isoDate, referenceNowMs)
@@ -94,7 +96,9 @@ function TargetActivityCell({ isoDate, referenceNowMs }: { isoDate: string | nul
       <time dateTime={isoDate} className="block font-medium text-foreground">
         {days === null ? "—" : days === 0 ? t("reviewTools.today") : t("reviewTools.daysAgo", { days: format.number(days) })}
       </time>
-      <p className="text-caption text-muted-foreground">{safeFormatDateTime(format, parsed, { dateStyle: "medium" })}</p>
+      <p className="text-caption text-muted-foreground">
+        {formatTimestamp(parsed, { dateOnly: true, absoluteOptions: { dateStyle: "medium" }, now: referenceNowMs })}
+      </p>
     </div>
   )
 }

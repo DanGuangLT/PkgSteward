@@ -47,7 +47,7 @@ export function SettingsWindowModal() {
             event.preventDefault()
           }
         }}
-        className="flex h-[min(90dvh,860px)] w-[calc(100%-1rem)] max-w-[1160px] flex-col gap-0 overflow-hidden rounded-xl border border-border bg-background p-0 shadow-modal sm:w-[92vw] sm:max-w-[1160px]"
+        className="flex h-[min(90dvh,860px)] w-[calc(100vw-1rem)] max-w-[min(1160px,calc(100vw-1rem))] min-w-0 flex-col gap-0 overflow-hidden rounded-xl border border-border bg-background p-0 shadow-modal sm:w-[92vw] sm:max-w-[min(1160px,92vw)]"
       >
         <DialogTitle className="sr-only">{t("title")}</DialogTitle>
         <DialogDescription className="sr-only">{t("description")}</DialogDescription>

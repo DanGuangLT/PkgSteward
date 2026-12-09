@@ -12,12 +12,12 @@ import { DisabledTooltip } from "@/components/shared/disabled-tooltip"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useNavigationContinuity, useViewState } from "@/hooks/use-navigation-continuity"
+import { useDateFormat } from "@/hooks/use-date-format"
 import type { useNpmRunner } from "@/hooks/use-npm-runner"
 import type { ConsoleShell } from "@/lib/api/types"
 import { runnerDisplay } from "@/lib/npm-runner/runner-display"
 import { isRunActive, normalizeConsoleShell, runnerFollowHref, type RunnerSelection } from "@/lib/npm-runner/runner-policy"
 import { appendReturnContext, makeViewStateKey, runnerShellCodec } from "@/lib/ui/navigation-targets"
-import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 import { revealRegion } from "@/lib/ui/reveal-region"
 import type messages from "@/messages/vi.json"
 
@@ -28,6 +28,7 @@ export function NpmRunnerPanel({ controller, contextError }: {
   const t = useTranslations("npmRunner")
   const tDisabled = useTranslations("disabledReasons")
   const format = useFormatter()
+  const { formatTimestamp } = useDateFormat()
   const behavior = useSettingsBehaviorOptional()
   const { hydrated, currentUrl, entryId } = useNavigationContinuity()
   const { state } = controller
@@ -148,8 +149,8 @@ export function NpmRunnerPanel({ controller, contextError }: {
         <div><dt className="text-muted-foreground">{t("outcome.stopReason")}</dt><dd>{jobStopReasonKey ? (t.has(jobStopReasonKey) ? t(jobStopReasonKey) : t("outcome.unknown")) : t("outcome.none")}</dd></div>
         <div><dt className="text-muted-foreground">{t("outcome.failureCode")}</dt><dd className="font-mono">{job.failureCode ?? t("outcome.none")}</dd></div>
       </dl>
-      <p>{t("outcome.startedAt")} <time dateTime={job.startedAt}>{safeFormatDateTime(format, job.startedAt, { dateStyle: "medium", timeStyle: "short" })}</time></p>
-      {job.finishedAt ? <p>{t("outcome.finishedAt")} <time dateTime={job.finishedAt}>{safeFormatDateTime(format, job.finishedAt, { dateStyle: "medium", timeStyle: "short" })}</time></p> : null}
+      <p>{t("outcome.startedAt")} <time dateTime={job.startedAt}>{formatTimestamp(job.startedAt)}</time></p>
+      {job.finishedAt ? <p>{t("outcome.finishedAt")} <time dateTime={job.finishedAt}>{formatTimestamp(job.finishedAt)}</time></p> : null}
       {job.failureCode ? <p>{errorMessage(job.failureCode)}</p> : null}
       {job.nativeSession ? (
         <NativeSessionDetails nativeSession={job.nativeSession} initialCommand={job.initialCommand ?? null} />

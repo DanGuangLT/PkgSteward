@@ -1,3 +1,5 @@
+import type { SettingsDateFormat } from "@/lib/settings/types"
+
 export interface SafeDateTimeFormatOptions {
   dateStyle?: "full" | "long" | "medium" | "short"
   timeStyle?: "full" | "long" | "medium" | "short"
@@ -17,6 +19,16 @@ export interface DateTimeFormatterLike {
 
 export interface RelativeTimeFormatterLike {
   relativeTime: (value: Date, now?: Date) => string
+}
+
+export type DatePreferenceFormatterLike = DateTimeFormatterLike & RelativeTimeFormatterLike
+
+export interface FormatDateWithPreferenceOptions {
+  mode?: SettingsDateFormat
+  absoluteOptions?: SafeDateTimeFormatOptions
+  now?: string | number | Date | null
+  fallback?: string
+  dateOnly?: boolean
 }
 
 /** Parses string, epoch ms, or Date into a valid Date, returning null if empty or invalid. */
@@ -71,4 +83,38 @@ export function safeFormatRelativeTime(
   } catch {
     return fallback
   }
+}
+
+/** Formats a timestamp according to user `behavior.dateFormat` preference (`relative` | `absolute` | `iso`). */
+export function formatDateWithPreference(
+  formatter: DatePreferenceFormatterLike,
+  value: string | number | Date | null | undefined,
+  options: FormatDateWithPreferenceOptions = {},
+): string {
+  const {
+    mode = "relative",
+    absoluteOptions,
+    now,
+    fallback = "—",
+    dateOnly = false,
+  } = options
+  const parsed = safeParseDate(value)
+  if (parsed === null) return fallback
+
+  if (mode === "iso") {
+    try {
+      const iso = parsed.toISOString()
+      return dateOnly ? iso.slice(0, 10) : iso.replace(/\.\d{3}Z$/, "Z")
+    } catch {
+      return fallback
+    }
+  }
+
+  if (mode === "absolute") {
+    const resolvedOptions =
+      absoluteOptions ?? (dateOnly ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" })
+    return safeFormatDateTime(formatter, parsed, resolvedOptions, fallback)
+  }
+
+  return safeFormatRelativeTime(formatter, parsed, now, fallback)
 }

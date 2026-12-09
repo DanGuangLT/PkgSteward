@@ -17,6 +17,11 @@ import { useTranslations } from "next-intl"
 
 import { UnitNumberInput } from "@/components/features/settings/unit-number-input"
 import { useSettingsBehavior } from "@/components/settings/settings-provider"
+import { DisabledTooltip } from "@/components/shared/disabled-tooltip"
+import {
+  resolveExtensionPointBadge,
+  resolvePluginEntryDisabledReasonKey,
+} from "@/lib/settings/plugin-ui-state"
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -301,15 +306,18 @@ export function PluginsTab({
             <div className="flex flex-col gap-2">
               <span className="text-body-sm font-semibold text-foreground">{t("extensionPointsTitle")}</span>
               <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
-                {catalog.extensionPoints.map((ep) => (
-                  <div
-                    key={ep.capability}
-                    className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2"
-                  >
-                    <span className="min-w-0 font-mono text-caption text-foreground [overflow-wrap:anywhere]">{ep.capability}</span>
-                    <Badge variant="outline">{t("schemaReady")}</Badge>
-                  </div>
-                ))}
+                {catalog.extensionPoints.map((ep) => {
+                  const badgeSpec = resolveExtensionPointBadge(ep.status)
+                  return (
+                    <div
+                      key={ep.capability}
+                      className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2"
+                    >
+                      <span className="min-w-0 font-mono text-caption text-foreground [overflow-wrap:anywhere]">{ep.capability}</span>
+                      <Badge variant={badgeSpec.variant}>{t(badgeSpec.labelKey)}</Badge>
+                    </div>
+                  )
+                })}
               </div>
             </div>
           )}
@@ -543,6 +551,9 @@ export function PluginsTab({
                   plugin.id
                 )
                 const hasConfigErrors = Object.keys(configErrors).length > 0
+                const entryDisabledReasonKey = resolvePluginEntryDisabledReasonKey(pluginsState)
+                const entryDisabledReason = entryDisabledReasonKey ? t(entryDisabledReasonKey) : null
+                const entryToggleDisabled = busy || entryDisabledReason !== null
                 const isPluginEnabled =
                   pluginsState.enabled &&
                   pluginsState.allowLocalPlugins &&
@@ -569,15 +580,22 @@ export function PluginsTab({
                         )}
                       </div>
                       <div className="flex items-center gap-3">
-                        <label className="flex cursor-pointer items-center gap-2 text-body-sm select-none">
-                          <Checkbox
-                            checked={isPluginEnabled}
-                            onCheckedChange={(val) =>
-                              void handleTogglePlugin(plugin, val === true, draft)
-                            }
-                          />
-                          <span>{t("enableEntry")}</span>
-                        </label>
+                        <DisabledTooltip reason={entryDisabledReason}>
+                          <label
+                            className={`flex items-center gap-2 text-body-sm select-none ${
+                              entryToggleDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"
+                            }`}
+                          >
+                            <Checkbox
+                              checked={isPluginEnabled}
+                              disabled={entryToggleDisabled}
+                              onCheckedChange={(val) =>
+                                void handleTogglePlugin(plugin, val === true, draft)
+                              }
+                            />
+                            <span>{t("enableEntry")}</span>
+                          </label>
+                        </DisabledTooltip>
                         {plugin.removable && (
                           <Button
                             type="button"

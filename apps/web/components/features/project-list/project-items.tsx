@@ -2,7 +2,7 @@
 
 import { CheckIcon, InfoIcon, LockIcon, LockOpenIcon, MinusIcon } from "lucide-react"
 import Link from "next/link"
-import { useFormatter, useTranslations } from "next-intl"
+import { useTranslations } from "next-intl"
 
 import { DiskSize } from "@/components/features/disk-usage/disk-usage-items"
 import { Badge } from "@/components/ui/badge"
@@ -18,11 +18,11 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import type { ScannedProject } from "@/lib/api/types"
+import { useDateFormat } from "@/hooks/use-date-format"
 import { useNavigationContinuity } from "@/hooks/use-navigation-continuity"
 import { diskRowBarWidthPercent } from "@/lib/disk-usage/disk-usage-metrics"
 import { projectDisplayName } from "@/lib/projects/project-list"
 import { projectDetailHref } from "@/lib/projects/project-detail-list"
-import { safeFormatDateTime, safeFormatRelativeTime } from "@/lib/ui/format-date-safe"
 import { appendReturnContext } from "@/lib/ui/navigation-targets"
 
 interface ProjectItemsProps {
@@ -53,7 +53,7 @@ function ProjectManager({ project }: { project: ScannedProject }) {
 
 function ProjectNodeModules({ project, maxBytes }: { project: ScannedProject; maxBytes: number }) {
   const t = useTranslations("projects")
-  const format = useFormatter()
+  const { formatTimestamp } = useDateFormat()
   const { exists, sizeBytes, sizeMeasuredAt } = project.nodeModules
   const barWidth = exists ? diskRowBarWidthPercent(sizeBytes, maxBytes) : 0
 
@@ -80,7 +80,7 @@ function ProjectNodeModules({ project, maxBytes }: { project: ScannedProject; ma
         <p className="text-caption text-muted-foreground [overflow-wrap:anywhere]">
           {t("nodeModules.measuredAt")}{" "}
           <time dateTime={sizeMeasuredAt}>
-            {safeFormatDateTime(format, sizeMeasuredAt, { dateStyle: "medium", timeStyle: "short" })}
+            {formatTimestamp(sizeMeasuredAt)}
           </time>
         </p>
       ) : null}
@@ -111,8 +111,8 @@ function ProjectActions({ project, returnTo, originId }: {
 }
 
 function ProjectActivity({ date, referenceTime }: { date: string; referenceTime: string }) {
-  const format = useFormatter()
-  return <time dateTime={date}>{safeFormatRelativeTime(format, date, referenceTime)}</time>
+  const { formatTimestamp } = useDateFormat()
+  return <time dateTime={date}>{formatTimestamp(date, { now: referenceTime })}</time>
 }
 
 export function ProjectItems({ projects, referenceTime, maxNodeModulesBytes = 0 }: ProjectItemsProps) {

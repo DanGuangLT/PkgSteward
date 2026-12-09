@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { AlertTriangleIcon, RefreshCwIcon } from "lucide-react"
-import { useFormatter, useTranslations } from "next-intl"
+import { useTranslations } from "next-intl"
 
 import { GlobalManagerKpiStrip } from "@/components/features/global-packages/global-manager-kpi-strip"
 import { GlobalPackagesList } from "@/components/features/global-packages/global-packages-list"
@@ -13,11 +13,11 @@ import { DisabledTooltip } from "@/components/shared/disabled-tooltip"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { useDateFormat } from "@/hooks/use-date-format"
 import { useGlobalPackages } from "@/hooks/use-global-packages"
 import { isRunActive } from "@/lib/npm-runner/runner-policy"
 import { computeGlobalManagerMetrics } from "@/lib/global-packages/global-metrics"
 import { globalActionPending } from "@/lib/global-packages/global-session"
-import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 import { revealRegion } from "@/lib/ui/reveal-region"
 import type { GlobalSelection } from "@/lib/global-packages/global-preview-form"
 import type { GlobalJob, GlobalSnapshot } from "@/lib/global-packages/global-types"
@@ -30,7 +30,7 @@ const retainInventory = () => {}
 export function GlobalPackagesPanel({ snapshot, latest }: { snapshot: GlobalSnapshot | null; latest: GlobalJob | null }) {
   const t = useTranslations("globalPackages")
   const tDisabled = useTranslations("disabledReasons")
-  const format = useFormatter()
+  const { formatTimestamp } = useDateFormat()
   const controller = useGlobalPackages(snapshot, latest, retainInventory)
   const { state, stopPreview } = controller
   const [tab, setTab] = useState<string>(snapshot?.managers[0]?.manager ?? "npm")
@@ -117,7 +117,7 @@ export function GlobalPackagesPanel({ snapshot, latest }: { snapshot: GlobalSnap
 
         {state.snapshot ? (
           <div className="flex flex-wrap items-center gap-2.5 text-caption text-muted-foreground">
-            <p>{t("asOf", { time: safeFormatDateTime(format, state.snapshot.asOf, { dateStyle: "medium", timeStyle: "short" }) })}</p>
+            <p>{t("asOf", { time: formatTimestamp(state.snapshot.asOf) })}</p>
             {state.snapshot.stale ? <Badge variant="outline">{t("stale")}</Badge> : null}
           </div>
         ) : (

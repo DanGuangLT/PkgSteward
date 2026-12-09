@@ -62,7 +62,7 @@ import {
   readProjectListUrlOverrides,
   type ProjectListViewState,
 } from "@/lib/ui/navigation-targets"
-import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
+import { useDateFormat } from "@/hooks/use-date-format"
 import { cn } from "@/lib/utils"
 import type messages from "@/messages/vi.json"
 
@@ -160,6 +160,7 @@ function FilterGroup<Option extends string>({
 export function ProjectList({ initial, activeScan, referenceTime }: ProjectListProps) {
   const t = useTranslations("projects")
   const format = useFormatter()
+  const { formatTimestamp } = useDateFormat()
   const locale = useLocale()
   const searchId = useId()
   const sortId = useId()
@@ -294,7 +295,7 @@ export function ProjectList({ initial, activeScan, referenceTime }: ProjectListP
           <p className="text-body-sm text-muted-foreground">
             {t("summary.scannedAt")}{" "}
             <time dateTime={snapshot.finishedAt} className="font-medium text-foreground">
-              {safeFormatDateTime(format, snapshot.finishedAt, { dateStyle: "medium", timeStyle: "short" })}
+              {formatTimestamp(snapshot.finishedAt)}
             </time>
           </p>
         ) : <div />}

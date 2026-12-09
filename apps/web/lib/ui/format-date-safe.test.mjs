@@ -1,6 +1,11 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { safeFormatDateTime, safeFormatRelativeTime, safeParseDate } from "./format-date-safe.ts"
+import {
+  formatDateWithPreference,
+  safeFormatDateTime,
+  safeFormatRelativeTime,
+  safeParseDate,
+} from "./format-date-safe.ts"
 
 test("safeParseDate returns valid Date instances and null for invalid or empty inputs", () => {
   const valid = safeParseDate("2026-12-08T09:00:00.000Z")
@@ -58,4 +63,56 @@ test("safeFormatRelativeTime formats valid dates and falls back cleanly on inval
   assert.equal(safeFormatRelativeTime(stubFormat, "2026-12-08T08:00:00.000Z", "bad-now"), "—")
   assert.equal(safeFormatRelativeTime(stubFormat, null, undefined, "n/a"), "n/a")
   assert.equal(safeFormatRelativeTime(stubFormat, "20260-01-01T00:00:00Z", "2026-12-08T09:00:00.000Z"), "—")
+})
+
+test("formatDateWithPreference formats relative, absolute, and iso modes safely", () => {
+  const stubFormat = {
+    dateTime(value, options) {
+      return `ABS:${value.toISOString()}:${options?.timeStyle ?? "none"}`
+    },
+    relativeTime(value, now) {
+      return `REL:${value.toISOString()}@${now ? now.toISOString() : "none"}`
+    },
+  }
+
+  assert.equal(
+    formatDateWithPreference(stubFormat, "2026-12-08T08:00:00.123Z", {
+      mode: "relative",
+      now: "2026-12-08T09:00:00.000Z",
+    }),
+    "REL:2026-12-08T08:00:00.123Z@2026-12-08T09:00:00.000Z",
+  )
+
+  assert.equal(
+    formatDateWithPreference(stubFormat, "2026-12-08T08:00:00.123Z", {
+      mode: "absolute",
+    }),
+    "ABS:2026-12-08T08:00:00.123Z:short",
+  )
+
+  assert.equal(
+    formatDateWithPreference(stubFormat, "2026-12-08T08:00:00.123Z", {
+      mode: "absolute",
+      dateOnly: true,
+    }),
+    "ABS:2026-12-08T08:00:00.123Z:none",
+  )
+
+  assert.equal(
+    formatDateWithPreference(stubFormat, "2026-12-08T08:00:00.123Z", {
+      mode: "iso",
+    }),
+    "2026-12-08T08:00:00Z",
+  )
+
+  assert.equal(
+    formatDateWithPreference(stubFormat, "2026-12-08T08:00:00.123Z", {
+      mode: "iso",
+      dateOnly: true,
+    }),
+    "2026-12-08",
+  )
+
+  assert.equal(formatDateWithPreference(stubFormat, "bad", { mode: "iso" }), "—")
+  assert.equal(formatDateWithPreference(stubFormat, null, { mode: "iso", fallback: "none" }), "none")
 })

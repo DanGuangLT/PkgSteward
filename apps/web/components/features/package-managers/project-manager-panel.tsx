@@ -3,8 +3,9 @@
 import { AlertTriangleIcon, CheckIcon, CircleIcon, EyeIcon, ListIcon, RefreshCwIcon, XIcon } from "lucide-react"
 import Link from "next/link"
 import { useEffect, useId, useRef, useState } from "react"
-import { useFormatter, useTranslations } from "next-intl"
+import { useTranslations } from "next-intl"
 import { DiscoveryControls, DiscoveryFilter, DiscoveryEmpty } from "@/components/shared/list-discovery"
+import { useDateFormat } from "@/hooks/use-date-format"
 import { useNavigationContinuity, useViewState } from "@/hooks/use-navigation-continuity"
 import { appendReturnContext, makeViewStateKey } from "@/lib/ui/navigation-targets"
 import { VERSION_DISCOVERY, VERSION_SUPPORT, VERSION_DEPRECATION, versionDiscoveryCodec, selectManagerVersions } from "@/lib/package-managers/discovery"
@@ -23,7 +24,6 @@ import type { PmJob, PmManager, PmWritableManager } from "@/lib/package-managers
 import { projectDetailHref } from "@/lib/projects/project-detail-list"
 import { pmActionDisabledReason } from "@/lib/ui/disabled-reasons"
 import { shouldAcceptEscapeCancelPreview } from "@/lib/settings/dialog-guards"
-import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 import { revealRegion } from "@/lib/ui/reveal-region"
 
 const WRITABLE: readonly PmWritableManager[] = ["npm", "pnpm"]
@@ -54,7 +54,7 @@ function MutationResult({ job }: { job: PmJob }) {
 export function ProjectManagerPanel({ path }: { path: string }) {
   const t = useTranslations("packageManagers")
   const tDisabled = useTranslations("disabledReasons")
-  const format = useFormatter()
+  const { formatTimestamp } = useDateFormat()
   const id = useId()
   const { hydrated, currentUrl, entryId } = useNavigationContinuity()
   const returnContext = { returnTo: hydrated ? currentUrl : undefined, originId: hydrated ? entryId : null }
@@ -192,7 +192,7 @@ export function ProjectManagerPanel({ path }: { path: string }) {
           <div className="min-w-0 border-t border-border/60 pt-2.5 sm:col-span-2">
             <dt className="sr-only">{t("asOfLabel")}</dt>
             <dd className="text-caption text-muted-foreground">
-              {t("asOf", { time: safeFormatDateTime(format, context.asOf, { dateStyle: "medium", timeStyle: "short" }) })}
+              {t("asOf", { time: formatTimestamp(context.asOf) })}
             </dd>
           </div>
         </dl>

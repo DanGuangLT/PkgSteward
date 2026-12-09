@@ -137,7 +137,7 @@ export function BehaviorTab() {
             </label>
           )}
 
-          {behavior.advancedMode && IS_DEV_ENVIRONMENT && (
+          {IS_DEV_ENVIRONMENT && (
             <label className="flex cursor-pointer items-center gap-3 rounded-md border border-border bg-background p-3 select-none">
               <Checkbox
                 checked={behavior.showDesignSystemInNav}
