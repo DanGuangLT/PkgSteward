@@ -48,6 +48,21 @@ const CONFIG_NAMES = [
 ] as const;
 const REGISTRY_CONFIG_KEY =
   /\b(?:registry|npmRegistryServer|npmScopes|_auth|_authToken|_password)\b/i;
+
+function hasRegistryConfigDirective(
+  name: (typeof CONFIG_NAMES)[number],
+  text: string,
+): boolean {
+  const normalized = text.replace(/^\uFEFF/, '');
+  for (const line of normalized.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith('#')) continue;
+    if (name === '.npmrc' && trimmed.startsWith(';')) continue;
+    if (REGISTRY_CONFIG_KEY.test(trimmed)) return true;
+  }
+  return false;
+}
 interface IInputFile {
   bytes: Buffer;
   text: string;
@@ -376,7 +391,7 @@ export async function readProjectInput(
     configs.set(name, config);
     if (
       failedInputs.has(name) ||
-      (config && REGISTRY_CONFIG_KEY.test(config.text))
+      (config && hasRegistryConfigDirective(name, config.text))
     )
       registryPolicy = 'REGISTRY_CONFIG_UNSUPPORTED';
   }

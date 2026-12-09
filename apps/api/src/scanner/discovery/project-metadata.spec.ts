@@ -289,4 +289,66 @@ describe('inspectScanDirectory', () => {
     expect(fs.lstat).not.toHaveBeenCalled();
     expect(fs.readFile).not.toHaveBeenCalled();
   });
+
+  it('detects npm-shrinkwrap.json as npm lockfile and activity timestamp', async () => {
+    const { inspect, stats } = fixture();
+    stats.set('npm-shrinkwrap.json', stat('file', 7500));
+    const result = await inspect([
+      entry('package.json'),
+      entry('npm-shrinkwrap.json'),
+    ]);
+    expect(result.project).toMatchObject({
+      packageManager: 'npm',
+      hasLockfile: true,
+      lastActivityAt: new Date(7500).toISOString(),
+    });
+  });
+
+  it.each([
+    ['npm@11.17.0', 'npm'],
+    ['pnpm@11.0.0+sha512.TEST', 'pnpm'],
+    ['yarn@1.22.22', 'yarn'],
+  ] as const)(
+    'detects valid packageManager pin %s without requiring a lockfile',
+    async (packageManager, expected) => {
+      const { inspect } = fixture(
+        JSON.stringify({ name: 'pinned', packageManager }),
+      );
+      const result = await inspect([entry('package.json')]);
+      expect(result.project).toMatchObject({
+        packageManager: expected,
+        hasLockfile: false,
+      });
+    },
+  );
+
+  it('prefers valid packageManager pin over conflicting lockfile priority', async () => {
+    const { inspect, stats } = fixture(
+      JSON.stringify({ name: 'pinned', packageManager: 'npm@11.17.0' }),
+    );
+    stats.set('pnpm-lock.yaml', stat());
+    const result = await inspect([
+      entry('package.json'),
+      entry('pnpm-lock.yaml'),
+    ]);
+    expect(result.project).toMatchObject({
+      packageManager: 'npm',
+      hasLockfile: true,
+    });
+  });
+
+  it.each(['bun@1.0.0', 'npm@12', 'pnpm@', 42])(
+    'ignores invalid/unsupported packageManager pin %s and falls back to lockfile',
+    async (packageManager) => {
+      const { inspect, stats } = fixture(
+        JSON.stringify({ name: 'fallback', packageManager }),
+      );
+      stats.set('yarn.lock', stat());
+      const result = await inspect([entry('package.json'), entry('yarn.lock')]);
+      expect(result.project).toMatchObject({
+        packageManager: 'yarn',
+        hasLockfile: true,
+      });
+    },
+  );
 });
