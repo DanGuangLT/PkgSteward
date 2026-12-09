@@ -444,8 +444,8 @@ describe('readProjectInput', () => {
           expect(JSON.stringify(input)).not.toContain('TEST-placeholder');
         },
       );
-      it.each(['# registry comment', 'registry=https://registry.npmjs.org/'])(
-        'allows conservative false positives: %s',
+      it.each(['registry=https://registry.npmjs.org/'])(
+        'allows conservative false positives on active lines: %s',
         async (value) => {
           const f = fixture();
           f.put(name, value);
@@ -454,6 +454,38 @@ describe('readProjectInput', () => {
           );
         },
       );
+      it.each([
+        '# registry comment',
+        '  # registry=https://private.example.test',
+        '\uFEFF# registry=https://private.example.test\n# _authToken=TEST',
+        '# _auth=TEST\n\n# npmRegistryServer=https://private.example.test',
+      ])(
+        'ignores full-line # comments without triggering registry policy: %s',
+        async (value) => {
+          const f = fixture();
+          f.put(name, value);
+          const input = await f.read();
+          expect(input.registryPolicy).toBeNull();
+          expect(input.warningCodes).not.toContain(
+            'REGISTRY_CONFIG_UNSUPPORTED',
+          );
+        },
+      );
+      it('still blocks active directive after # comment lines', async () => {
+        const f = fixture();
+        f.put(name, '# registry=ignored\nregistry=https://registry.npmjs.org/');
+        expect((await f.read()).registryPolicy).toBe(
+          'REGISTRY_CONFIG_UNSUPPORTED',
+        );
+      });
+      it('handles semicolon comments exclusively in .npmrc', async () => {
+        const f = fixture();
+        f.put(name, '; registry=https://private.example.test\n  ; _auth=TEST');
+        const input = await f.read();
+        expect(input.registryPolicy).toBe(
+          name === '.npmrc' ? null : 'REGISTRY_CONFIG_UNSUPPORTED',
+        );
+      });
       it('does not parse unrelated malformed config, execute interpolation or follow referenced paths', async () => {
         const f = fixture();
         f.put(

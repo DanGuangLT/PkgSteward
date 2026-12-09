@@ -1,4 +1,5 @@
 import type { Dirent } from 'node:fs';
+import * as semver from 'semver';
 import { InternalServerException } from '@/common/exceptions/app.exception';
 import { pathApi } from '@/common/utils/path.util';
 import type {
@@ -10,8 +11,18 @@ import type {
 const LOCKFILES: readonly [string, PackageManager][] = [
   ['pnpm-lock.yaml', 'pnpm'],
   ['yarn.lock', 'yarn'],
+  ['npm-shrinkwrap.json', 'npm'],
   ['package-lock.json', 'npm'],
 ];
+const PACKAGE_MANAGER_PIN_PATTERN =
+  /^(npm|pnpm|yarn)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\+[0-9A-Za-z.-]+)?$/;
+
+function parsePinnedManager(raw: unknown): PackageManager | null {
+  if (typeof raw !== 'string') return null;
+  const match = raw.match(PACKAGE_MANAGER_PIN_PATTERN);
+  if (!match || !semver.valid(match[2])) return null;
+  return match[1] as PackageManager;
+}
 
 export async function inspectScanDirectory(
   directory: string,
@@ -47,6 +58,7 @@ export async function inspectScanDirectory(
   const packageEntry = findEntry('package.json');
   let packageStats: Awaited<ReturnType<typeof regularStat>> = null;
   let name: string | null = null;
+  let pinnedManager: PackageManager | null = null;
   if (packageEntry?.isFile() && !packageEntry.isSymbolicLink()) {
     const packagePath = api.join(directory, packageEntry.name);
     packageStats = await regularStat(packagePath, false);
@@ -59,10 +71,16 @@ export async function inspectScanDirectory(
     try {
       // Trình soạn thảo trên Windows có thể lưu kèm BOM; npm cũng bỏ qua BOM.
       const value: unknown = JSON.parse(content.replace(/^\uFEFF/, ''));
-      if (value !== null && typeof value === 'object' && 'name' in value) {
-        if (typeof value.name === 'string' && value.name.trim() !== '') {
-          name = value.name;
+      if (
+        value !== null &&
+        typeof value === 'object' &&
+        !Array.isArray(value)
+      ) {
+        const record = value as Record<string, unknown>;
+        if (typeof record.name === 'string' && record.name.trim() !== '') {
+          name = record.name;
         }
+        pinnedManager = parsePinnedManager(record.packageManager);
       }
     } catch {
       // JSON hỏng vẫn là project; không biến node_modules thành orphan.
@@ -93,13 +111,15 @@ export async function inspectScanDirectory(
   }
 
   let activity = packageStats.mtimeMs;
-  let packageManager: PackageManager | null = null;
+  let lockManager: PackageManager | null = null;
+  let hasLockfile = false;
   for (const [filename, manager] of LOCKFILES) {
     const lockEntry = findEntry(filename);
     if (!lockEntry?.isFile() || lockEntry.isSymbolicLink()) continue;
     const stats = await regularStat(api.join(directory, lockEntry.name), true);
     if (!stats) continue;
-    packageManager ??= manager;
+    hasLockfile = true;
+    lockManager ??= manager;
     activity = Math.max(activity, stats.mtimeMs);
   }
 
@@ -119,8 +139,8 @@ export async function inspectScanDirectory(
     project: {
       path: directory,
       name,
-      packageManager,
-      hasLockfile: packageManager !== null,
+      packageManager: pinnedManager ?? lockManager,
+      hasLockfile,
       lastActivityAt: new Date(activity).toISOString(),
       nodeModules: { exists: modulesExist, path: modulesPath, sizeBytes: null },
     },
