@@ -502,7 +502,7 @@ export function SettingsWorkspace({
   const dialogs = (
     <>
       <SettingsConfirmDialog
-        key={preview?.previewId ?? "closed"}
+        key={preview ? `settings-${preview.previewId}` : "settings-closed"}
         preview={preview}
         submitting={busy}
         errorMessage={dialogError}
@@ -514,7 +514,7 @@ export function SettingsWorkspace({
       />
 
       <PluginConfirmDialog
-        key={pendingPlugin?.data.previewId ?? "closed"}
+        key={pendingPlugin ? `plugin-${pendingPlugin.data.previewId}` : "plugin-closed"}
         pending={pendingPlugin}
         submitting={busy}
         errorMessage={dialogError}
