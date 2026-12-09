@@ -41,6 +41,7 @@ describe('settings.schema', () => {
     expect(doc.behavior.paginationEnabled).toBe(true);
     expect(doc.behavior.showPageSizeSelector).toBe(true);
     expect(doc.behavior.scrollToTopOnPageChange).toBe(true);
+    expect(doc.behavior.showDesignSystemInNav).toBe(false);
     expect(doc.behavior.advancedMode).toBe(false);
     expect(doc.plugins.enabled).toBe(true);
     expect(doc.plugins.allowLocalPlugins).toBe(true);

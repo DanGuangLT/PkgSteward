@@ -6,6 +6,7 @@ import {
   computeSurfaceGlassCssVars,
   computeTextReadabilityCssVars,
   DEFAULT_APPEARANCE,
+  DEFAULT_BEHAVIOR,
   getHtmlAttributesForAppearance,
   normalizeOptionalHexColor,
   parseAppearanceCookie,
@@ -31,6 +32,7 @@ test("DEFAULT_APPEARANCE disables global breadcrumb strip and sets auto text rea
   assert.equal(DEFAULT_APPEARANCE.textOutlineWidthPx, 0)
   assert.equal(DEFAULT_APPEARANCE.textBoostMuted, true)
   assert.equal(DEFAULT_APPEARANCE.textEffectScope, "wallpaper-only")
+  assert.equal(DEFAULT_BEHAVIOR.showDesignSystemInNav, false)
 })
 
 test("sanitizeAppearance rejects unknown/XSS values and preserves valid enum and hex choices", () => {

@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation"
 import { useCallback, useEffect, useRef, useState, useTransition } from "react"
 
+import { useNavigationLeaveGuard } from "@/hooks/use-navigation-leave-guard"
+
 import {
   cancelBrowserPmJob, executeBrowserPmPin, getBrowserLatestPmJob, getBrowserPmContext,
   pollBrowserPmJob, startBrowserPmPreview, startBrowserPmVersions,
@@ -11,6 +13,7 @@ import type { PmSelection } from "@/lib/package-managers/pm-preview-form"
 import { createPmSession, initialPmState } from "@/lib/package-managers/pm-session"
 import type { PmSession } from "@/lib/package-managers/pm-session"
 import type { PmManager } from "@/lib/package-managers/pm-types"
+import { isPackageManagersLeaveGuardActive } from "@/lib/ui/leave-guard-state"
 import { invalidateNavigationSnapshots } from "@/lib/ui/navigation-store"
 
 // Thin React binding: all state rules live in the framework-free session.
@@ -18,6 +21,7 @@ export function usePackageManagers(path: string) {
   const router = useRouter()
   const [, startRefresh] = useTransition()
   const [state, setState] = useState(initialPmState)
+  useNavigationLeaveGuard(isPackageManagersLeaveGuardActive(state))
   const session = useRef<PmSession | null>(null)
 
   useEffect(() => {

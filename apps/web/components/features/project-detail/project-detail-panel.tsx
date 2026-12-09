@@ -19,6 +19,7 @@ import { ProjectScripts } from "@/components/features/project-detail/project-scr
 import { DisabledTooltip } from "@/components/shared/disabled-tooltip"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
+import { useDateFormat } from "@/hooks/use-date-format"
 import { useNavigationContinuity, useRouteScrollContinuity } from "@/hooks/use-navigation-continuity"
 import { useProjectAnalysis } from "@/hooks/use-project-analysis"
 import type { AnalysisSection, ProjectAnalysisJob, ProjectDetail } from "@/lib/api/types"
@@ -27,7 +28,6 @@ import { projectAnalysisStatusKey, projectAuditIsClean, projectDetailHref } from
 import { resolveProjectDriftState } from "@/lib/projects/project-drift"
 import { analysisProgressPercent, computeProjectDetailMetrics } from "@/lib/projects/project-metrics"
 import { projectAnalysisDisabledReason } from "@/lib/ui/disabled-reasons"
-import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 import { appendReturnContext, makeViewStateKey } from "@/lib/ui/navigation-targets"
 
 export { ProjectErrorMessage }
@@ -87,6 +87,7 @@ export function ProjectDetailPanel({
   const t = useTranslations("projectDetail")
   const tDisabled = useTranslations("disabledReasons")
   const format = useFormatter()
+  const { formatTimestamp } = useDateFormat()
   const router = useRouter()
   const [refreshing, beginRefresh] = useTransition()
   const { hydrated, currentUrl, entryId, getMemorySnapshot, setMemorySnapshot } = useNavigationContinuity()
@@ -304,14 +305,14 @@ export function ProjectDetailPanel({
                   <p>
                     {t("analysis.startedAt")}{" "}
                     <time dateTime={job.startedAt} className="text-foreground">
-                      {safeFormatDateTime(format, job.startedAt, { dateStyle: "medium", timeStyle: "short" })}
+                      {formatTimestamp(job.startedAt)}
                     </time>
                   </p>
                   {job.finishedAt !== null ? (
                     <p>
                       {t("analysis.finishedAt")}{" "}
                       <time dateTime={job.finishedAt} className="text-foreground">
-                        {safeFormatDateTime(format, job.finishedAt, { dateStyle: "medium", timeStyle: "short" })}
+                        {formatTimestamp(job.finishedAt)}
                       </time>
                     </p>
                   ) : null}
@@ -319,7 +320,7 @@ export function ProjectDetailPanel({
                     <p>
                       {t("analysis.checkedAt")}{" "}
                       <time dateTime={job.checkedAt} className="text-foreground">
-                        {safeFormatDateTime(format, job.checkedAt, { dateStyle: "medium", timeStyle: "short" })}
+                        {formatTimestamp(job.checkedAt)}
                       </time>
                     </p>
                   ) : null}
@@ -390,7 +391,7 @@ export function ProjectDetailPanel({
                   <p className="text-caption text-muted-foreground">
                     {t("diskUsage.measuredAt")}{" "}
                     <time dateTime={local.diskUsage.measuredAt}>
-                      {safeFormatDateTime(format, local.diskUsage.measuredAt, { dateStyle: "medium", timeStyle: "short" })}
+                      {formatTimestamp(local.diskUsage.measuredAt)}
                     </time>
                   </p>
                 </div>

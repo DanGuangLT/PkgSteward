@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 
+import { useNavigationLeaveGuard } from "@/hooks/use-navigation-leave-guard"
 import { cancelBrowserDiskUsage, pollBrowserDiskUsage, startBrowserDiskUsage } from "@/lib/api/disk-usage/disk-usage-browser"
 import { ApiError } from "@/lib/api/response"
 import type { DiskUsageActiveJob, StartDiskUsage } from "@/lib/api/types"
@@ -11,6 +12,7 @@ import {
   initialDiskUiState,
   type DiskError, type DiskRequestTarget, type DiskSnapshot, type DiskUiState,
 } from "@/lib/disk-usage/disk-usage-policy"
+import { isDiskUsageLeaveGuardActive } from "@/lib/ui/leave-guard-state"
 
 export interface DiskController {
   state: DiskUiState
@@ -25,6 +27,7 @@ export interface DiskController {
 
 export function useDiskUsage(initialTarget: DiskRequestTarget, activeJob: DiskUsageActiveJob | null): DiskController {
   const [state, setState] = useState(() => initialDiskUiState(initialTarget, activeJob))
+  useNavigationLeaveGuard(isDiskUsageLeaveGuardActive(state))
   const [error, setError] = useState<DiskError | null>(null)
   const current = useRef<DiskUiState>(state)
   const mounted = useRef(false)

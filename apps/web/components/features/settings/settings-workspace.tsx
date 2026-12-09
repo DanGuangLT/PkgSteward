@@ -365,7 +365,7 @@ export function SettingsWorkspace({
 
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-5">
           <p className="min-w-0 flex-1 text-caption text-muted-foreground">{t("description")}</p>
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             <ToggleGroup
               type="single"
               value={advancedMode ? "advanced" : "basic"}
@@ -449,7 +449,7 @@ export function SettingsWorkspace({
         variant === "page" && "rounded-b-xl border-x border-b border-border bg-background"
       )}
     >
-      <aside className="flex shrink-0 flex-col border-b border-border bg-muted/20 md:w-60 md:border-r md:border-b-0">
+      <aside className="flex min-w-0 shrink-0 flex-col border-b border-border bg-muted/20 md:w-60 md:border-r md:border-b-0">
         <div
           role="tablist"
           aria-label={t("navCategoriesLabel")}
@@ -502,7 +502,7 @@ export function SettingsWorkspace({
   const dialogs = (
     <>
       <SettingsConfirmDialog
-        key={preview?.previewId ?? "closed"}
+        key={preview ? `settings-${preview.previewId}` : "settings-closed"}
         preview={preview}
         submitting={busy}
         errorMessage={dialogError}
@@ -514,7 +514,7 @@ export function SettingsWorkspace({
       />
 
       <PluginConfirmDialog
-        key={pendingPlugin?.data.previewId ?? "closed"}
+        key={pendingPlugin ? `plugin-${pendingPlugin.data.previewId}` : "plugin-closed"}
         pending={pendingPlugin}
         submitting={busy}
         errorMessage={dialogError}
@@ -529,7 +529,7 @@ export function SettingsWorkspace({
 
   if (variant === "modal") {
     return (
-      <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden">
         {headerBar}
         {splitWorkspace}
         {dialogs}

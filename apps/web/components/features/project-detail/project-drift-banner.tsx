@@ -4,14 +4,14 @@ import { AlertTriangleIcon, FolderSearchIcon, RefreshCwIcon } from "lucide-react
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
-import { useFormatter, useTranslations } from "next-intl"
+import { useTranslations } from "next-intl"
 
 import { ProjectErrorMessage } from "@/components/features/project-detail/project-error-message"
 import { Button } from "@/components/ui/button"
+import { useDateFormat } from "@/hooks/use-date-format"
 import { useNavigationContinuity } from "@/hooks/use-navigation-continuity"
 import { refreshBrowserProject, startBrowserScan } from "@/lib/api/scans/scan-browser"
 import type { ScanDriftStatus } from "@/lib/api/types"
-import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 
 type DriftBannerFeedback = "unchanged" | "updated" | "removed" | "inaccessible" | "error" | "rescanError"
 
@@ -42,7 +42,7 @@ export function ProjectDriftBanner({
   backHref: string
 }) {
   const t = useTranslations("projectDetail")
-  const format = useFormatter()
+  const { formatTimestamp } = useDateFormat()
   const router = useRouter()
   const { bumpMutationEpoch } = useNavigationContinuity()
   const mountedRef = useRef(true)
@@ -121,7 +121,7 @@ export function ProjectDriftBanner({
           <p>
             {t("drift.scannedAt")}{" "}
             <time dateTime={scanFinishedAt} className="font-medium text-foreground">
-              {safeFormatDateTime(format, scanFinishedAt, { dateStyle: "medium", timeStyle: "short" })}
+              {formatTimestamp(scanFinishedAt)}
             </time>
           </p>
         ) : null}

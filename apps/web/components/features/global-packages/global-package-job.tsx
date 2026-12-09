@@ -7,8 +7,8 @@ import { NpmRunnerLog } from "@/components/features/npm-runner/npm-runner-log"
 import { DisabledTooltip } from "@/components/shared/disabled-tooltip"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { useDateFormat } from "@/hooks/use-date-format"
 import { globalMutationSucceeded, isGlobalLateCancel } from "@/lib/global-packages/global-session"
-import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 import type { GlobalController } from "@/components/features/global-packages/global-packages-panel"
 import type { GlobalAction } from "@/lib/global-packages/global-types"
 import type messages from "@/messages/vi.json"
@@ -36,6 +36,7 @@ export function GlobalPackageJob({ controller, headingRef }: { controller: Globa
   const t = useTranslations("globalPackages")
   const tDisabled = useTranslations("disabledReasons")
   const format = useFormatter()
+  const { formatTimestamp } = useDateFormat()
   const { state, cancel, refresh, retryPoll } = controller
   const [cancelledJob, setCancelledJob] = useState<string | null>(null)
   const job = state.job
@@ -148,8 +149,8 @@ export function GlobalPackageJob({ controller, headingRef }: { controller: Globa
         <div><dt className="text-muted-foreground">{t("job.signal")}</dt><dd className="break-all font-mono">{job.signal ?? t("none")}</dd></div>
         <div><dt className="text-muted-foreground">{t("job.stopReason")}</dt><dd>{jobStopReasonKey ? (t.has(jobStopReasonKey) ? t(jobStopReasonKey) : t("unknown")) : t("none")}</dd></div>
       </dl>
-      <p>{t("job.startedAt", { time: safeFormatDateTime(format, job.startedAt, { dateStyle: "medium", timeStyle: "short" }) })}</p>
-      {job.finishedAt ? <p>{t("job.finishedAt", { time: safeFormatDateTime(format, job.finishedAt, { dateStyle: "medium", timeStyle: "short" }) })}</p> : null}
+      <p>{t("job.startedAt", { time: formatTimestamp(job.startedAt) })}</p>
+      {job.finishedAt ? <p>{t("job.finishedAt", { time: formatTimestamp(job.finishedAt) })}</p> : null}
       {job.failureCode ? <p><GlobalCodeMessage code={job.failureCode} /></p> : null}
       {job.mayHaveChanged ? <p className="font-medium text-warning">{t("job.mayHaveChanged")}</p> : null}
       {job.gateHeld ? <p className="font-medium text-warning">{t("job.gateHeld")}</p> : null}

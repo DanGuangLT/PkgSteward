@@ -60,7 +60,7 @@ export function NavLinks({
   const pathname = usePathname()
   const behavior = useSettingsBehaviorOptional()
   const showDesignSystem =
-    IS_DEV_ENVIRONMENT && (behavior ? behavior.showDesignSystemInNav : true)
+    IS_DEV_ENVIRONMENT && (behavior ? behavior.showDesignSystemInNav : false)
 
   const visibleItems = navItems.filter((item) => item.href !== "/design-system" || showDesignSystem)
 

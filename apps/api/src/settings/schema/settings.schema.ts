@@ -302,7 +302,7 @@ export const DEFAULT_BEHAVIOR_SETTINGS: Readonly<IBehaviorSettings> =
     autoRefreshOnFocus: true,
     confirmBeforeNavigation: true,
     dateFormat: 'relative',
-    showDesignSystemInNav: true,
+    showDesignSystemInNav: false,
     advancedMode: false,
   });
 

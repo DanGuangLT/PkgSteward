@@ -7,7 +7,7 @@ import { useFormatter, useTranslations } from "next-intl"
 import { RetryRefreshButton } from "@/components/shared/retry-refresh-button"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
+import { useDateFormat } from "@/hooks/use-date-format"
 
 export interface CleanupScanProjectItem {
   path: string
@@ -37,6 +37,7 @@ export function CleanupScanBanner({
 }) {
   const t = useTranslations("fileOps")
   const format = useFormatter()
+  const { formatTimestamp } = useDateFormat()
 
   if (scanContext === null && scanLoadErrorCode !== null) {
     return (
@@ -79,12 +80,9 @@ export function CleanupScanBanner({
     )
   }
 
-  const formattedTime = safeFormatDateTime(
-    format,
-    scanContext.finishedAt,
-    { dateStyle: "medium", timeStyle: "short" },
-    scanContext.finishedAt,
-  )
+  const formattedTime = formatTimestamp(scanContext.finishedAt, {
+    fallback: scanContext.finishedAt,
+  })
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-card px-4 py-3 text-body-sm">

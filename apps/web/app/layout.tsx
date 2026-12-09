@@ -97,7 +97,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       )}
     >
       <body className="flex min-h-full flex-col">
-        <NextIntlClientProvider>
+        <NextIntlClientProvider now={new Date()}>
           <ThemeProvider>
             <TooltipProvider>
               <SettingsProvider initialAppearance={initialAppearance} initialLocale={locale}>

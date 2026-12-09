@@ -5,9 +5,9 @@ import { useFormatter, useTranslations } from "next-intl"
 
 import { DiskSize } from "@/components/features/disk-usage/disk-usage-items"
 import { Badge } from "@/components/ui/badge"
+import { useDateFormat } from "@/hooks/use-date-format"
 import type { DiskUsageJob } from "@/lib/api/types"
 import type { DiskUsageMetrics } from "@/lib/disk-usage/disk-usage-metrics"
-import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
 import type messages from "@/messages/vi.json"
 
 interface DiskUsageKpiStripProps {
@@ -19,6 +19,7 @@ interface DiskUsageKpiStripProps {
 export function DiskUsageKpiStrip({ job, metrics, previousSnapshot }: DiskUsageKpiStripProps) {
   const t = useTranslations("diskUsage")
   const format = useFormatter()
+  const { formatTimestamp } = useDateFormat()
   const statusKey = `status.${job.status}` as `status.${keyof typeof messages.diskUsage.status}`
   const stopKey = job.stopReason ? (`stops.${job.stopReason}` as `stops.${keyof typeof messages.diskUsage.stops}`) : null
   const failureKey = job.failureCode ? (`failures.${job.failureCode}` as `failures.${keyof typeof messages.diskUsage.failures}`) : null
@@ -87,7 +88,7 @@ export function DiskUsageKpiStrip({ job, metrics, previousSnapshot }: DiskUsageK
           <p className="text-body-sm font-semibold text-foreground">
             {job.measuredAt ? (
               <time dateTime={job.measuredAt}>
-                {safeFormatDateTime(format, job.measuredAt, { dateStyle: "medium", timeStyle: "short" })}
+                {formatTimestamp(job.measuredAt)}
               </time>
             ) : (
               t.has(statusKey) ? t(statusKey) : job.status

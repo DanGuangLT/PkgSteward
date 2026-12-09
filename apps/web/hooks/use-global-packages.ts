@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
+import { useNavigationLeaveGuard } from "@/hooks/use-navigation-leave-guard"
 import {
   getBrowserGlobalSnapshot, startBrowserGlobalInventory, startBrowserGlobalVersions,
   startBrowserGlobalPreview, executeBrowserGlobalPackage, getBrowserLatestGlobalJob,
@@ -11,10 +12,12 @@ import { getDefaultDismissedGlobalPreviews } from "@/lib/global-packages/global-
 import type { GlobalSession, GlobalState } from "@/lib/global-packages/global-session"
 import type { GlobalJob, GlobalSnapshot, GlobalVersionsRequest } from "@/lib/global-packages/global-types"
 import type { GlobalConsent, GlobalSelection } from "@/lib/global-packages/global-preview-form"
+import { isGlobalPackagesLeaveGuardActive } from "@/lib/ui/leave-guard-state"
 import { invalidateNavigationSnapshots } from "@/lib/ui/navigation-store"
 
 export function useGlobalPackages(snapshot: GlobalSnapshot | null, latest: GlobalJob | null, onMutated: (job: GlobalJob) => void) {
   const [state, setState] = useState<GlobalState>(() => initialGlobalState(snapshot))
+  useNavigationLeaveGuard(isGlobalPackagesLeaveGuardActive(state))
   const session = useRef<GlobalSession | null>(null)
   const onMutatedRef = useRef(onMutated)
   useEffect(() => { onMutatedRef.current = onMutated }, [onMutated])

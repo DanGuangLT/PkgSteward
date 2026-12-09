@@ -191,7 +191,7 @@ export const DEFAULT_BEHAVIOR: Readonly<BehaviorSettings> = {
   autoRefreshOnFocus: true,
   confirmBeforeNavigation: true,
   dateFormat: "relative",
-  showDesignSystemInNav: true,
+  showDesignSystemInNav: false,
   advancedMode: false,
 }
 

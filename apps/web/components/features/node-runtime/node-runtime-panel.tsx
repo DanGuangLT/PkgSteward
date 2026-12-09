@@ -12,7 +12,7 @@ import {
   ShieldCheckIcon,
 } from "lucide-react"
 import { useFormatter, useTranslations } from "next-intl"
-import { safeFormatDateTime } from "@/lib/ui/format-date-safe"
+import { useDateFormat } from "@/hooks/use-date-format"
 
 import {
   ManagerCommandsList,
@@ -234,6 +234,7 @@ export function NodeRuntimePanel({
   const t = useTranslations("nodeRuntime")
   const tDisabled = useTranslations("disabledReasons")
   const format = useFormatter()
+  const { formatTimestamp } = useDateFormat()
   const { hydrated, currentUrl, entryId } = useNavigationContinuity()
   const returnContext = {
     returnTo: hydrated ? currentUrl : undefined,
@@ -440,10 +441,7 @@ export function NodeRuntimePanel({
                     dateTime={overview.checkedAt}
                     className="font-medium text-foreground"
                   >
-                    {safeFormatDateTime(format, overview.checkedAt, {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                    })}
+                    {formatTimestamp(overview.checkedAt)}
                   </time>
                 </p>
               </div>
