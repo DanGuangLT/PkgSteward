@@ -8,7 +8,6 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import type { Type } from '@nestjs/common';
 import {
   ApiAcceptedResponse,
   ApiBadRequestResponse,
@@ -21,10 +20,10 @@ import {
   ApiServiceUnavailableResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
-  getSchemaPath,
 } from '@nestjs/swagger';
 import { plainToInstance } from 'class-transformer';
 import { applyMethodDecorators } from '@/common/decorators/apply-method-decorators';
+import { envelope, errorEnvelope } from '@/common/swagger/api-envelope';
 import { PollingEndpoint } from '@/common/decorators/throttle.decorator';
 import type { IApiResponse } from '@/common/interceptors/transform.interceptor';
 import { ProjectAnalysisIdParamDto } from '@/projects/dto/project-analysis-id-param.dto';
@@ -37,31 +36,6 @@ import {
 } from '@/projects/entities/project.entity';
 import type { IProjectsController } from '@/projects/interfaces/projects.controller.interface';
 import { ProjectsService } from '@/projects/projects.service';
-
-const envelope = (entity: Type, statusCode: number) => ({
-  type: 'object' as const,
-  required: ['statusCode', 'message', 'code', 'data', 'timestamp', 'path'],
-  properties: {
-    statusCode: { type: 'integer' as const, example: statusCode },
-    message: { type: 'string' as const },
-    code: { type: 'string' as const, example: 'SUCCESS' },
-    data: { $ref: getSchemaPath(entity) },
-    timestamp: { type: 'string' as const, format: 'date-time' },
-    path: { type: 'string' as const },
-  },
-});
-
-const errorEnvelope = (statusCode: number, code: string) => ({
-  type: 'object' as const,
-  required: ['statusCode', 'message', 'code', 'timestamp', 'path'],
-  properties: {
-    statusCode: { type: 'integer' as const, example: statusCode },
-    message: { type: 'string' as const },
-    code: { type: 'string' as const, example: code },
-    timestamp: { type: 'string' as const, format: 'date-time' },
-    path: { type: 'string' as const },
-  },
-});
 
 const requestErrors = (): MethodDecorator =>
   applyMethodDecorators(

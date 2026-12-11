@@ -24,11 +24,10 @@ import { PathGuardService } from '@/core/path-guard/path-guard.service';
 import type { PathChecker } from '@/core/path-guard/interfaces/path-guard.types';
 import { validateConfirmation } from '@/core/risk/confirmation';
 import type { IRisk } from '@/core/risk/interfaces/risk.types';
-import { DISK_FS } from '@/disk-usage/traversal/disk-usage-walker';
+import { DISK_FS, type IDiskFs } from '@/core/fs/disk-fs';
 import { DiskUsageService } from '@/disk-usage/disk-usage.service';
-import type { IDiskFs } from '@/disk-usage/interfaces/disk-usage.types';
 import { discoverCleanupCandidates } from '@/file-ops/discovery/cleanup-discovery';
-import { deleteTarget } from '@/file-ops/deletion/file-deleter';
+import { deleteTarget } from '@/core/file-deletion/delete-target';
 import {
   assessTargets,
   type IAssessDeps,

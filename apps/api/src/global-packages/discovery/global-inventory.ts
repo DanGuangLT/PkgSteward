@@ -9,10 +9,11 @@ import type {
   GlobalManager,
   IGlobalPackage,
 } from '@/global-packages/interfaces/global-packages.types';
-import type { IRunnerFs } from '@/npm-runner/interfaces/npm-runner.types';
+import type { IRunnerFs } from '@/core/toolchain/toolchain.types';
 import { win32 } from 'node:path';
 import { createHash } from 'node:crypto';
 import { AppException } from '@/common/exceptions/app.exception';
+import { toWin32PathKey } from '@/common/utils/path.util';
 import {
   assertGlobalPackageMutable,
   isGlobalPackageName,
@@ -28,11 +29,8 @@ import {
   readGlobalDirectory,
   runGlobalProbe,
 } from '@/global-packages/discovery/global-location';
-import {
-  readRunnerFile,
-  runnerIdentity,
-} from '@/npm-runner/toolchain/runner-tool';
-import { isProjectRecord } from '@/projects/locks/project-lock-common';
+import { readRunnerFile, runnerIdentity } from '@/core/toolchain/runner-tool';
+import { isProjectRecord } from '@/common/utils/structured-data.util';
 import type { GlobalEnvironmentCapture } from '@/global-packages/interfaces/global-packages.runtime';
 import type {
   GlobalReasonCode,
@@ -49,7 +47,7 @@ const failed = (): AppException =>
   new AppException(409, 'Global inventory is incomplete', 'CONFLICT', {
     reason: 'INVENTORY_FAILED',
   });
-const key = (path: string): string => win32.resolve(path).toLowerCase();
+const key = toWin32PathKey;
 const binKey = (name: string): string =>
   name.toLowerCase().replace(/\.(?:cmd|ps1|exe|bat|com)$/, '');
 

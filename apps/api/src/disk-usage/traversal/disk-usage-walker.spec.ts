@@ -1,16 +1,16 @@
 import type { BigIntStats, Dir, Dirent } from 'node:fs';
 import * as nodeFs from 'node:fs/promises';
 import { win32 as path } from 'node:path';
-import { DISK_IDENTITY_LIMIT } from '@/disk-usage/traversal/disk-usage-identity';
-import { DISK_ROW_LIMIT } from '@/disk-usage/packages/disk-usage-packages';
 import {
   createDiskFs,
   DISK_CONCURRENCY,
-  walkDiskUsage,
-} from '@/disk-usage/traversal/disk-usage-walker';
+  type IDiskFs,
+} from '@/core/fs/disk-fs';
+import { DISK_IDENTITY_LIMIT } from '@/common/utils/fs-identity.util';
+import { DISK_ROW_LIMIT } from '@/disk-usage/packages/disk-usage-packages';
+import { walkDiskUsage } from '@/disk-usage/traversal/disk-usage-walker';
 import type {
   DiskView,
-  IDiskFs,
   IDiskUsageJob,
   IDiskWalkDeps,
 } from '@/disk-usage/interfaces/disk-usage.types';
@@ -22,10 +22,10 @@ jest.mock('node:fs/promises', () => ({
 }));
 
 // Hạ hằng số tại ranh giới module, không thêm tuỳ chọn chỉ phục vụ test vào API.
-jest.mock('@/disk-usage/traversal/disk-usage-identity', () => {
+jest.mock('@/common/utils/fs-identity.util', () => {
   const actual = jest.requireActual<
-    typeof import('@/disk-usage/traversal/disk-usage-identity')
-  >('@/disk-usage/traversal/disk-usage-identity');
+    typeof import('@/common/utils/fs-identity.util')
+  >('@/common/utils/fs-identity.util');
   return { ...actual, DISK_IDENTITY_LIMIT: 6 };
 });
 

@@ -1,49 +1,26 @@
+import type { IProcessInfo } from '@/platform/interfaces/process-snapshot.interface';
 import type {
-  IProcessInfo,
-  IProcessSnapshot,
-} from '@/platform/interfaces/process-snapshot.interface';
+  IRunnerProcessIdentity,
+  IWindowsRunnerProcess,
+  IWindowsRunnerProcessDeps,
+  RunnerIdentityResult,
+  RunnerStopAttempt,
+  RunnerStopOutcome,
+  RunnerTreeResult,
+} from '@/platform/interfaces/runner-process.interface';
 import { win32 } from 'node:path';
 import { execa } from 'execa';
 import { windowsSystemRoot } from '@/platform/windows/windows-process-snapshot';
 
-export interface IRunnerProcessIdentity {
-  pid: number;
-  creationTime: string;
-}
-
-export type RunnerIdentityResult =
-  { status: 'ok'; identity: IRunnerProcessIdentity } | { status: 'unknown' };
-
-export type RunnerTreeResult =
-  | { status: 'ok'; identities: IRunnerProcessIdentity[] }
-  | { status: 'unknown' };
-
-export type RunnerStopOutcome = 'verified' | 'unconfirmed';
-export type RunnerStopAttempt = 'attempted' | 'unconfirmed';
-
-export interface IWindowsRunnerProcess {
-  capture(rootPid: number): Promise<RunnerIdentityResult>;
-  descendants(
-    root: IRunnerProcessIdentity,
-    tracked?: readonly IRunnerProcessIdentity[],
-  ): Promise<RunnerTreeResult>;
-  /** A helper exit is not verification; caller must still call verifyGone. */
-  stopTree(
-    root: IRunnerProcessIdentity,
-    tracked: readonly IRunnerProcessIdentity[],
-  ): Promise<RunnerStopAttempt>;
-  verifyGone(
-    tracked: readonly IRunnerProcessIdentity[],
-  ): Promise<RunnerStopOutcome>;
-}
-
-export interface IWindowsRunnerProcessDeps {
-  snapshot: IProcessSnapshot;
-  /** Already validated environment value; adapter still refuses non-local paths. */
-  systemRoot: string | undefined;
-  now(): number;
-  sleep(delayMs: number): Promise<void>;
-}
+export type {
+  IRunnerProcessIdentity,
+  IWindowsRunnerProcess,
+  IWindowsRunnerProcessDeps,
+  RunnerIdentityResult,
+  RunnerStopAttempt,
+  RunnerStopOutcome,
+  RunnerTreeResult,
+};
 
 export function createWindowsRunnerProcess(
   deps: IWindowsRunnerProcessDeps,

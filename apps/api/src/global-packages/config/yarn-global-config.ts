@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
 import { AppException } from '@/common/exceptions/app.exception';
+import { toWin32PathKey } from '@/common/utils/path.util';
+import {
+  isPublicYarnAuthKey,
+  isPublicYarnRegistryUrl,
+} from '@/config/external-endpoints';
 import {
   GLOBAL_CONFIG_FILE_LIMIT,
   GLOBAL_CONFIG_TOTAL_LIMIT,
@@ -17,11 +22,11 @@ import { isGlobalPackageName } from '@/global-packages/policy/global-policy';
 import type {
   IRunnerFileIdentity,
   IRunnerFs,
-} from '@/npm-runner/interfaces/npm-runner.types';
+} from '@/core/toolchain/toolchain.types';
 import {
   runnerIdentity,
   sameRunnerIdentity,
-} from '@/npm-runner/toolchain/runner-tool';
+} from '@/core/toolchain/runner-tool';
 
 type YarnConfigReason =
   'CONFIG_UNSUPPORTED' | 'LIMIT_EXCEEDED' | 'LOCATION_AMBIGUOUS';
@@ -42,7 +47,7 @@ const refuse = (reason: YarnConfigReason = 'CONFIG_UNSUPPORTED'): never => {
   });
 };
 
-const key = (p: string): string => win32.resolve(p).toLowerCase();
+const key = toWin32PathKey;
 const inside = (path: string, parent: string): boolean =>
   key(path) === key(parent) || key(path).startsWith(`${key(parent)}\\`);
 const overlaps = (a: string, b: string): boolean =>
@@ -62,13 +67,6 @@ const absolute = (v: unknown): string => {
     return refuse();
   return win32.normalize(v);
 };
-
-const PUBLIC_YARN_REGISTRIES = new Set([
-  'https://registry.npmjs.org',
-  'https://registry.npmjs.org/',
-  'https://registry.yarnpkg.com',
-  'https://registry.yarnpkg.com/',
-]);
 
 const PATH_OPTIONS = new Set(['prefix', 'globalfolder', 'cachefolder']);
 const SHARED_NPMRC_PATH_OPTIONS = new Set([
@@ -118,11 +116,7 @@ function applySetting(
       rawName,
     )
   ) {
-    if (
-      !lower.startsWith('//') ||
-      lower.startsWith('//registry.npmjs.org/:') ||
-      lower.startsWith('//registry.yarnpkg.com/:')
-    )
+    if (!lower.startsWith('//') || isPublicYarnAuthKey(lower))
       source.policy.publicAuthPresent = true;
     return;
   }
@@ -155,7 +149,7 @@ function applySetting(
 
   if (name === 'registry') {
     const isPublic =
-      typeof value === 'string' && PUBLIC_YARN_REGISTRIES.has(value.trim());
+      typeof value === 'string' && isPublicYarnRegistryUrl(value.trim());
     source.policy.defaultRegistry =
       isPublic && source.policy.defaultRegistry !== 'custom'
         ? 'public'

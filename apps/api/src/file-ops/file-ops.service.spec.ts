@@ -14,10 +14,10 @@ import type {
   PathCheckResult,
 } from '@/core/path-guard/interfaces/path-guard.types';
 import type { IRisk } from '@/core/risk/interfaces/risk.types';
+import type { IDiskFs } from '@/core/fs/disk-fs';
 import type { DiskUsageService } from '@/disk-usage/disk-usage.service';
-import type { IDiskFs } from '@/disk-usage/interfaces/disk-usage.types';
 import * as discovery from '@/file-ops/discovery/cleanup-discovery';
-import * as deleter from '@/file-ops/deletion/file-deleter';
+import * as deleter from '@/core/file-deletion/delete-target';
 import * as assessment from '@/file-ops/assessment/file-ops-assessment';
 import * as measurement from '@/file-ops/tree/file-ops-measure';
 import type { ITargetMeasurement } from '@/file-ops/tree/file-ops-measure';

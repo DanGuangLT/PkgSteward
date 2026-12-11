@@ -1,6 +1,6 @@
 import { win32 } from 'node:path';
 import type { INativeSessionSnapshot } from '@/npm-runner/native-session/native-session';
-import type { IWindowsNativeConsole } from '@/platform/windows/windows-native-console';
+import type { IWindowsNativeConsole } from '@/platform/interfaces/native-console.interface';
 import {
   createNativeRecoveryStore,
   type IRecoveryFs,

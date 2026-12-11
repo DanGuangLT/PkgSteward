@@ -6,14 +6,14 @@ import type {
   PmWritableManager,
 } from '@/package-managers/interfaces/pm.types';
 import type {
+  IProjectFileStat,
   IRunnerFs,
   IRunnerFileHandle,
   IRunnerFileIdentity,
   IRunnerInputDeps,
   IRunnerTool,
-} from '@/npm-runner/interfaces/npm-runner.types';
-import type { IProjectFileStat } from '@/projects/interfaces/projects.types';
-import type { IRegistryPackageMetadata } from '@/projects/interfaces/projects.runtime';
+} from '@/core/toolchain/toolchain.types';
+import type { IRegistryPackageMetadata } from '@/core/npm-registry/npm-registry.types';
 import type { IPmPinEdit } from '@/package-managers/pinning/pm-manifest';
 import type { IRisk } from '@/core/risk/interfaces/risk.types';
 

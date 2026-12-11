@@ -14,7 +14,9 @@ import { AuditLogModule } from '@/core/audit-log/audit-log.module';
 import { MutationGateModule } from '@/core/mutation-gate/mutation-gate.module';
 import { PlatformModule } from '@/platform/platform.module';
 import { PathGuardModule } from '@/core/path-guard/path-guard.module';
+import { DiskFsModule } from '@/core/fs/disk-fs.module';
 import { ScannerModule } from '@/scanner/scanner.module';
+import { DiskUsageModule } from '@/disk-usage/disk-usage.module';
 import { FileOpsModule } from '@/file-ops/file-ops.module';
 import { ProjectsModule } from '@/projects/projects.module';
 import { NpmRunnerModule } from '@/npm-runner/npm-runner.module';
@@ -33,7 +35,9 @@ import { NodeRuntimeModule } from '@/node-runtime/node-runtime.module';
     MutationGateModule,
     PlatformModule,
     PathGuardModule,
+    DiskFsModule,
     ScannerModule,
+    DiskUsageModule,
     FileOpsModule,
     ProjectsModule,
     NpmRunnerModule,

@@ -38,7 +38,7 @@ import {
   DEFAULT_WALLPAPER_PLUGIN_ID,
   WALLPAPER_INSTALL_MARKER_FILE,
 } from '@/settings/plugins/preinstalled-wallpaper';
-import type { IPluginsSettings } from '@/settings/schema/settings.schema';
+import type { IPluginsSettings } from '@/config/settings-schema';
 
 export const PLUGIN_MANIFEST_FILE_NAME = 'pkgsteward.plugin.json';
 

@@ -12,7 +12,7 @@ import type { INativeSessionIdentity } from '@/npm-runner/native-session/native-
 import type {
   INativeProcessIdentity,
   IWindowsNativeConsole,
-} from '@/platform/windows/windows-native-console';
+} from '@/platform/interfaces/native-console.interface';
 import type { INativeExitOutcome } from '@/npm-runner/native-session/native-console-supervisor';
 
 export const NATIVE_RECOVERY_JOURNAL_FILE =

@@ -21,7 +21,7 @@ import type {
   ProjectAnalysisCode,
   ProjectScanSnapshot,
 } from '@/projects/interfaces/projects.types';
-import { readProjectInput } from '@/projects/input/project-input';
+import { readProjectInput } from '@/core/toolchain/project-input';
 import { buildProjectInventory } from '@/projects/analysis/project-inventory';
 import {
   compareProjectText,

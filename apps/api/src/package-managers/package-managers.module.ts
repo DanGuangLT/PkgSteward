@@ -1,7 +1,7 @@
 import { Module, RequestMethod } from '@nestjs/common';
 import type { MiddlewareConsumer, NestModule } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { NextFunction, Request, Response } from 'express';
+import { noStoreMiddleware } from '@/common/middleware/no-store.middleware';
 import { AppPathsModule } from '@/core/app-paths/app-paths.module';
 import { AuditLogModule } from '@/core/audit-log/audit-log.module';
 import { AuditLogService } from '@/core/audit-log/audit-log.service';
@@ -18,7 +18,7 @@ import { FileOpsModule } from '@/file-ops/file-ops.module';
 import { FileOpsService } from '@/file-ops/file-ops.service';
 import { ProjectsModule } from '@/projects/projects.module';
 import { ProjectsService } from '@/projects/projects.service';
-import { ProjectRegistry } from '@/projects/registry/project-registry';
+import { ProjectRegistry } from '@/core/npm-registry/project-registry';
 import { PM_FS, PM_RUNTIME } from '@/package-managers/interfaces/pm.runtime';
 import type {
   IPmFs,
@@ -96,14 +96,9 @@ import { PackageManagersController } from '@/package-managers/package-managers.c
 export class PackageManagersModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
     // Before Nest guards/pipes: failed admissions are also uncacheable.
-    consumer
-      .apply((_request: Request, response: Response, next: NextFunction) => {
-        response.setHeader('Cache-Control', 'no-store');
-        next();
-      })
-      .forRoutes({
-        path: 'package-managers{/*path}',
-        method: RequestMethod.ALL,
-      });
+    consumer.apply(noStoreMiddleware).forRoutes({
+      path: 'package-managers{/*path}',
+      method: RequestMethod.ALL,
+    });
   }
 }

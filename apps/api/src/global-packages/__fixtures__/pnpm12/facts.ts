@@ -1,5 +1,5 @@
 import { win32 } from 'node:path';
-import type { IRunnerTool } from '@/npm-runner/interfaces/npm-runner.types';
+import type { IRunnerTool } from '@/core/toolchain/toolchain.types';
 import type { IPnpmGlobalConfig } from '@/global-packages/interfaces/pnpm-global.types';
 import type { IGlobalResolvedLocation } from '@/global-packages/interfaces/global-packages.runtime';
 import {

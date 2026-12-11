@@ -1,6 +1,11 @@
 import { win32 } from 'node:path';
 import { createHash } from 'node:crypto';
 import { AppException } from '@/common/exceptions/app.exception';
+import { toWin32PathKey } from '@/common/utils/path.util';
+import {
+  isPublicNpmAuthKey,
+  isPublicNpmRegistryUrl,
+} from '@/config/external-endpoints';
 import type {
   IPnpmGlobalConfigDeps,
   IPnpmGlobalPolicy,
@@ -10,11 +15,11 @@ import type { IGlobalConfigIdentity } from '@/global-packages/interfaces/global-
 import type {
   IRunnerFileIdentity,
   IRunnerFs,
-} from '@/npm-runner/interfaces/npm-runner.types';
+} from '@/core/toolchain/toolchain.types';
 import {
   runnerIdentity,
   sameRunnerIdentity,
-} from '@/npm-runner/toolchain/runner-tool';
+} from '@/core/toolchain/runner-tool';
 import { isGlobalAbsolutePath } from '@/global-packages/execution/global-command';
 import { isGlobalPackageName } from '@/global-packages/policy/global-policy';
 import {
@@ -32,7 +37,7 @@ const refuse = (reason: ConfigReason = 'CONFIG_UNSUPPORTED'): never => {
     { reason },
   );
 };
-const key = (p: string): string => win32.resolve(p).toLowerCase();
+const key = toWin32PathKey;
 const record = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v);
 const dynamic = (v: string): boolean =>
@@ -230,7 +235,7 @@ function setting(
       raw,
     )
   ) {
-    if (!lower.startsWith('//') || lower.startsWith('//registry.npmjs.org/:'))
+    if (!lower.startsWith('//') || isPublicNpmAuthKey(lower))
       source.policy.publicAuthPresent = true;
     return;
   }
@@ -254,9 +259,7 @@ function setting(
   )
     return refuse();
   if (name === 'registry') {
-    const isPublic =
-      value === 'https://registry.npmjs.org/' ||
-      value === 'https://registry.npmjs.org';
+    const isPublic = isPublicNpmRegistryUrl(value);
     source.policy.defaultRegistry =
       isPublic && source.policy.defaultRegistry !== 'custom'
         ? 'public'

@@ -1,6 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { OnModuleDestroy } from '@nestjs/common';
 import * as semver from 'semver';
+import { toWin32PathKey } from '@/common/utils/path.util';
+import { canonicalJson } from '@/common/utils/structured-data.util';
 import { GLOBAL_PACKAGES_RUNTIME } from '@/global-packages/interfaces/global-packages.runtime';
 import type { IGlobalServiceRuntime } from '@/global-packages/interfaces/global-packages.runtime';
 import type { IGlobalPackagesService } from '@/global-packages/interfaces/global-packages.service.interface';
@@ -55,17 +57,15 @@ import {
   discoverGlobalLocation,
 } from '@/global-packages/discovery/global-location';
 import { readGlobalInventory } from '@/global-packages/discovery/global-inventory';
-import {
-  readNpmSelfFacts,
-  summarizeNpmVersion,
-} from '@/global-packages/discovery/npm-overlay';
+import { readNpmSelfFacts } from '@/global-packages/discovery/npm-overlay-facts';
 import {
   assertNpmOverlayMutable,
   assertNpmTarget,
   classifyNpmOverlay,
   npmTerminalVersion,
-} from '@/global-packages/policy/npm-overlay';
-import { deleteTarget } from '@/file-ops/deletion/file-deleter';
+  summarizeNpmVersion,
+} from '@/global-packages/policy/npm-overlay.policy';
+import { deleteTarget } from '@/core/file-deletion/delete-target';
 import type { IGlobalInventoryResult } from '@/global-packages/discovery/global-inventory';
 import { assessPnpmGlobalRegistryPolicy } from '@/global-packages/config/pnpm-global-config';
 import { assertPnpm10GlobalMutable } from '@/global-packages/policy/pnpm10-global-policy';
@@ -92,7 +92,7 @@ import {
   readRunnerFile,
   revalidateRunnerTool,
   sameRunnerIdentity,
-} from '@/npm-runner/toolchain/runner-tool';
+} from '@/core/toolchain/runner-tool';
 import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
 import type { IAuditRecord } from '@/core/audit-log/interfaces/audit-log.types';
@@ -170,19 +170,7 @@ const auditState = (job: IGlobalJob): string =>
     mayHaveChanged: job.mayHaveChanged,
     refreshRequired: job.refreshRequired,
   });
-const canonical = (value: unknown): string => {
-  const normalize = (item: unknown): unknown => {
-    if (Array.isArray(item)) return item.map(normalize);
-    if (item !== null && typeof item === 'object')
-      return Object.fromEntries(
-        Object.entries(item)
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([key, entry]) => [key, normalize(entry)]),
-      );
-    return item;
-  };
-  return JSON.stringify(normalize(value));
-};
+const canonical = canonicalJson;
 
 const OUTDATED_PACKAGE_LIMIT = 100;
 const OUTDATED_TIMEOUT_MS = 30_000;
@@ -803,9 +791,7 @@ export class GlobalPackagesService
         const location = await this.discover(versions.manager, activity);
         if (
           location.pnpm10?.missingDirectoryPaths.some(
-            (path) =>
-              win32.resolve(path).toLowerCase() ===
-              win32.resolve(location.binDir).toLowerCase(),
+            (path) => toWin32PathKey(path) === toWin32PathKey(location.binDir),
           )
         )
           await readGlobalInventory(location, {
@@ -915,7 +901,7 @@ export class GlobalPackagesService
     const budget = { remaining: GLOBAL_CONFIG_TOTAL_LIMIT };
     const paths = new Map<string, string>(
       [location.userConfig, location.globalConfig].map((path) => [
-        win32.resolve(path).toLowerCase(),
+        toWin32PathKey(path),
         path,
       ]),
     );
@@ -1168,8 +1154,7 @@ export class GlobalPackagesService
       if (
         stat.isSymbolicLink() ||
         entry.reparse ||
-        win32.resolve(real).toLowerCase() !==
-          win32.resolve(entry.path).toLowerCase() ||
+        toWin32PathKey(real) !== toWin32PathKey(entry.path) ||
         // Retired names carry a case-sensitive hash: the stored name must match exactly (G3-2).
         (win32.basename(entry.path).startsWith('.') &&
           win32.basename(real) !== win32.basename(entry.path))
@@ -1689,7 +1674,7 @@ export class GlobalPackagesService
                     tool.npm10InstallCompat.preload,
                     tool.npm10InstallCompat.source,
                     tool.npm10InstallCompat.loader,
-                  ].map((file) => win32.resolve(file).toLowerCase()),
+                  ].map((file) => toWin32PathKey(file)),
                 )
               : null;
             await revalidateRunnerTool(
@@ -1699,8 +1684,8 @@ export class GlobalPackagesService
                   ...identity,
                   stat: retainedStat(
                     identity.stat,
-                    win32.resolve(identity.path).toLowerCase() ===
-                      win32.resolve(tool.packageDir).toLowerCase(),
+                    toWin32PathKey(identity.path) ===
+                      toWin32PathKey(tool.packageDir),
                   ),
                 })),
                 ...(compatFiles && tool.npm10InstallCompatIdentities
@@ -1710,9 +1695,7 @@ export class GlobalPackagesService
                           ...identity,
                           stat: retainedStat(
                             identity.stat,
-                            !compatFiles.has(
-                              win32.resolve(identity.path).toLowerCase(),
-                            ),
+                            !compatFiles.has(toWin32PathKey(identity.path)),
                           ),
                         })),
                     }

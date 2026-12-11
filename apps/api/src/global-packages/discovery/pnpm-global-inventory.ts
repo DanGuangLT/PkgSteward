@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { isAlias, isMap, isScalar, isSeq, parseDocument } from 'yaml';
 import * as semver from 'semver';
 import { AppException } from '@/common/exceptions/app.exception';
+import { toWin32PathKey } from '@/common/utils/path.util';
 import type {
   IGlobalInventoryDeps,
   IGlobalInventoryResult,
@@ -20,11 +21,8 @@ import type {
   IPnpmGlobalGroupFacts,
   IPnpmGlobalLinkFacts,
 } from '@/global-packages/interfaces/pnpm-global.types';
-import type { IRunnerFileIdentity } from '@/npm-runner/interfaces/npm-runner.types';
-import {
-  readRunnerFile,
-  runnerIdentity,
-} from '@/npm-runner/toolchain/runner-tool';
+import type { IRunnerFileIdentity } from '@/core/toolchain/toolchain.types';
+import { readRunnerFile, runnerIdentity } from '@/core/toolchain/runner-tool';
 import {
   assertGlobalDirectory,
   readGlobalDirectory,
@@ -43,7 +41,7 @@ const failed = (): AppException =>
   new AppException(409, 'Global inventory is incomplete', 'CONFLICT', {
     reason: 'INVENTORY_FAILED',
   });
-const key = (path: string): string => win32.resolve(path).toLowerCase();
+const key = toWin32PathKey;
 const inside = (path: string, parent: string): boolean =>
   key(path).startsWith(`${key(parent)}\\`);
 const binKey = (name: string): string =>

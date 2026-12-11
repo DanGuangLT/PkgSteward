@@ -4,10 +4,8 @@ import {
   DISK_ROW_LIMIT,
   listPackageTargets,
 } from '@/disk-usage/packages/disk-usage-packages';
-import type {
-  IDiskFs,
-  IDiskWalkDeps,
-} from '@/disk-usage/interfaces/disk-usage.types';
+import type { IDiskFs } from '@/core/fs/disk-fs';
+import type { IDiskWalkDeps } from '@/disk-usage/interfaces/disk-usage.types';
 
 const errno = (code: string) => Object.assign(new Error(code), { code });
 

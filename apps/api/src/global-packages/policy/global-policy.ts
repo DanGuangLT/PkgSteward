@@ -1,4 +1,5 @@
 import { win32, posix } from 'node:path';
+import { toWin32PathKey } from '@/common/utils/path.util';
 import * as semver from 'semver';
 import { AppException } from '@/common/exceptions/app.exception';
 import { assessRisk } from '@/core/risk/risk';
@@ -15,7 +16,7 @@ import type {
   GlobalWarningCode,
   IGlobalBin,
 } from '@/global-packages/interfaces/global-packages.types';
-import { parseRunnerPackageSpec } from '@/npm-runner/execution/runner-command';
+import { parseRunnerPackageSpec } from '@/core/toolchain/runner-spec.util';
 
 export const GLOBAL_PROTECTED_PACKAGES = [
   'node',
@@ -170,7 +171,7 @@ const canonicalPath = (value: string): string => {
     /[<>"|?*]/.test(value)
   )
     return fail('PROTECTED_PACKAGE');
-  return win32.resolve(value).toLowerCase();
+  return toWin32PathKey(value);
 };
 const within = (child: string, parent: string): boolean =>
   child === parent ||

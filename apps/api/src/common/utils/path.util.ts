@@ -77,6 +77,10 @@ export const toComparable = (
     : resolved;
 };
 
+/** Chuẩn hóa khóa đường dẫn Win32 (resolve + lowercase, giữ nguyên tiền tố nếu có). */
+export const toWin32PathKey = (value: string): string =>
+  path.win32.resolve(value).toLowerCase();
+
 /** true nếu `child` trùng hoặc nằm trong `parent` (cả hai đã qua toComparable). */
 export const isSameOrInside = (
   child: string,

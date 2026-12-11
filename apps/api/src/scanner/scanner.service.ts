@@ -64,7 +64,7 @@ import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.servi
 import {
   isProjectRecord,
   jsonDepthWithinLimit,
-} from '@/projects/locks/project-lock-common';
+} from '@/common/utils/structured-data.util';
 
 interface IActiveScan {
   job: IScanJob;

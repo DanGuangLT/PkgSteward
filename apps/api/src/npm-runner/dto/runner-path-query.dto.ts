@@ -1,19 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { ValidateBy } from 'class-validator';
-import {
-  hasTraversalSegment,
-  isFullyQualifiedPath,
-} from '@/common/utils/path.util';
+import { isRunnerPath } from '@/core/toolchain/runner-spec.util';
 
-export const isRunnerPath = (value: unknown): value is string =>
-  typeof value === 'string' &&
-  value.length > 0 &&
-  value.length <= 32767 &&
-  !value.includes('\0') &&
-  !value.includes('\r') &&
-  !value.includes('\n') &&
-  !hasTraversalSegment(value) &&
-  isFullyQualifiedPath(value, 'win32');
+export { isRunnerPath };
 
 export class RunnerPathQueryDto {
   @ApiProperty({

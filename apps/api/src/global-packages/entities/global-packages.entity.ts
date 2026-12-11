@@ -342,4 +342,4 @@ export class GlobalOutdatedResultEntity implements IGlobalOutdatedResult {
   @Type(() => GlobalOutdatedSkippedManagerEntity)
   skippedManagers!: GlobalOutdatedSkippedManagerEntity[];
 }
-export { RunLogPageEntity as GlobalLogPageEntity } from '@/npm-runner/entities/npm-runner.entity';
+export { RunLogPageEntity as GlobalLogPageEntity } from '@/core/toolchain/runner-log.entity';

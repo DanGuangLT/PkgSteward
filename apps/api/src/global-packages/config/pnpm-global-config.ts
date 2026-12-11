@@ -10,8 +10,13 @@ import type {
   IGlobalRegistryInput,
   IGlobalConfigIdentity,
 } from '@/global-packages/interfaces/global-packages.runtime';
-import type { IRunnerFileIdentity } from '@/npm-runner/interfaces/npm-runner.types';
+import type { IRunnerFileIdentity } from '@/core/toolchain/toolchain.types';
 import { AppException } from '@/common/exceptions/app.exception';
+import { toWin32PathKey } from '@/common/utils/path.util';
+import {
+  isPublicNpmAuthKey,
+  isPublicNpmRegistryUrl,
+} from '@/config/external-endpoints';
 import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
 import { isAlias, isMap, isScalar, isSeq, parseDocument } from 'yaml';
@@ -24,7 +29,7 @@ import { isGlobalPackageName } from '@/global-packages/policy/global-policy';
 import {
   runnerIdentity,
   sameRunnerIdentity,
-} from '@/npm-runner/toolchain/runner-tool';
+} from '@/core/toolchain/runner-tool';
 
 type ConfigReason =
   'CONFIG_UNSUPPORTED' | 'LIMIT_EXCEEDED' | 'PNPM_GLOBAL_NOT_CONFIGURED';
@@ -40,7 +45,7 @@ const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 const missing = (error: unknown): boolean =>
   record(error) && error.code === 'ENOENT';
-const comparable = (path: string): string => win32.resolve(path).toLowerCase();
+const comparable = toWin32PathKey;
 const dynamic = (value: string): boolean =>
   value.includes('${') ||
   value.includes('$(') ||
@@ -56,8 +61,7 @@ const pathValue = (value: unknown, preserveStoreSyntax = false): string => {
   return preserveStoreSyntax ? value : win32.normalize(value);
 };
 const publicRegistry = (value: unknown): boolean =>
-  value === 'https://registry.npmjs.org' ||
-  value === 'https://registry.npmjs.org/';
+  isPublicNpmRegistryUrl(value);
 
 const SELECTORS = [
   'PNPM_HOME',
@@ -372,8 +376,7 @@ function inspectSetting(
       key,
     )
   ) {
-    if (lower.startsWith('//registry.npmjs.org/:'))
-      source.policy.publicAuthPresent = true;
+    if (isPublicNpmAuthKey(lower)) source.policy.publicAuthPresent = true;
     return;
   }
   if (lower === '_auth') {

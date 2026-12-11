@@ -1,3 +1,4 @@
+import 'reflect-metadata';
 import { plainToInstance, Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
@@ -11,6 +12,10 @@ import {
 } from 'class-validator';
 import { isFullyQualifiedPath, toPathPlatform } from '@/common/utils/path.util';
 import type { PathPlatform } from '@/common/utils/path.util';
+import {
+  EXTERNAL_ENDPOINTS,
+  resolveExternalEndpoints,
+} from '@/config/external-endpoints';
 import {
   parseScanRootPaths,
   SCAN_ALL_FIXED_DRIVES,
@@ -103,7 +108,7 @@ export class EnvironmentVariables {
 
   @IsString()
   @IsOptional()
-  LIST_ORIGIN_CORS?: string = 'http://localhost:24680';
+  LIST_ORIGIN_CORS?: string = EXTERNAL_ENDPOINTS.defaultCorsOrigin;
 
   @Transform(toBooleanFlag)
   @IsBoolean({ message: 'EXPORT_SWAGGER_API_JSON must be true or false' })
@@ -155,6 +160,26 @@ export class EnvironmentVariables {
   })
   @IsOptional()
   NPM_COMMAND_TIMEOUT_MS?: number;
+
+  @Transform(blankToUndefined)
+  @IsString()
+  @IsOptional()
+  NPM_REGISTRY_URL?: string;
+
+  @Transform(blankToUndefined)
+  @IsString()
+  @IsOptional()
+  YARN_REGISTRY_URL?: string;
+
+  @Transform(blankToUndefined)
+  @IsString()
+  @IsOptional()
+  GITHUB_CODELOAD_URL?: string;
+
+  @Transform(blankToUndefined)
+  @IsString()
+  @IsOptional()
+  ADVISORY_ALLOWED_HOSTS?: string;
 }
 
 type FieldErrors = { field: string; messages: string[] }[];
@@ -182,6 +207,19 @@ const validatePathSettings = (
     errors.push({
       field: 'PKGSTEWARD_DATA_DIR',
       messages: ['PKGSTEWARD_DATA_DIR must be an absolute path'],
+    });
+  }
+  try {
+    resolveExternalEndpoints({
+      NPM_REGISTRY_URL: config.NPM_REGISTRY_URL,
+      YARN_REGISTRY_URL: config.YARN_REGISTRY_URL,
+      GITHUB_CODELOAD_URL: config.GITHUB_CODELOAD_URL,
+      ADVISORY_ALLOWED_HOSTS: config.ADVISORY_ALLOWED_HOSTS,
+    });
+  } catch (error) {
+    errors.push({
+      field: 'EXTERNAL_ENDPOINTS',
+      messages: [(error as Error).message],
     });
   }
   return errors;

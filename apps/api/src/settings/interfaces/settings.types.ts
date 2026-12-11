@@ -6,7 +6,7 @@ import type {
 import type {
   ISettingsDocument,
   ISettingsOverrides,
-} from '@/settings/schema/settings.schema';
+} from '@/config/settings-schema';
 
 export type SettingsRiskCode =
   | 'BROAD_SCAN_ROOTS'

@@ -1,11 +1,13 @@
 import { win32 } from 'node:path';
 import * as semver from 'semver';
 import { AppException } from '@/common/exceptions/app.exception';
+import { EXTERNAL_ENDPOINTS } from '@/config/external-endpoints';
 import { SETTINGS_FILE_KEYS } from '@/config/environment/env.validation';
 import {
   isFullyQualifiedPath,
   isSameOrInside,
   toComparable,
+  toWin32PathKey,
 } from '@/common/utils/path.util';
 import type {
   IGlobalCommand,
@@ -23,18 +25,18 @@ import type {
   IRunnerFs,
   IRunnerToolSnapshot,
   RunFailureCode,
-} from '@/npm-runner/interfaces/npm-runner.types';
+} from '@/core/toolchain/toolchain.types';
 import {
   readRunnerFile,
   runnerFailure,
   runnerIdentity,
-} from '@/npm-runner/toolchain/runner-tool';
+} from '@/core/toolchain/runner-tool';
 import {
   isProjectRecord,
   jsonDepthWithinLimit,
-} from '@/projects/locks/project-lock-common';
+} from '@/common/utils/structured-data.util';
 
-const PUBLIC_REGISTRY = 'https://registry.npmjs.org';
+const PUBLIC_REGISTRY = EXTERNAL_ENDPOINTS.npmRegistryOrigin;
 const YARN_UNSAFE_CHILD_ENV = new Set([
   ...SETTINGS_FILE_KEYS,
   'PKGSTEWARD_DATA_DIR',
@@ -102,7 +104,7 @@ const isAbsoluteSafePath = (value: string): boolean =>
     .split('/')
     .some((part) => /[. ]$/.test(part));
 
-const key = (path: string): string => win32.resolve(path).toLowerCase();
+const key = toWin32PathKey;
 
 export function isYarnGlobalVersion(version: string): boolean {
   const parsed = semver.parse(version);

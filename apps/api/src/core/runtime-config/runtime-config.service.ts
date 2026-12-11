@@ -2,13 +2,14 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { PathPlatform } from '@/common/utils/path.util';
 import { toPathPlatform } from '@/common/utils/path.util';
+import { EXTERNAL_ENDPOINTS } from '@/config/external-endpoints';
 import { STARTUP_ENV_ONLY_KEY } from '@/config/config-loader';
 import { parseScanRootPaths } from '@/config/environment/scan-roots';
 import type { ScanRoots } from '@/config/environment/scan-roots';
 import type {
   IRuntimeSettings,
   IServerSettings,
-} from '@/settings/schema/settings.schema';
+} from '@/config/settings-schema';
 
 const normalizeScanRootPaths = (raw: string | undefined): string => {
   if (typeof raw !== 'string') return '*';
@@ -55,7 +56,8 @@ export class RuntimeConfigService {
     const prefix = configService.get<string>('GLOBAL_PREFIX') || 'api';
     const version = configService.get<string>('VERSION') || '1';
     const cors =
-      configService.get<string>('LIST_ORIGIN_CORS') ?? 'http://localhost:24680';
+      configService.get<string>('LIST_ORIGIN_CORS') ??
+      EXTERNAL_ENDPOINTS.defaultCorsOrigin;
     const swagger = configService.get<boolean>('EXPORT_SWAGGER_API_JSON');
 
     this.startupServer = Object.freeze({

@@ -1,4 +1,5 @@
-import type { BigIntStats, Dirent } from 'node:fs';
+import type { BigIntStats } from 'node:fs';
+import type { IDiskFs } from '@/core/fs/disk-fs';
 import type { PathPlatform } from '@/common/utils/path.util';
 import type { ProtectedTreeMatcher } from '@/core/path-guard/interfaces/path-guard.types';
 
@@ -70,12 +71,6 @@ export interface IDiskUsageJob extends IDiskUsageStart {
 
 export interface IDiskUsageActiveJob extends IDiskUsageJob {
   requestPath: string;
-}
-
-export interface IDiskFs {
-  entries(path: string, signal: AbortSignal): AsyncIterable<Dirent>;
-  lstat(path: string, signal?: AbortSignal): Promise<BigIntStats>;
-  realpath(path: string, signal?: AbortSignal): Promise<string>;
 }
 
 export interface IDiskMarkerFs {

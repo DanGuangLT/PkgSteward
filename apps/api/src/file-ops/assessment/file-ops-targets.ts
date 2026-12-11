@@ -1,3 +1,4 @@
+import { methodForDeleteKind } from '@/core/file-deletion/delete-target';
 import {
   isSameOrInside,
   pathApi,
@@ -7,7 +8,6 @@ import {
 import type { PathCheckResult } from '@/core/path-guard/interfaces/path-guard.types';
 import type {
   FileOpsKind,
-  FileOpsMethod,
   IClassifiedTarget,
   IFileOpsFs,
   IFileOpsStat,
@@ -28,17 +28,7 @@ export const BUILD_CACHE_DIR_NAMES = [
 
 export type BuildCacheDirName = (typeof BUILD_CACHE_DIR_NAMES)[number];
 
-export function methodForKind(kind: FileOpsKind): FileOpsMethod {
-  switch (kind) {
-    case 'project':
-    case 'project_content':
-      return 'recycle';
-    case 'node_modules':
-    case 'orphan_node_modules':
-    case 'build_cache':
-      return 'permanent';
-  }
-}
+export const methodForKind = methodForDeleteKind;
 
 export function matchBuildCacheName(
   name: string,

@@ -15,9 +15,9 @@ import { PathGuardService } from '@/core/path-guard/path-guard.service';
 import { AuditLogService } from '@/core/audit-log/audit-log.service';
 import { ConfigService } from '@nestjs/config';
 import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
-import { ProjectRegistry } from '@/projects/registry/project-registry';
+import { ProjectRegistry } from '@/core/npm-registry/project-registry';
 import type { IPmFs } from '@/package-managers/interfaces/pm.runtime';
-import type { IProjectRegistry } from '@/projects/interfaces/projects.runtime';
+import type { IProjectRegistry } from '@/core/npm-registry/npm-registry.types';
 
 // Expected RED: module absent; lazy bindings, same gate, static registry, no process module.
 describe('M9 module bindings', () => {

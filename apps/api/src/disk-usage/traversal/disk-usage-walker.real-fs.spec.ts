@@ -1,9 +1,7 @@
 import { lstat, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
-import {
-  createDiskFs,
-  walkDiskUsage,
-} from '@/disk-usage/traversal/disk-usage-walker';
+import { createDiskFs } from '@/core/fs/disk-fs';
+import { walkDiskUsage } from '@/disk-usage/traversal/disk-usage-walker';
 import type {
   DiskView,
   IDiskUsageJob,

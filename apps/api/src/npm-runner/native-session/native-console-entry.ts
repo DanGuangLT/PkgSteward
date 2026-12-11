@@ -26,7 +26,7 @@ import {
   nativeProcessPort,
 } from '@/npm-runner/native-session/native-console-supervisor';
 import { createNamedPipeParentPort } from '@/npm-runner/native-session/native-pipe';
-import { buildInteractiveShellEnv } from '@/npm-runner/toolchain/runner-environment';
+import { buildInteractiveShellEnv } from '@/core/toolchain/runner-environment';
 import { windowsSystemRoot } from '@/platform/windows/windows-process-snapshot';
 import { toComparable } from '@/common/utils/path.util';
 

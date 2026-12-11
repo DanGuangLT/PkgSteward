@@ -1,7 +1,7 @@
 import { Module, RequestMethod } from '@nestjs/common';
 import type { MiddlewareConsumer, NestModule } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { NextFunction, Request, Response } from 'express';
+import { noStoreMiddleware } from '@/common/middleware/no-store.middleware';
 import { NotFoundException } from '@/common/exceptions/app.exception';
 import { toPathPlatform } from '@/common/utils/path.util';
 import { parseScanRootPaths } from '@/config/environment/scan-roots';
@@ -28,11 +28,11 @@ import {
   analyzeProject,
   PROJECT_ANALYZER,
 } from '@/projects/analysis/project-analysis';
-import { createProjectFs } from '@/projects/input/project-fs';
+import { createProjectFs } from '@/core/toolchain/project-fs';
 import {
   ProjectRegistry,
   PROJECT_REGISTRY,
-} from '@/projects/registry/project-registry';
+} from '@/core/npm-registry/project-registry';
 import { ProjectsController } from '@/projects/projects.controller';
 import {
   PROJECT_FS,
@@ -125,12 +125,8 @@ export const createProjectsRuntime = (
 })
 export class ProjectsModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
-    // Run before guards and pipes so rejected GETs also remain uncacheable.
     consumer
-      .apply((_request: Request, response: Response, next: NextFunction) => {
-        response.setHeader('Cache-Control', 'no-store');
-        next();
-      })
+      .apply(noStoreMiddleware)
       .forRoutes({ path: 'projects', method: RequestMethod.GET });
   }
 }

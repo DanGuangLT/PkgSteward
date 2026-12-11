@@ -1,0 +1,9 @@
+{
+  "npmRegistryOrigin": "https://registry.npmjs.org",
+  "yarnRegistryOrigin": "https://registry.yarnpkg.com",
+  "npmWebHosts": ["npmjs.com", "www.npmjs.com"],
+  "githubOrigin": "https://github.com",
+  "githubCodeloadOrigin": "https://codeload.github.com",
+  "advisoryAllowedHosts": ["github.com", "www.npmjs.com"],
+  "defaultCorsOrigin": "http://localhost:24680"
+}

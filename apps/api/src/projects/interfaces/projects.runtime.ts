@@ -7,26 +7,19 @@ import type {
   ProjectScanSnapshot,
 } from '@/projects/interfaces/projects.types';
 
-export interface IRegistryPackageMetadata {
-  versions: string[];
-  distTags: Record<string, string>;
-  deprecatedVersions?: string[];
-}
+import type {
+  IProjectRegistry,
+  IRegistryPackageMetadata,
+  RegistryAdvisories,
+  RegistryVersions,
+} from '@/core/npm-registry/npm-registry.types';
 
-// Advisory members remain untrusted until the analysis runner validates them.
-export type RegistryAdvisories = Record<string, unknown[]>;
-export type RegistryVersions = Record<string, string[]>;
-
-export interface IProjectRegistry {
-  getPackageMetadata(
-    name: string,
-    signal: AbortSignal,
-  ): Promise<IRegistryPackageMetadata>;
-  getBulkAdvisories(
-    versions: RegistryVersions,
-    signal: AbortSignal,
-  ): Promise<RegistryAdvisories>;
-}
+export type {
+  IProjectRegistry,
+  IRegistryPackageMetadata,
+  RegistryAdvisories,
+  RegistryVersions,
+};
 
 export type ProjectInventoryBuilder = (
   input: IProjectInput,

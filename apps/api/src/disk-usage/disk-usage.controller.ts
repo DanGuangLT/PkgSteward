@@ -7,7 +7,6 @@ import {
   Param,
   Post,
 } from '@nestjs/common';
-import type { Type } from '@nestjs/common';
 import {
   ApiAcceptedResponse,
   ApiBadRequestResponse,
@@ -20,9 +19,9 @@ import {
   ApiServiceUnavailableResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
-  getSchemaPath,
 } from '@nestjs/swagger';
 import { plainToInstance } from 'class-transformer';
+import { envelope, errorEnvelope } from '@/common/swagger/api-envelope';
 import { PollingEndpoint } from '@/common/decorators/throttle.decorator';
 import type { IApiResponse } from '@/common/interceptors/transform.interceptor';
 import { StartDiskUsageDto } from '@/disk-usage/dto/start-disk-usage.dto';
@@ -34,33 +33,6 @@ import {
 } from '@/disk-usage/entities/disk-usage.entity';
 import type { IDiskUsageController } from '@/disk-usage/interfaces/disk-usage.controller.interface';
 import { DiskUsageService } from '@/disk-usage/disk-usage.service';
-
-const envelope = (entity: Type, statusCode: number, nullable = false) => ({
-  type: 'object' as const,
-  required: ['statusCode', 'message', 'code', 'data', 'timestamp', 'path'],
-  properties: {
-    statusCode: { type: 'integer' as const, example: statusCode },
-    message: { type: 'string' as const },
-    code: { type: 'string' as const, example: 'SUCCESS' },
-    data: nullable
-      ? { allOf: [{ $ref: getSchemaPath(entity) }], nullable: true }
-      : { $ref: getSchemaPath(entity) },
-    timestamp: { type: 'string' as const, format: 'date-time' },
-    path: { type: 'string' as const },
-  },
-});
-
-const errorEnvelope = (statusCode: number, code: string) => ({
-  type: 'object' as const,
-  required: ['statusCode', 'message', 'code', 'timestamp', 'path'],
-  properties: {
-    statusCode: { type: 'integer' as const, example: statusCode },
-    message: { type: 'string' as const },
-    code: { type: 'string' as const, example: code },
-    timestamp: { type: 'string' as const, format: 'date-time' },
-    path: { type: 'string' as const },
-  },
-});
 
 @ApiTags('disk-usage')
 @ApiExtraModels(

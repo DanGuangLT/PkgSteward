@@ -1,13 +1,13 @@
 import type { BigIntStats, Dirent } from 'node:fs';
 import { pathApi, type PathPlatform } from '@/common/utils/path.util';
-import { DISK_IDENTITY_LIMIT } from '@/disk-usage/traversal/disk-usage-identity';
+import { DISK_IDENTITY_LIMIT } from '@/common/utils/fs-identity.util';
 import { measureTarget } from '@/file-ops/tree/file-ops-measure';
-import type { IDiskFs } from '@/disk-usage/interfaces/disk-usage.types';
+import type { IDiskFs } from '@/core/fs/disk-fs';
 
-jest.mock('@/disk-usage/traversal/disk-usage-identity', () => {
+jest.mock('@/common/utils/fs-identity.util', () => {
   const actual = jest.requireActual<
-    typeof import('@/disk-usage/traversal/disk-usage-identity')
-  >('@/disk-usage/traversal/disk-usage-identity');
+    typeof import('@/common/utils/fs-identity.util')
+  >('@/common/utils/fs-identity.util');
   return { ...actual, DISK_IDENTITY_LIMIT: 4 };
 });
 

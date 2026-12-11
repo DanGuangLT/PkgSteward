@@ -21,7 +21,7 @@ import type {
   INativeConsolePreflight,
   INativeProcessIdentity,
   IWindowsNativeConsole,
-} from '@/platform/windows/windows-native-console';
+} from '@/platform/interfaces/native-console.interface';
 
 export type NativeSessionPhase =
   | 'launching'

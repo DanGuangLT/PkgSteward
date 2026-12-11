@@ -1,9 +1,9 @@
 import * as semver from 'semver';
-import { isSupportedRunnerVersion } from '@/npm-runner/toolchain/runner-version-policy';
+import { isSupportedRunnerVersion } from '@/core/toolchain/runner-version-policy';
 import { AppException } from '@/common/exceptions/app.exception';
 import { assessRisk, isRecentlyActive } from '@/core/risk/risk';
 import type { IRisk } from '@/core/risk/interfaces/risk.types';
-import type { IRegistryPackageMetadata } from '@/projects/interfaces/projects.runtime';
+import type { IRegistryPackageMetadata } from '@/core/npm-registry/npm-registry.types';
 import type {
   IPmInstalledTool,
   IPmPinState,

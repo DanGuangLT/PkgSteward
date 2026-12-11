@@ -7,8 +7,8 @@ import {
 import {
   DISK_IDENTITY_LIMIT,
   fileIdentity,
-} from '@/disk-usage/traversal/disk-usage-identity';
-import type { IDiskFs } from '@/disk-usage/interfaces/disk-usage.types';
+} from '@/common/utils/fs-identity.util';
+import type { IDiskFs } from '@/core/fs/disk-fs';
 
 export interface ITargetMeasurement {
   /** Every regular-file entry, including repeated hardlinks. */

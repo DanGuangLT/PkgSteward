@@ -1,8 +1,5 @@
 import { Module } from '@nestjs/common';
-import {
-  createDiskFs,
-  DISK_FS,
-} from '@/disk-usage/traversal/disk-usage-walker';
+import { DiskFsModule } from '@/core/fs/disk-fs.module';
 import { DiskUsageModule } from '@/disk-usage/disk-usage.module';
 import { createFileOpsFs } from '@/file-ops/deletion/file-ops-fs';
 import { FileOpsController } from '@/file-ops/file-ops.controller';
@@ -13,13 +10,12 @@ import { ProjectsModule } from '@/projects/projects.module';
 import { ScannerModule } from '@/scanner/scanner.module';
 
 @Module({
-  imports: [ScannerModule, DiskUsageModule, ProjectsModule],
+  imports: [DiskFsModule, ScannerModule, DiskUsageModule, ProjectsModule],
   controllers: [FileOpsController],
   providers: [
     FileOpsService,
     GitProbe,
     { provide: FILE_OPS_FS, useFactory: createFileOpsFs },
-    { provide: DISK_FS, useFactory: createDiskFs },
   ],
   exports: [FileOpsService],
 })

@@ -1,80 +1,35 @@
 import { win32 } from 'node:path';
 import type {
-  IRunnerFs,
   IRunnerFileIdentity,
   NativeShell,
-} from '@/npm-runner/interfaces/npm-runner.types';
+} from '@/core/toolchain/toolchain.types';
+import type { IProcessInfo } from '@/platform/interfaces/process-snapshot.interface';
+import type { RunnerStopAttempt } from '@/platform/interfaces/runner-process.interface';
 import type {
-  IProcessInfo,
-  IProcessSnapshot,
-} from '@/platform/interfaces/process-snapshot.interface';
-import type {
-  IWindowsRunnerProcess,
-  RunnerStopAttempt,
-  RunnerStopOutcome,
-} from '@/platform/windows/windows-runner-process';
+  INativeConsolePreflight,
+  INativeProcessIdentity,
+  IWindowsNativeConsole,
+  IWindowsNativeConsoleDeps,
+  NativeIdentityResult,
+  NativePreflightResult,
+  NativeTreeResult,
+} from '@/platform/interfaces/native-console.interface';
 import {
   runnerIdentity,
   sameRunnerIdentity,
-} from '@/npm-runner/toolchain/runner-tool';
+} from '@/core/toolchain/runner-tool';
 import { windowsSystemRoot } from '@/platform/windows/windows-process-snapshot';
 import { isFullyQualifiedPath, toComparable } from '@/common/utils/path.util';
 
-export interface INativeProcessIdentity {
-  pid: number;
-  creationTime: string;
-  executablePath: string;
-  parentPid: number;
-}
-export interface INativeConsolePreflight {
-  execPath: string;
-  supervisorFile: string;
-  bridgeFile: string;
-  shell: NativeShell;
-  shellFile: string;
-  shellArgs: string[];
-  systemRoot: string;
-  files: IRunnerFileIdentity[];
-}
-export type NativePreflightResult =
-  { status: 'ok'; value: INativeConsolePreflight } | { status: 'unavailable' };
-export type NativeIdentityResult =
-  { status: 'ok'; identity: INativeProcessIdentity } | { status: 'unknown' };
-export type NativeTreeResult =
-  | { status: 'ok'; identities: INativeProcessIdentity[] }
-  | { status: 'unknown' };
-export interface IWindowsNativeConsole {
-  /** Base runtime capability; selected shell availability is checked at start. */
-  capability(): Promise<boolean>;
-  preflight(shell: NativeShell): Promise<NativePreflightResult>;
-  revalidate(value: INativeConsolePreflight): Promise<boolean>;
-  capture(
-    pid: number,
-    expectedFile: string,
-    parentPid: number,
-  ): Promise<NativeIdentityResult>;
-  descendants(
-    liveSeeds: readonly INativeProcessIdentity[],
-    tracked: readonly INativeProcessIdentity[],
-  ): Promise<NativeTreeResult>;
-  stopTree(
-    liveSeeds: readonly INativeProcessIdentity[],
-    tracked: readonly INativeProcessIdentity[],
-  ): Promise<RunnerStopAttempt>;
-  verifyGone(
-    identities: readonly INativeProcessIdentity[],
-  ): Promise<RunnerStopOutcome>;
-}
-export interface IWindowsNativeConsoleDeps {
-  fs: IRunnerFs;
-  snapshot: IProcessSnapshot;
-  processes: IWindowsRunnerProcess;
-  platform: string;
-  execPath: string;
-  systemRoot: string | undefined;
-  /** Canonical installed API package root, containing dist/. */
-  appInstallDir: string;
-}
+export type {
+  INativeConsolePreflight,
+  INativeProcessIdentity,
+  IWindowsNativeConsole,
+  IWindowsNativeConsoleDeps,
+  NativeIdentityResult,
+  NativePreflightResult,
+  NativeTreeResult,
+};
 const samePath = (a: string, b: string): boolean =>
   toComparable(a, 'win32') === toComparable(b, 'win32');
 const positivePid = (pid: number): boolean =>

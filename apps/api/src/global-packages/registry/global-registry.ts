@@ -9,6 +9,7 @@ import type {
 import type { GlobalReasonCode } from '@/global-packages/interfaces/global-packages.types';
 import { createHash } from 'node:crypto';
 import { AppException } from '@/common/exceptions/app.exception';
+import { EXTERNAL_ENDPOINTS } from '@/config/external-endpoints';
 import { assessGlobalRegistryPolicy } from '@/global-packages/config/global-config';
 import { isGlobalExactVersion } from '@/global-packages/execution/global-command';
 import {
@@ -17,17 +18,17 @@ import {
   normalizeGlobalBins,
 } from '@/global-packages/policy/global-policy';
 import {
-  ProjectRegistry,
-  REGISTRY_FETCH_TIMEOUT_MS,
-} from '@/projects/registry/project-registry';
-
-export { REGISTRY_FETCH_TIMEOUT_MS };
-import {
   isProjectRecord,
   jsonDepthWithinLimit,
-} from '@/projects/locks/project-lock-common';
+} from '@/common/utils/structured-data.util';
+import {
+  ProjectRegistry,
+  REGISTRY_FETCH_TIMEOUT_MS,
+} from '@/core/npm-registry/project-registry';
 
-const ORIGIN = 'https://registry.npmjs.org';
+export { REGISTRY_FETCH_TIMEOUT_MS };
+
+const ORIGIN = EXTERNAL_ENDPOINTS.npmRegistryOrigin;
 const fail = (reason: GlobalReasonCode): AppException =>
   new AppException(
     reason === 'INVALID_PACKAGE_SPEC' ? 400 : 409,
