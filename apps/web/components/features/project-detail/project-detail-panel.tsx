@@ -3,7 +3,7 @@
 import { AlertTriangleIcon, CheckIcon, CircleIcon, HardDriveIcon } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useEffect, useMemo, useTransition } from "react"
+import { useEffect, useMemo, useRef, useState, useTransition } from "react"
 import type { ReactNode } from "react"
 import { useFormatter, useTranslations } from "next-intl"
 
@@ -22,13 +22,18 @@ import { Progress } from "@/components/ui/progress"
 import { useDateFormat } from "@/hooks/use-date-format"
 import { useNavigationContinuity, useRouteScrollContinuity } from "@/hooks/use-navigation-continuity"
 import { useProjectAnalysis } from "@/hooks/use-project-analysis"
-import type { AnalysisSection, ProjectAnalysisJob, ProjectDetail } from "@/lib/api/types"
+import type { AnalysisSection, ProjectAnalysisJob, ProjectDetail, RunnerContext } from "@/lib/api/types"
 import { diskUsageHref } from "@/lib/disk-usage/disk-usage-list"
+import type { RunnerSelection } from "@/lib/npm-runner/runner-policy"
+import type { DEPENDENCY_STATUS_FILTERS } from "@/lib/projects/detail-filters"
+
+type DependencyStatusFilter = (typeof DEPENDENCY_STATUS_FILTERS)[number]
 import { projectAnalysisStatusKey, projectAuditIsClean, projectDetailHref } from "@/lib/projects/project-detail-list"
 import { resolveProjectDriftState } from "@/lib/projects/project-drift"
 import { analysisProgressPercent, computeProjectDetailMetrics } from "@/lib/projects/project-metrics"
 import { projectAnalysisDisabledReason } from "@/lib/ui/disabled-reasons"
 import { appendReturnContext, makeViewStateKey } from "@/lib/ui/navigation-targets"
+import { revealRegion } from "@/lib/ui/reveal-region"
 
 export { ProjectErrorMessage }
 
@@ -71,6 +76,9 @@ export function ProjectDetailPanel({
   backHref = "/",
   runner,
   runnerBusy,
+  runnerContext = null,
+  onSelectRunnerAction,
+  onOpenDiskTab,
   active = true,
 }: {
   path?: string
@@ -82,6 +90,9 @@ export function ProjectDetailPanel({
   backHref?: string
   runner: ReactNode
   runnerBusy: boolean
+  runnerContext?: RunnerContext | null
+  onSelectRunnerAction?: (selection: Omit<RunnerSelection, "consoleShell">, focusTarget?: "run" | "package") => void
+  onOpenDiskTab?: () => void
   active?: boolean
 }) {
   const t = useTranslations("projectDetail")
@@ -90,6 +101,16 @@ export function ProjectDetailPanel({
   const { formatTimestamp } = useDateFormat()
   const router = useRouter()
   const [refreshing, beginRefresh] = useTransition()
+  const [dependencyFocusRequest, setDependencyFocusRequest] = useState<{
+    id: number
+    statuses?: DependencyStatusFilter[]
+    query?: string
+  } | null>(null)
+  const focusSeq = useRef(0)
+  const analysisSectionRef = useRef<HTMLElement>(null)
+  const dependenciesSectionRef = useRef<HTMLDivElement>(null)
+  const advisoriesSectionRef = useRef<HTMLDivElement>(null)
+  const scriptsSectionRef = useRef<HTMLDivElement>(null)
   const { hydrated, currentUrl, entryId, getMemorySnapshot, setMemorySnapshot } = useNavigationContinuity()
   const controller = useProjectAnalysis(detail)
   const { state, restoreSnapshot } = controller
@@ -150,6 +171,16 @@ export function ProjectDetailPanel({
     hasScannedProject,
   })
 
+  function scrollToSection(node: HTMLElement | null) {
+    revealRegion(node, { reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches })
+  }
+
+  function startOnlineAnalysis(reveal = false) {
+    if (!local || busy || refreshing || blocked || runnerBusy) return
+    if (reveal) scrollToSection(analysisSectionRef.current)
+    void controller.start(local.requestPath)
+  }
+
   return (
     <div className="flex min-w-0 flex-col gap-6">
       {local && metrics ? (
@@ -159,6 +190,21 @@ export function ProjectDetailPanel({
             job={job}
             metrics={metrics}
             renderWarning={(code) => <ProjectErrorMessage code={code} />}
+            analysisDisabledReason={startDisabledReason}
+            analysisBusy={busy}
+            onStartAnalysis={() => startOnlineAnalysis(true)}
+            onInspectDependencies={() => scrollToSection(dependenciesSectionRef.current)}
+            onInspectOutdated={() => {
+              focusSeq.current += 1
+              setDependencyFocusRequest({
+                id: focusSeq.current,
+                statuses: metrics.outdatedCount && metrics.outdatedCount > 0 ? ["outdated"] : [],
+                query: "",
+              })
+              scrollToSection(dependenciesSectionRef.current)
+            }}
+            onInspectAdvisories={() => scrollToSection(advisoriesSectionRef.current)}
+            onInspectScripts={() => scrollToSection(scriptsSectionRef.current)}
           />
 
           <ProjectManagerPanel path={local.requestPath} />
@@ -183,7 +229,10 @@ export function ProjectDetailPanel({
       {local ? (
         <>
           <section
-            className="min-w-0 space-y-4 rounded-md border border-border bg-card p-4 text-card-foreground md:p-6"
+            id="project-analysis-section"
+            ref={analysisSectionRef}
+            tabIndex={-1}
+            className="min-w-0 scroll-mt-24 space-y-4 rounded-md border border-border bg-card p-4 text-card-foreground focus-ring md:p-6"
             aria-label={t("analysis.start")}
           >
             <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
@@ -357,23 +406,74 @@ export function ProjectDetailPanel({
             ) : null}
           </section>
 
-          <ProjectDependencies dependencies={local.dependencies} job={job} resourceKey={local.requestPath} />
+          <div ref={dependenciesSectionRef} tabIndex={-1} className="min-w-0 scroll-mt-24 rounded-sm focus-ring">
+            <ProjectDependencies
+              dependencies={local.dependencies}
+              job={job}
+              resourceKey={local.requestPath}
+              runnerContext={runnerContext}
+              contextError={contextError}
+              runnerBusy={runnerBusy}
+              focusRequest={dependencyFocusRequest}
+              onSelectRunnerAction={onSelectRunnerAction}
+            />
+          </div>
 
-          {job ? (
-            <ProjectAdvisories items={job.audit.items} resourceKey={local.requestPath} />
-          ) : (
-            <section
-              className="space-y-2 rounded-md border border-border bg-card p-4 text-body-sm text-card-foreground md:p-6"
-              aria-label={t("audit.title")}
-            >
-              <h2 className="text-heading-md">{t("audit.title")}</h2>
-              <p className="text-muted-foreground">{t("audit.lockfileCoverage")}</p>
-              <p className="text-muted-foreground">{t("audit.notInstalledState")}</p>
-              <p>{t("status.idle")}</p>
-            </section>
-          )}
+          <div ref={advisoriesSectionRef} tabIndex={-1} className="min-w-0 scroll-mt-24 rounded-sm focus-ring">
+            {job ? (
+              <ProjectAdvisories
+                items={job.audit.items}
+                resourceKey={local.requestPath}
+                declaredDependencies={local.dependencies}
+                runnerContext={runnerContext}
+                contextError={contextError}
+                runnerBusy={runnerBusy}
+                onSelectRunnerAction={onSelectRunnerAction}
+                onFocusDependency={(name) => {
+                  focusSeq.current += 1
+                  setDependencyFocusRequest({ id: focusSeq.current, statuses: [], query: name })
+                  scrollToSection(dependenciesSectionRef.current)
+                }}
+              />
+            ) : (
+              <section
+                id="project-advisories"
+                className="space-y-3 rounded-md border border-border bg-card p-4 text-body-sm text-card-foreground md:p-6"
+                aria-label={t("audit.title")}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="text-heading-md">{t("audit.title")}</h2>
+                  <DisabledTooltip reason={startDisabledReason}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={busy || refreshing || blocked || runnerBusy}
+                      className="h-auto min-h-9 whitespace-normal"
+                      onClick={() => startOnlineAnalysis(false)}
+                    >
+                      {t("audit.checkNowCta")}
+                    </Button>
+                  </DisabledTooltip>
+                </div>
+                <p className="text-muted-foreground">{t("audit.lockfileCoverage")}</p>
+                <p className="text-muted-foreground">{t("audit.notInstalledState")}</p>
+                <p>{t("status.idle")}</p>
+              </section>
+            )}
+          </div>
 
-          <ProjectScripts scripts={local.scripts} resourceKey={local.requestPath} />
+          <div ref={scriptsSectionRef} tabIndex={-1} className="min-w-0 scroll-mt-24 rounded-sm focus-ring">
+            <ProjectScripts
+              scripts={local.scripts}
+              resourceKey={local.requestPath}
+              manager={local.manager}
+              runnerContext={runnerContext}
+              contextError={contextError}
+              runnerBusy={runnerBusy}
+              onSelectRunnerAction={onSelectRunnerAction}
+            />
+          </div>
 
           <section
             className="min-w-0 space-y-3 rounded-md border border-border bg-card p-4 text-body-sm text-card-foreground md:p-6"
@@ -395,28 +495,42 @@ export function ProjectDetailPanel({
                     </time>
                   </p>
                 </div>
-                <Button asChild variant="secondary" size="sm">
-                  <Link
-                    href={appendReturnContext(diskUsageHref(`${local.requestPath.replace(/[\\/]+$/, "")}/node_modules`, "packages"), returnContext)}
-                    prefetch={false}
-                  >
+                {onOpenDiskTab ? (
+                  <Button type="button" variant="secondary" size="sm" onClick={onOpenDiskTab}>
                     <HardDriveIcon data-icon="inline-start" aria-hidden="true" />
                     {t("diskUsage.view")}
-                  </Link>
-                </Button>
+                  </Button>
+                ) : (
+                  <Button asChild variant="secondary" size="sm">
+                    <Link
+                      href={appendReturnContext(diskUsageHref(`${local.requestPath.replace(/[\\/]+$/, "")}/node_modules`, "packages"), returnContext)}
+                      prefetch={false}
+                    >
+                      <HardDriveIcon data-icon="inline-start" aria-hidden="true" />
+                      {t("diskUsage.view")}
+                    </Link>
+                  </Button>
+                )}
               </div>
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-muted-foreground">{t("diskUsage.unknown")}</p>
-                <Button asChild variant="secondary" size="sm">
-                  <Link
-                    href={appendReturnContext(diskUsageHref(`${local.requestPath.replace(/[\\/]+$/, "")}/node_modules`, "packages"), returnContext)}
-                    prefetch={false}
-                  >
+                {onOpenDiskTab ? (
+                  <Button type="button" variant="secondary" size="sm" onClick={onOpenDiskTab}>
                     <HardDriveIcon data-icon="inline-start" aria-hidden="true" />
                     {t("diskUsage.view")}
-                  </Link>
-                </Button>
+                  </Button>
+                ) : (
+                  <Button asChild variant="secondary" size="sm">
+                    <Link
+                      href={appendReturnContext(diskUsageHref(`${local.requestPath.replace(/[\\/]+$/, "")}/node_modules`, "packages"), returnContext)}
+                      prefetch={false}
+                    >
+                      <HardDriveIcon data-icon="inline-start" aria-hidden="true" />
+                      {t("diskUsage.view")}
+                    </Link>
+                  </Button>
+                )}
               </div>
             )}
           </section>

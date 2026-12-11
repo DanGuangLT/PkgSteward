@@ -75,6 +75,7 @@ export interface IProjectDetail {
   manager: ProjectManager;
   packageManager: string | null;
   lockfile: string | null;
+  lockfileScope?: 'project' | 'workspace';
   scanId: string;
   inputHash: string;
   readAt: string;
@@ -148,7 +149,8 @@ export interface IProjectInput {
   readAt: string;
   manifest: IManifestInput;
   manager: ProjectManager;
-  lock: { name: ProjectLockName; text: string } | null;
+  lock: { name: ProjectLockName; text: string; importerPath?: string } | null;
+  workspaceRoot?: string | null;
   registryPolicy: 'REGISTRY_CONFIG_UNSUPPORTED' | null;
   warningCodes: ProjectAnalysisCode[];
 }
@@ -185,6 +187,8 @@ export interface IProjectFs {
 export interface IProjectInputDeps {
   platform: PathPlatform;
   fs: IProjectFs;
+  // Optional scan roots bound ancestor workspace-root lockfile resolution.
+  scanRoots?: readonly string[];
   // Adapter delegates to the existing path guard and returns its canonical path.
   assertAllowed(path: string): Promise<string>;
   now(): Date;

@@ -138,12 +138,22 @@
       "install_one": "Install one package",
       "update_all": "Update all dependencies",
       "update_one": "Update one package",
+      "upgrade_one": "Upgrade one package to latest",
+      "update_many": "Update selected packages",
       "uninstall_one": "Uninstall one package",
+      "ci": "Clean install from lockfile (ci / frozen)",
+      "audit_fix": "Auto-fix vulnerabilities (audit fix)",
       "script": "Run a script"
     },
     "form": {
       "action": "Action",
       "package": "Package",
+      "dependencyGroup": "Dependency group",
+      "dependencyGroups": {
+        "dependencies": "dependencies (--save-prod)",
+        "devDependencies": "devDependencies (--save-dev)",
+        "optionalDependencies": "optionalDependencies (--save-optional)"
+      },
       "script": "Declared script",
       "chooseScript": "Choose a script",
       "scriptUnavailable": "Unsupported script name",
@@ -153,6 +163,14 @@
       "target": "Canonical target path",
       "packageHint": "Package name, optionally with an exact version or tag, such as @scope/name@1.2.3 or name@latest. No version ranges, URLs or command flags.",
       "packageNameHint": "Package name only, such as @scope/name. No version or command flags.",
+      "upgradePackageHint": "Package name only (upgrades to @latest while preserving its existing manifest dependency group).",
+      "selectedPackages": "Selected packages to update ({count})",
+      "clearSelectedPackages": "Clear selection",
+      "removePackage": "Remove {name}",
+      "noPackagesSelected": "Select packages from the Dependencies table below before running a batch update.",
+      "auditFixNotice": "Runs safe non-force audit fix without --force. Major-version upgrades with breaking changes may still require manual review.",
+      "ciNotice": "Requires a matching lockfile next to package.json (npm ci / pnpm install --frozen-lockfile).",
+      "handoffToast": "Prepared \"{action}\" in the command runner.",
       "quickScripts": "Quick scripts:"
     },
     "trust": {
@@ -223,6 +241,7 @@
       "WORKSPACE_LEAF": "Run package operations at the workspace root. Only scripts are supported in a workspace leaf.",
       "UNSUPPORTED_MANAGER": "This package manager is unsupported. Only stable npm 10, npm 11, stable npm 12, stable pnpm 10, pnpm 11 and stable pnpm 12 are supported; Yarn is unavailable.",
       "LOCKFILE_MISMATCH": "The lockfile does not match the package manager.",
+      "NO_LOCKFILE": "No lockfile is present, so a frozen clean install cannot run.",
       "TOOL_NOT_FOUND": "The installed tool was not found. Set it up outside this app.",
       "TOOL_LAYOUT_UNSUPPORTED": "The tool installation layout is unsupported; the app will not use Corepack or download a tool automatically.",
       "TOOL_VERSION_MISMATCH": "The installed tool major is unsupported or does not match the project, or the backend Node.js does not meet the tool requirement.",
@@ -516,12 +535,14 @@
       "filesUnavailableTitle": "Project files unavailable",
       "filesUnavailable": "This project is not in the latest scan results. Return to the project list and scan again before browsing files."
     },
-    "summary": { "title": "Local project information", "noLockfile": "Missing lockfile", "readAt": "Read at", "unknown": "Unknown", "managerUnknown": "Unknown", "managerAmbiguous": "Multiple lockfile families" },
+    "summary": { "title": "Local project information", "noLockfile": "Missing lockfile", "workspaceLockfile": "Workspace root ({lockfile})", "readAt": "Read at", "unknown": "Unknown", "managerUnknown": "Unknown", "managerAmbiguous": "Multiple lockfile families" },
     "kpi": {
       "dependencies": "Dependencies",
       "declaredInManifest": "Declared in package.json",
       "outdated": "Outdated",
       "notChecked": "Not checked online",
+      "checkNowHint": "Click to check now",
+      "inspectHint": "Click to view list",
       "allUpToDate": "All up to date",
       "updatesAvailable": "Newer versions available",
       "advisories": "Advisories",
@@ -532,15 +553,48 @@
       "scripts": "Scripts",
       "scriptsDeclared": "Defined in project"
     },
-    "dependencies": { "title": "Dependencies", "count": "{count, plural, one {{formattedCount} dependency displayed} other {{formattedCount} dependencies displayed}}", "empty": "No dependencies are declared.", "name": "Name", "groups": "Groups", "spec": "Declared specification", "locked": "Locked versions", "wanted": "Wanted version", "latest": "Latest version", "unknown": "Unknown", "outdated": "Newer version available", "vulnerable": "Vulnerability finding" },
-    "scripts": { "title": "Scripts", "empty": "No scripts are declared.", "readOnly": "Scripts are displayed as text only and are never executed." },
+    "dependencies": {
+      "title": "Dependencies",
+      "count": "{count, plural, one {{formattedCount} dependency displayed} other {{formattedCount} dependencies displayed}}",
+      "empty": "No dependencies are declared.",
+      "name": "Name",
+      "groups": "Groups",
+      "spec": "Declared specification",
+      "locked": "Locked versions",
+      "wanted": "Wanted version",
+      "latest": "Latest version",
+      "unknown": "Unknown",
+      "outdated": "Newer version available",
+      "vulnerable": "Vulnerability finding",
+      "installPackage": "Install package",
+      "selectOutdated": "Select outdated",
+      "selectedCount": "{count} selected",
+      "updateSelected": "Update {count} selected",
+      "clearSelection": "Clear selection",
+      "selectRow": "Select {name}",
+      "actionsColumn": "Actions",
+      "actionUpdate": "Update",
+      "actionLatest": "Latest",
+      "actionRemove": "Remove"
+    },
+    "scripts": {
+      "title": "Scripts",
+      "empty": "No scripts are declared.",
+      "readOnly": "Scripts are displayed safely; send any eligible script to the command runner or copy its CLI command.",
+      "runInRunner": "Run in Runner",
+      "copyCommand": "Copy command",
+      "copiedToast": "Copied: {command}",
+      "copyFailed": "Could not copy command to clipboard."
+    },
     "analysis": {
+      "headerStart": "Check updates & advisories",
+      "headerRecheck": "Re-check online",
       "start": "Check packages", "publicRegistryNotice": "Checking sends dependency names and versions to the public npm registry at registry.npmjs.org.", "cancel": "Cancel check", "cancelling": "Requesting cancellation…", "cancelUnknown": "Cancellation is unconfirmed. Check the status before continuing.", "startUnknown": "It is unknown whether the check started. You can explicitly send the request again.", "refresh": "Refresh local data", "refreshing": "Refreshing…", "retryPoll": "Check status again", "follow": "View the project being checked", "otherProject": "Another project is being checked.", "partial": "Results are incomplete. Available findings are retained.", "stale": "Inputs changed or the result is no longer verified. Refresh local data and check again.", "untracked": "Tracking paused after an error. Select Check status again to resume.", "previous": "Showing the previous check while waiting for new results.", "clean": "No vulnerabilities were found across the fully checked lockfile scope.", "checkedAt": "Inputs last verified at", "startedAt": "Started at", "finishedAt": "Finished at", "continues": "Leaving this page only stops tracking. The backend may continue until you cancel or the configured deadline expires.", "historical": "The verification time does not guarantee that files remain unchanged afterwards.", "progress": "Checked {formattedChecked} / {formattedTotal}", "unknownTotal": "unknown total", "progressLabel": "Package check progress"
     },
     "status": { "idle": "No online check started.", "starting": "Starting check…", "running": "Checking…", "completed": "Check finished.", "cancelled": "Check cancelled.", "timed_out": "Check timed out.", "failed": "Check failed.", "lost": "This check can no longer be found. Previous results are retained and unverified." },
     "phases": { "reading": "Reading inputs", "outdated": "Checking versions", "audit": "Checking vulnerabilities", "validating": "Verifying inputs", "done": "Finished" },
     "sections": { "pending": "Pending", "running": "Checking", "complete": "Fully checked", "partial": "Partial results", "unavailable": "Check unavailable" },
-    "audit": { "checkedVersions": "{count, plural, one {Checked {formattedCount} version} other {Checked {formattedCount} versions}}", "title": "Vulnerability findings", "empty": "No findings were returned. Only a complete, verified result supports a claim that no vulnerabilities were found.", "count": "{count, plural, one {{formattedCount} finding displayed} other {{formattedCount} findings displayed}}", "severity": "Severity", "affectedVersions": "Affected versions", "range": "Affected version range", "direct": "Declared directly at the root", "transitive": "Not declared directly at the root", "lockfileCoverage": "Checks every npm registry package entry in the selected lockfile, including other workspaces or importers. Direct status uses root declarations only.", "notInstalledState": "Results describe locked versions, rather than what is installed in node_modules.", "severities": { "critical": "Critical", "high": "High", "moderate": "Moderate", "low": "Low", "info": "Info", "unknown": "Unknown" } },
+    "audit": { "checkedVersions": "{count, plural, one {Checked {formattedCount} version} other {Checked {formattedCount} versions}}", "title": "Vulnerability findings", "empty": "No findings were returned. Only a complete, verified result supports a claim that no vulnerabilities were found.", "count": "{count, plural, one {{formattedCount} finding displayed} other {{formattedCount} findings displayed}}", "severity": "Severity", "affectedVersions": "Affected versions", "range": "Affected version range", "direct": "Declared directly at the root", "transitive": "Not declared directly at the root", "lockfileCoverage": "Checks every npm registry package entry in the selected lockfile, including other workspaces or importers. Direct status uses root declarations only.", "notInstalledState": "Results describe locked versions, rather than what is installed in node_modules.", "checkNowCta": "Check updates & advisories now", "auditFixCta": "Auto-fix (audit fix)", "prepareAuditFix": "Prepare audit fix", "fixUpdate": "Update package", "fixLatest": "Upgrade to latest", "viewDependency": "View in Dependencies", "severities": { "critical": "Critical", "high": "High", "moderate": "Moderate", "low": "Low", "info": "Info", "unknown": "Unknown" } },
     "diskUsage": { "title": "Reference node_modules size", "unknown": "No cached measurement is available. This does not mean 0.", "cached": "Cached measurement", "empty": "Cached measurement: empty directory (0 bytes).", "measuredAt": "Measured at", "view": "View size" },
     "errors": {
       "INPUT_CHANGED": "Inputs or the scan changed. Refresh local data before checking again.", "PROJECT_NOT_SCANNED": "This project is absent from the latest scan. Return to the list to scan again.", "PROJECT_DIR_MISSING": "The project folder no longer exists on disk. Return to the list to scan again.", "MANIFEST_MISSING": "package.json is missing from this project folder.", "MANIFEST_INVALID_JSON": "package.json contains invalid JSON syntax and cannot be parsed.", "MANIFEST_UNREADABLE": "package.json could not be read due to file permissions or I/O constraints.", "PROJECT_SYMLINK_REPLACED": "This project directory was replaced with a symbolic link or junction, so inspecting it is blocked for safety.", "SHRINKWRAP_UNSUPPORTED_NPM12": "npm 12 projects with npm-shrinkwrap.json (even alongside package-lock.json) are unsupported.", "ANCESTOR_CONFIG_ERROR": "A parent folder configuration (.npmrc or workspace config) could not be read or verified safely.", "DEV_ENGINES_NOT_MANAGED": "package.json declares devEngines, which this app does not manage.", "DEV_ENGINES_UNSUPPORTED": "The devEngines declaration in package.json is unsupported here.", "WORKSPACE_CONFIG_UNSUPPORTED": "The project's workspace configuration is unsupported or invalid.", "CANCELLED": "The check was cancelled.", "TIMED_OUT": "The configured check deadline expired.", "UNREADABLE_INPUT": "Project inputs could not be read.", "INVALID_LOCKFILE": "The lockfile is invalid.", "NO_LOCKFILE": "No local lockfile is available for the vulnerability check.", "UNSUPPORTED_LOCKFILE": "This lockfile format is not supported for vulnerability checks.", "LOCKFILE_MISMATCH": "The lockfile does not match the project declarations.", "UNSUPPORTED_MANAGER": "The package manager declaration is unsupported.", "UNSUPPORTED_SPEC": "This dependency specification cannot be checked online.", "REGISTRY_CONFIG_UNSUPPORTED": "Online checks are disabled because project registry or credential configuration is unsupported. Local information remains available.", "LIMIT_EXCEEDED": "A processing limit was reached. Results may be incomplete.", "REGISTRY_AUTH_REQUIRED": "The registry requires authentication. PkgSteward does not send credentials.", "REGISTRY_RATE_LIMITED": "The registry is limiting requests. You can try again later.", "REGISTRY_UNAVAILABLE": "The npm registry is unavailable. Local information is retained.", "PACKAGE_NOT_FOUND": "The package was not found on the public npm registry.", "DEPRECATED_VERSION": "This package version is deprecated.", "INVALID_REGISTRY_RESPONSE": "The registry returned invalid data.", "INTERNAL_SERVER_ERROR": "An internal error occurred while processing the request.",
@@ -1712,7 +1766,10 @@
     "alreadyCancelled": "Cancellation has already been requested for this task.",
     "autoPolling": "Task status is updating automatically.",
     "noMatchingVersions": "No versions match the current filters. Adjust the filters or reload the version list.",
-    "shellLockedWhileRunning": "A command is currently running, so switching terminals is temporarily locked."
+    "shellLockedWhileRunning": "A command is currently running, so switching terminals is temporarily locked.",
+    "maxBatchPackages": "Batch updates support up to 50 packages at a time.",
+    "scriptIneligible": "This script name contains characters not supported by direct execution.",
+    "upgradePeerOnly": "Declared only in peerDependencies and cannot be upgraded automatically."
   },
   "settings": {
     "title": "Settings",

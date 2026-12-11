@@ -500,4 +500,56 @@ describe('readNpmLock', () => {
     controller.abort();
     await assertion;
   });
+  it('resolves workspace importerPath specs and checks hoisted/nested node_modules locations', async () => {
+    const workspaceLock = JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        '': {},
+        'apps/web': {
+          dependencies: {
+            alpha: '^1.0.0',
+            beta: '^2.0.0',
+          },
+        },
+        'node_modules/alpha': alpha,
+        'apps/web/node_modules/beta': {
+          version: '2.1.0',
+          resolved: 'https://registry.npmjs.org/beta/-/beta-2.1.0.tgz',
+        },
+      },
+    });
+    const wsManifest: IManifestInput = {
+      name: 'web',
+      version: '1.0.0',
+      packageManager: null,
+      scripts: [],
+      dependencies: [
+        {
+          name: 'alpha',
+          declarations: [{ group: 'dependencies', spec: '^1.0.0' }],
+        },
+        {
+          name: 'beta',
+          declarations: [{ group: 'dependencies', spec: '^2.0.0' }],
+        },
+      ],
+    };
+    const result = await npmAdapter.readNpmLock(
+      workspaceLock,
+      wsManifest,
+      new AbortController().signal,
+      'apps/web',
+    );
+    expect(result).toMatchObject({
+      coverage: 'complete',
+      failureCode: null,
+      warningCodes: [],
+    });
+    expect(result.direct).toEqual(
+      new Map([
+        ['alpha', ['1.2.0']],
+        ['beta', ['2.1.0']],
+      ]),
+    );
+  });
 });

@@ -23,10 +23,25 @@ import {
   yieldProjectBatch,
 } from '@/projects/locks/project-lock-common';
 
+function findNpmPackageLocation(
+  packages: Record<string, unknown>,
+  importerPath: string,
+  name: string,
+): string {
+  if (!importerPath) return `node_modules/${name}`;
+  const segments = importerPath.split('/').filter(Boolean);
+  for (let len = segments.length; len >= 1; len--) {
+    const candidate = `${segments.slice(0, len).join('/')}/node_modules/${name}`;
+    if (Object.hasOwn(packages, candidate)) return candidate;
+  }
+  return `node_modules/${name}`;
+}
+
 export async function readNpmLock(
   text: string,
   manifest: IManifestInput,
   signal: AbortSignal,
+  importerPath = '',
 ): Promise<ILockInventory> {
   signal.throwIfAborted();
   if (Buffer.byteLength(text) > PROJECT_LOCK_BYTES)
@@ -48,7 +63,10 @@ export async function readNpmLock(
   if (!isProjectRecord(lock.packages))
     return unavailableInventory('INVALID_LOCKFILE');
   const packages = lock.packages;
-  if (!rootSpecsMatch(packages[''], manifest))
+  const importer = Object.hasOwn(packages, importerPath)
+    ? packages[importerPath]
+    : undefined;
+  if (!rootSpecsMatch(importer, manifest))
     return unavailableInventory('LOCKFILE_MISMATCH');
   const keys = Object.keys(packages).filter((key) => key !== '');
   if (keys.length > PROJECT_LOCK_RECORDS)
@@ -100,7 +118,11 @@ export async function readNpmLock(
   for (let index = 0; index < manifest.dependencies.length; index++) {
     if (index % 256 === 0) await yieldProjectBatch(signal);
     const dependency = manifest.dependencies[index];
-    const location = `node_modules/${dependency.name}`;
+    const location = findNpmPackageLocation(
+      packages,
+      importerPath,
+      dependency.name,
+    );
     const rawEntry = packages[location];
     const resolved = byLocation.get(location);
     for (const declaration of dependency.declarations) {

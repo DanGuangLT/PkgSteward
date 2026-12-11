@@ -3,7 +3,15 @@ import type { RunAction, RunStatus } from "@/lib/api/types"
 import type { RunnerSelection, RunnerState } from "@/lib/npm-runner/runner-policy"
 
 export function runnerUsesPackage(action: RunAction): boolean {
-  return action === "install_one" || action === "update_one" || action === "uninstall_one"
+  return action === "install_one" || action === "update_one" || action === "upgrade_one" || action === "uninstall_one"
+}
+
+export function runnerUsesPackages(action: RunAction): boolean {
+  return action === "update_many"
+}
+
+export function runnerUsesDependencyGroup(action: RunAction): boolean {
+  return action === "install_one"
 }
 
 export function runnerDisplay(state: RunnerState, selection: RunnerSelection, serverContextError: string | null = null) {

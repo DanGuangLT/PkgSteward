@@ -34,6 +34,7 @@ export default async function ProjectPage({ searchParams }: {
   let detailError: string | null = null
   let contextError: string | null = null
   let scannedProject: ScannedProject | null = null
+  let scannedProjects: ScannedProject[] = []
   let activeDiskJob: DiskUsageActiveJob | null = null
   let scanFinishedAt: string | null = null
   if (path !== null) {
@@ -57,6 +58,7 @@ export default async function ProjectPage({ searchParams }: {
     }
     if (scanResult.status === "fulfilled" && scanResult.value) {
       scanFinishedAt = scanResult.value.finishedAt ?? null
+      scannedProjects = scanResult.value.projects
       scannedProject = scanResult.value.projects.find((item) => item.path === path)
         ?? (detail ? scanResult.value.projects.find((item) => item.path === detail?.requestPath) ?? null : null)
     }
@@ -80,6 +82,7 @@ export default async function ProjectPage({ searchParams }: {
           context={context}
           contextError={contextError}
           scannedProject={scannedProject}
+          scannedProjects={scannedProjects}
           activeDiskJob={activeDiskJob}
           scanFinishedAt={scanFinishedAt}
           backHref={backTarget.href}

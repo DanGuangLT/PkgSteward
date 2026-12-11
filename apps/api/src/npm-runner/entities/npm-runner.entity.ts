@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   RUN_ACTIONS,
+  RUN_DEPENDENCY_GROUPS,
   RUN_FAILURE_CODES,
   RUN_STATUSES,
   RUN_WARNING_CODES,
@@ -20,6 +21,8 @@ import type {
   INativeConsoleMeta,
   IRunCommandResult,
   IRunRecoveryHold,
+  IRunnerWorkspace,
+  RunDependencyGroup,
 } from '@/npm-runner/interfaces/npm-runner.types';
 
 export class RunnerScriptEntity implements IRunnerScript {
@@ -60,6 +63,12 @@ export class NativeSessionMetaEntity implements INativeConsoleMeta {
   @Type(() => RunCommandResultEntity)
   sessionResult!: RunCommandResultEntity | null;
 }
+export class RunnerWorkspaceEntity implements IRunnerWorkspace {
+  @ApiProperty({ enum: ['standalone', 'root', 'leaf'] })
+  kind!: IRunnerWorkspace['kind'];
+  @ApiProperty({ type: String, nullable: true })
+  root!: string | null;
+}
 export class RunnerContextEntity implements IRunnerContext {
   @ApiProperty() requestPath!: string;
   @ApiProperty() path!: string;
@@ -81,6 +90,9 @@ export class RunnerContextEntity implements IRunnerContext {
   scripts!: RunnerScriptEntity[];
   @ApiProperty({ enum: [...RUN_WARNING_CODES], isArray: true })
   warnings!: IRunnerContext['warnings'];
+  @ApiPropertyOptional({ type: () => RunnerWorkspaceEntity })
+  @Type(() => RunnerWorkspaceEntity)
+  workspace?: RunnerWorkspaceEntity;
 }
 export class RunStartEntity implements IRunStart {
   @ApiProperty({ format: 'uuid' }) jobId!: string;
@@ -96,6 +108,9 @@ export class RunJobEntity extends RunStartEntity implements IRunJob {
   manager!: IRunJob['manager'];
   @ApiProperty({ type: String, nullable: true }) version!: string | null;
   @ApiProperty({ type: String, nullable: true }) package!: string | null;
+  @ApiPropertyOptional({ type: [String] }) packages?: string[];
+  @ApiPropertyOptional({ enum: [...RUN_DEPENDENCY_GROUPS] })
+  dependencyGroup?: RunDependencyGroup;
   @ApiProperty({ type: String, nullable: true }) script!: string | null;
   @ApiProperty({
     enum: ['preflight', 'executing', 'stopping', 'finalizing', 'done'],

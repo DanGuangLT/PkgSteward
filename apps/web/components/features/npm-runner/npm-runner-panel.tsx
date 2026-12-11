@@ -3,6 +3,7 @@
 import { AlertTriangleIcon, CheckIcon, CircleIcon } from "lucide-react"
 import Link from "next/link"
 import { useRef, useState } from "react"
+import type { Ref, RefObject } from "react"
 import { useFormatter, useTranslations } from "next-intl"
 
 import { NativeSessionDetails, RecoveryHoldBanner } from "@/components/features/npm-runner/native-session-status"
@@ -21,9 +22,24 @@ import { appendReturnContext, makeViewStateKey, runnerShellCodec } from "@/lib/u
 import { revealRegion } from "@/lib/ui/reveal-region"
 import type messages from "@/messages/vi.json"
 
-export function NpmRunnerPanel({ controller, contextError }: {
+export function NpmRunnerPanel({
+  id = "npm-runner-panel",
+  sectionRef,
+  controller,
+  contextError,
+  selection: controlledSelection,
+  onSelectionChange,
+  packageInputRef,
+  runButtonRef,
+}: {
+  id?: string
+  sectionRef?: Ref<HTMLElement>
   controller: ReturnType<typeof useNpmRunner>
   contextError: string | null
+  selection?: Omit<RunnerSelection, "consoleShell">
+  onSelectionChange?: (selection: Omit<RunnerSelection, "consoleShell">) => void
+  packageInputRef?: RefObject<HTMLInputElement | null>
+  runButtonRef?: RefObject<HTMLButtonElement | null>
 }) {
   const t = useTranslations("npmRunner")
   const tDisabled = useTranslations("disabledReasons")
@@ -37,7 +53,11 @@ export function NpmRunnerPanel({ controller, contextError }: {
     runnerShellCodec,
     behavior?.defaultConsoleShell ?? "cmd",
   )
-  const [actionSelection, setActionSelection] = useState<Omit<RunnerSelection, "consoleShell">>({ action: "install_all" })
+  const [localSelection, setLocalSelection] = useState<Omit<RunnerSelection, "consoleShell">>(() => (
+    state.context?.workspace?.kind === "leaf" ? { action: "script" } : { action: "install_all" }
+  ))
+  const actionSelection = controlledSelection ?? localSelection
+  const setActionSelection = onSelectionChange ?? setLocalSelection
   const selection: RunnerSelection = { ...actionSelection, consoleShell: shellChoice }
   const statusRef = useRef<HTMLDivElement>(null)
   const display = runnerDisplay(state, selection, contextError)
@@ -81,7 +101,7 @@ export function NpmRunnerPanel({ controller, contextError }: {
     ? (`stopReasons.${job.stopReason}` as `stopReasons.${keyof typeof messages.npmRunner.stopReasons}`)
     : null
 
-  return <section className="min-w-0 space-y-4 rounded-md border border-border bg-card p-4 text-card-foreground md:p-6" aria-label={t("title")}>
+  return <section id={id} ref={sectionRef} tabIndex={-1} className="min-w-0 scroll-mt-24 space-y-4 rounded-md border border-border bg-card p-4 text-card-foreground focus-ring md:p-6" aria-label={t("title")}>
     <h2 className="text-heading-lg">{t("title")}</h2>
     {state.recoveryHold?.active ? (
       <RecoveryHoldBanner
@@ -94,11 +114,19 @@ export function NpmRunnerPanel({ controller, contextError }: {
       context={state.context}
       selection={selection}
       shellDisabled={display.shellDisabled}
+      packageInputRef={packageInputRef}
+      runButtonRef={runButtonRef}
       onChange={next => {
         if (next.consoleShell !== undefined) {
           setShellChoice(normalizeConsoleShell(next.consoleShell))
         }
-        setActionSelection({ action: next.action, package: next.package, script: next.script })
+        setActionSelection({
+          action: next.action,
+          ...(next.package !== undefined ? { package: next.package } : {}),
+          ...(next.packages !== undefined ? { packages: next.packages } : {}),
+          ...(next.dependencyGroup !== undefined ? { dependencyGroup: next.dependencyGroup } : {}),
+          ...(next.script !== undefined ? { script: next.script } : {}),
+        })
       }}
       blockedReason={display.blockedReason}
       onRun={() => {
@@ -142,7 +170,7 @@ export function NpmRunnerPanel({ controller, contextError }: {
     </div> : null}
     {job ? <div className="min-w-0 space-y-3 text-body-sm [overflow-wrap:anywhere]">
       <p className="font-mono">{job.path}</p>
-      <p>{jobActionKey && t.has(jobActionKey) ? t(jobActionKey) : job.action}{job.package ? <>: <span>{job.package}</span></> : null}{job.script ? <>: <span className="font-mono">{job.script}</span></> : null}</p>
+      <p>{jobActionKey && t.has(jobActionKey) ? t(jobActionKey) : job.action}{job.package ? <>: <span className="font-mono">{job.package}</span></> : null}{job.dependencyGroup ? <> ({job.dependencyGroup})</> : null}{job.packages?.length ? <>: <span className="font-mono">{job.packages.join(", ")}</span></> : null}{job.script ? <>: <span className="font-mono">{job.script}</span></> : null}</p>
       <dl className="grid gap-3 sm:grid-cols-2">
         <div><dt className="text-muted-foreground">{t("outcome.exitCode")}</dt><dd>{job.exitCode === null ? t("outcome.unknown") : format.number(job.exitCode)}</dd></div>
         <div><dt className="text-muted-foreground">{t("outcome.signal")}</dt><dd className="font-mono">{job.signal ?? t("outcome.none")}</dd></div>

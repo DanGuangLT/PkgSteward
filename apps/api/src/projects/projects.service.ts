@@ -94,6 +94,9 @@ export class ProjectsService implements IProjectsService, OnModuleDestroy {
       manager: input.manager,
       packageManager: input.manifest.packageManager,
       lockfile: input.lock?.name ?? null,
+      ...(input.lock?.importerPath
+        ? { lockfileScope: 'workspace' as const }
+        : {}),
       scanId: input.scanId,
       inputHash: input.inputHash,
       readAt: input.readAt,
@@ -249,12 +252,20 @@ export class ProjectsService implements IProjectsService, OnModuleDestroy {
     const api = pathApi(platform);
     const jobPath = this.comparable(active.job.path);
     const requestPath = this.comparable(active.job.requestPath);
+    const workspaceRoot = active.input.workspaceRoot
+      ? this.comparable(active.input.workspaceRoot)
+      : null;
     const inputFiles = new Set<string>();
     for (const filename of PROJECT_INPUT_FILENAMES) {
       inputFiles.add(this.comparable(api.join(active.job.path, filename)));
       inputFiles.add(
         this.comparable(api.join(active.job.requestPath, filename)),
       );
+      if (active.input.workspaceRoot) {
+        inputFiles.add(
+          this.comparable(api.join(active.input.workspaceRoot, filename)),
+        );
+      }
     }
     const matched = deletedPaths.some((deleted) => {
       if (!deleted) return false;
@@ -262,6 +273,8 @@ export class ProjectsService implements IProjectsService, OnModuleDestroy {
       return (
         isSameOrInside(jobPath, key, platform) ||
         isSameOrInside(requestPath, key, platform) ||
+        (workspaceRoot !== null &&
+          isSameOrInside(workspaceRoot, key, platform)) ||
         inputFiles.has(key)
       );
     });

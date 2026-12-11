@@ -110,6 +110,12 @@ export class ProjectDetailEntity implements IProjectDetail {
   packageManager!: string | null;
   @ApiProperty({ type: String, nullable: true })
   lockfile!: string | null;
+  @ApiPropertyOptional({
+    enum: ['project', 'workspace'],
+    description:
+      'Whether the lockfile belongs directly to the project or its ancestor workspace root',
+  })
+  lockfileScope?: 'project' | 'workspace';
   @ApiProperty({ format: 'uuid' })
   scanId!: string;
   @ApiProperty()

@@ -342,6 +342,7 @@ describe('NpmRunner HTTP flow (real Nest, mocked IO)', () => {
     const app = await open();
     const context = await getContext(app);
     expect(context.available).toBe(true);
+    expect(context.workspace).toEqual({ kind: 'standalone', root: null });
     expect(f.launch).not.toHaveBeenCalled();
     expect(context).not.toHaveProperty('tool');
     expect(context).not.toHaveProperty('file');
@@ -818,5 +819,58 @@ describe('NpmRunner HTTP flow (real Nest, mocked IO)', () => {
     await request(app.getHttpServer())
       .get('/api/v1/npm-runs/latest')
       .expect(404);
+  });
+
+  it('accepts dependencyGroup on install_one and batch update_many over HTTP, and rejects invalid combinations', async () => {
+    const app = await open(100);
+    const ctx = await getContext(app);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/npm-runs')
+      .send({
+        path: root,
+        action: 'update_many',
+        packages: ['alpha', 'alpha'],
+        inputHash: ctx.inputHash,
+        requestId: '00000000-0000-4000-8000-000000000098',
+      })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/npm-runs')
+      .send({
+        path: root,
+        action: 'ci',
+        dependencyGroup: 'dependencies',
+        inputHash: ctx.inputHash,
+        requestId: '00000000-0000-4000-8000-000000000097',
+      })
+      .expect(400);
+
+    const accepted = await request(app.getHttpServer())
+      .post('/api/v1/npm-runs')
+      .send({
+        path: root,
+        action: 'install_one',
+        package: 'alpha',
+        dependencyGroup: 'devDependencies',
+        inputHash: ctx.inputHash,
+        requestId: '00000000-0000-4000-8000-000000000099',
+      })
+      .expect(202);
+    expect((accepted.body as { data: { status: string } }).data.status).toBe(
+      'running',
+    );
+    f.finish();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const jobRes = await request(app.getHttpServer())
+      .get(
+        `/api/v1/npm-runs/${(accepted.body as { data: { jobId: string } }).data.jobId}`,
+      )
+      .expect(200);
+    expect(
+      (jobRes.body as { data: { dependencyGroup: string } }).data
+        .dependencyGroup,
+    ).toBe('devDependencies');
   });
 });

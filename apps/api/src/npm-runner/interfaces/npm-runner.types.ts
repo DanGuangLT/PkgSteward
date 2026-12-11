@@ -13,10 +13,20 @@ export const RUN_ACTIONS = [
   'install_one',
   'update_all',
   'update_one',
+  'upgrade_one',
+  'update_many',
   'uninstall_one',
+  'ci',
+  'audit_fix',
   'script',
 ] as const;
 export type RunAction = (typeof RUN_ACTIONS)[number];
+export const RUN_DEPENDENCY_GROUPS = [
+  'dependencies',
+  'devDependencies',
+  'optionalDependencies',
+] as const;
+export type RunDependencyGroup = (typeof RUN_DEPENDENCY_GROUPS)[number];
 export const RUN_STATUSES = [
   'running',
   'stopping',
@@ -33,6 +43,7 @@ export const RUN_FAILURE_CODES = [
   'WORKSPACE_LEAF',
   'UNSUPPORTED_MANAGER',
   'LOCKFILE_MISMATCH',
+  'NO_LOCKFILE',
   'TOOL_NOT_FOUND',
   'TOOL_LAYOUT_UNSUPPORTED',
   'TOOL_VERSION_MISMATCH',
@@ -123,6 +134,8 @@ export interface IRunRequest {
   inputHash: string;
   requestId: string;
   package?: string;
+  packages?: string[];
+  dependencyGroup?: RunDependencyGroup;
   script?: string;
   consoleShell?: ConsoleShell;
 }
@@ -149,6 +162,7 @@ export interface IRunnerContext {
   reason: RunFailureCode | null;
   scripts: IRunnerScript[];
   warnings: RunWarningCode[];
+  workspace?: IRunnerWorkspace;
 }
 export interface IRunJob extends IRunStart {
   requestPath: string;
@@ -158,6 +172,8 @@ export interface IRunJob extends IRunStart {
   manager: ProjectManager;
   version: string | null;
   package: string | null;
+  packages?: string[];
+  dependencyGroup?: RunDependencyGroup;
   script: string | null;
   phase: 'preflight' | 'executing' | 'stopping' | 'finalizing' | 'done';
   startedAt: string;

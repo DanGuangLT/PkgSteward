@@ -405,4 +405,83 @@ describe('getProjectOutdatedTargets', () => {
     value.dependencies = [];
     expect(getProjectOutdatedTargets(value)).toEqual([]);
   });
+  it('passes workspace importerPath to pnpm and npm lock parsers', async () => {
+    const pnpmWs: IProjectInput = {
+      ...input(
+        'pnpm-lock.yaml',
+        [
+          "lockfileVersion: '9.0'",
+          'importers:',
+          '  .: {}',
+          '  apps/web:',
+          '    dependencies:',
+          '      alpha:',
+          '        specifier: ^1.0.0',
+          '        version: 1.2.0',
+          'packages:',
+          '  alpha@1.2.0:',
+          '    resolution: {integrity: sha512-TEST}',
+          '',
+        ].join('\n'),
+      ),
+      manager: 'pnpm',
+      lock: {
+        name: 'pnpm-lock.yaml',
+        importerPath: 'apps/web',
+        text: [
+          "lockfileVersion: '9.0'",
+          'importers:',
+          '  .: {}',
+          '  apps/web:',
+          '    dependencies:',
+          '      alpha:',
+          '        specifier: ^1.0.0',
+          '        version: 1.2.0',
+          'packages:',
+          '  alpha@1.2.0:',
+          '    resolution: {integrity: sha512-TEST}',
+          '',
+        ].join('\n'),
+      },
+    };
+    const pnpmResult = await build(pnpmWs);
+    expect(pnpmResult.coverage).toBe('complete');
+    expect(pnpmResult.direct).toEqual(new Map([['alpha', ['1.2.0']]]));
+
+    const npmWs: IProjectInput = {
+      ...input(
+        'package-lock.json',
+        JSON.stringify({
+          lockfileVersion: 3,
+          packages: {
+            '': {},
+            'apps/web': { dependencies: { alpha: '^1.0.0' } },
+            'node_modules/alpha': {
+              version: '1.2.0',
+              resolved: 'https://registry.npmjs.org/alpha/-/alpha-1.2.0.tgz',
+            },
+          },
+        }),
+      ),
+      manager: 'npm',
+      lock: {
+        name: 'package-lock.json',
+        importerPath: 'apps/web',
+        text: JSON.stringify({
+          lockfileVersion: 3,
+          packages: {
+            '': {},
+            'apps/web': { dependencies: { alpha: '^1.0.0' } },
+            'node_modules/alpha': {
+              version: '1.2.0',
+              resolved: 'https://registry.npmjs.org/alpha/-/alpha-1.2.0.tgz',
+            },
+          },
+        }),
+      },
+    };
+    const npmResult = await build(npmWs);
+    expect(npmResult.coverage).toBe('complete');
+    expect(npmResult.direct).toEqual(new Map([['alpha', ['1.2.0']]]));
+  });
 });

@@ -32,6 +32,10 @@ import {
   PROJECT_DEPENDENCY_GROUPS,
   PROJECT_LOCK_BYTES,
 } from '@/projects/locks/project-lock-common';
+import {
+  matchesWorkspacePattern,
+  parseWorkspacePatterns,
+} from '@/projects/input/workspace-patterns';
 
 const SMALL_INPUT_BYTES = 1024 * 1024;
 const LOCK_NAMES: readonly ProjectLockName[] = [
@@ -254,13 +258,15 @@ export async function readProjectInput(
     );
 
   // Sequential fixed-file reads keep outstanding reads below the four-file cap.
-  const readFixed = async (
+  const readFixedInDir = async (
+    dir: string,
+    dirKey: string,
     name: string,
     maximum: number,
     required = false,
   ): Promise<IInputFile | null> => {
     signal.throwIfAborted();
-    const file = api.join(canonical, name);
+    const file = api.join(dir, name);
     let before: IProjectFileStat;
     try {
       const observed = await deps.fs.lstat(file);
@@ -303,7 +309,7 @@ export async function readProjectInput(
         throw new ValidationException('Project input must be a regular file');
       const real = await deps.fs.realpath(file);
       signal.throwIfAborted();
-      if (!isSameOrInside(comparable(real), rootKey, deps.platform))
+      if (!isSameOrInside(comparable(real), dirKey, deps.platform))
         throw new ForbiddenException('Project input escapes the project');
       if (
         !Number.isSafeInteger(before.size) ||
@@ -349,7 +355,13 @@ export async function readProjectInput(
     }
   };
 
-  const manifestFile = await readFixed('package.json', SMALL_INPUT_BYTES, true);
+  const manifestFile = await readFixedInDir(
+    canonical,
+    rootKey,
+    'package.json',
+    SMALL_INPUT_BYTES,
+    true,
+  );
   signal.throwIfAborted();
   if (!manifestFile)
     throw new NotFoundException('Project manifest', undefined, {
@@ -359,12 +371,16 @@ export async function readProjectInput(
   const warnings = new Set<ProjectAnalysisCode>();
   if (manifest.dependencies.length > 2000) warnings.add('LIMIT_EXCEEDED');
   const failedInputs = new Map<string, 'LIMIT_EXCEEDED' | 'UNREADABLE_INPUT'>();
-  const readOptional = async (
+  const readOptionalInDir = async (
+    dir: string,
+    dirKey: string,
     name: string,
     maximum: number,
+    targetFailures: Map<string, 'LIMIT_EXCEEDED' | 'UNREADABLE_INPUT'>,
+    targetWarnings: Set<ProjectAnalysisCode>,
   ): Promise<IInputFile | null> => {
     try {
-      return await readFixed(name, maximum);
+      return await readFixedInDir(dir, dirKey, name, maximum);
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof Error && error.name === 'AbortError') throw error;
@@ -375,19 +391,36 @@ export async function readProjectInput(
       if (reason === 'INPUT_CHANGED') throw error;
       const code =
         reason === 'LIMIT_EXCEEDED' ? 'LIMIT_EXCEEDED' : 'UNREADABLE_INPUT';
-      failedInputs.set(name, code);
-      warnings.add(code);
+      targetFailures.set(name, code);
+      targetWarnings.add(code);
       return null;
     }
   };
   const locks = new Map<ProjectLockName, IInputFile | null>();
   for (const name of LOCK_NAMES)
-    locks.set(name, await readOptional(name, PROJECT_LOCK_BYTES));
-  const selected = selectLock(manifest, locks, warnings);
+    locks.set(
+      name,
+      await readOptionalInDir(
+        canonical,
+        rootKey,
+        name,
+        PROJECT_LOCK_BYTES,
+        failedInputs,
+        warnings,
+      ),
+    );
+  let selected = selectLock(manifest, locks, warnings);
   const configs = new Map<string, IInputFile | null>();
   let registryPolicy: 'REGISTRY_CONFIG_UNSUPPORTED' | null = null;
   for (const name of CONFIG_NAMES) {
-    const config = await readOptional(name, SMALL_INPUT_BYTES);
+    const config = await readOptionalInDir(
+      canonical,
+      rootKey,
+      name,
+      SMALL_INPUT_BYTES,
+      failedInputs,
+      warnings,
+    );
     configs.set(name, config);
     if (
       failedInputs.has(name) ||
@@ -396,6 +429,210 @@ export async function readProjectInput(
       registryPolicy = 'REGISTRY_CONFIG_UNSUPPORTED';
   }
   if (registryPolicy) warnings.add(registryPolicy);
+
+  let selectedLock: IInputFile | null = selected.name
+    ? (locks.get(selected.name) ?? null)
+    : null;
+  let importerPath: string | undefined;
+  let workspaceRoot: string | null = null;
+  let workspaceManifestFile: IInputFile | null = null;
+  let workspaceYamlFile: IInputFile | null = null;
+  let workspaceLocks: Map<ProjectLockName, IInputFile | null> | null = null;
+  let workspaceConfigs: Map<string, IInputFile | null> | null = null;
+  let workspaceFailures: Map<
+    string,
+    'LIMIT_EXCEEDED' | 'UNREADABLE_INPUT'
+  > | null = null;
+  let workspaceSelected: {
+    manager: ProjectManager;
+    name: ProjectLockName | null;
+  } | null = null;
+
+  if (
+    deps.scanRoots?.length &&
+    selected.name === null &&
+    !warnings.has('LOCKFILE_MISMATCH')
+  ) {
+    const boundaries = deps.scanRoots
+      .filter((entry) => entry !== '*')
+      .map((entry) => api.resolve(entry))
+      .filter((entry) =>
+        isSameOrInside(rootKey, comparable(entry), deps.platform),
+      )
+      .sort((a, b) => b.length - a.length);
+    const boundary =
+      boundaries[0] ??
+      (deps.scanRoots.includes('*') ? api.parse(canonical).root : null);
+    if (boundary && comparable(canonical) !== comparable(boundary)) {
+      let at = api.dirname(canonical);
+      let depth = 0;
+      while (
+        ++depth <= 64 &&
+        isSameOrInside(comparable(at), comparable(boundary), deps.platform)
+      ) {
+        signal.throwIfAborted();
+        let allowed: string;
+        try {
+          allowed = await deps.assertAllowed(at);
+          signal.throwIfAborted();
+        } catch (error) {
+          signal.throwIfAborted();
+          if (error instanceof Error && error.name === 'AbortError')
+            throw error;
+          if (error instanceof ForbiddenException) break;
+          break;
+        }
+        let stat: IProjectFileStat;
+        let real: string;
+        try {
+          stat = await deps.fs.lstat(at);
+          signal.throwIfAborted();
+          real = await deps.fs.realpath(at);
+          signal.throwIfAborted();
+        } catch (error) {
+          signal.throwIfAborted();
+          if (error instanceof Error && error.name === 'AbortError')
+            throw error;
+          break;
+        }
+        if (
+          comparable(allowed) !== comparable(at) ||
+          comparable(real) !== comparable(at) ||
+          stat.isSymbolicLink() ||
+          stat.isDirectory?.() !== true
+        ) {
+          break;
+        }
+        const atKey = comparable(at);
+        const probeFailures = new Map<
+          string,
+          'LIMIT_EXCEEDED' | 'UNREADABLE_INPUT'
+        >();
+        const probeWarnings = new Set<ProjectAnalysisCode>();
+        const ancestorManifest = await readOptionalInDir(
+          at,
+          atKey,
+          'package.json',
+          SMALL_INPUT_BYTES,
+          probeFailures,
+          probeWarnings,
+        );
+        const ancestorYaml = await readOptionalInDir(
+          at,
+          atKey,
+          'pnpm-workspace.yaml',
+          SMALL_INPUT_BYTES,
+          probeFailures,
+          probeWarnings,
+        );
+        let ancestorRaw: Record<string, unknown> = {};
+        let ancestorManifestValid = true;
+        if (ancestorManifest) {
+          try {
+            if (!jsonDepthWithinLimit(ancestorManifest.text)) {
+              ancestorManifestValid = false;
+            } else {
+              const parsedRaw: unknown = JSON.parse(ancestorManifest.text);
+              if (isProjectRecord(parsedRaw)) ancestorRaw = parsedRaw;
+              else ancestorManifestValid = false;
+            }
+          } catch {
+            ancestorManifestValid = false;
+          }
+        }
+        const patterns = ancestorManifestValid
+          ? parseWorkspacePatterns(ancestorRaw, ancestorYaml?.text ?? null)
+          : null;
+        const rel = api.relative(at, canonical).replaceAll('\\', '/');
+        if (
+          patterns !== null &&
+          rel &&
+          matchesWorkspacePattern(rel, patterns)
+        ) {
+          workspaceRoot = at;
+          workspaceManifestFile = ancestorManifest;
+          workspaceYamlFile = ancestorYaml;
+          workspaceFailures = probeFailures;
+          workspaceLocks = new Map<ProjectLockName, IInputFile | null>();
+          for (const name of LOCK_NAMES) {
+            workspaceLocks.set(
+              name,
+              await readOptionalInDir(
+                at,
+                atKey,
+                name,
+                PROJECT_LOCK_BYTES,
+                workspaceFailures,
+                probeWarnings,
+              ),
+            );
+          }
+          workspaceConfigs = new Map<string, IInputFile | null>();
+          for (const name of CONFIG_NAMES) {
+            const config =
+              name === 'pnpm-workspace.yaml'
+                ? ancestorYaml
+                : await readOptionalInDir(
+                    at,
+                    atKey,
+                    name,
+                    SMALL_INPUT_BYTES,
+                    workspaceFailures,
+                    probeWarnings,
+                  );
+            workspaceConfigs.set(name, config);
+            if (
+              workspaceFailures.has(name) ||
+              (config && hasRegistryConfigDirective(name, config.text))
+            ) {
+              registryPolicy = 'REGISTRY_CONFIG_UNSUPPORTED';
+              warnings.add('REGISTRY_CONFIG_UNSUPPORTED');
+            }
+          }
+          const effectiveManifest: IManifestInput =
+            manifest.packageManager !== null
+              ? manifest
+              : {
+                  ...manifest,
+                  packageManager:
+                    typeof ancestorRaw.packageManager === 'string'
+                      ? ancestorRaw.packageManager
+                      : null,
+                };
+          const lockWarnings = new Set<ProjectAnalysisCode>();
+          const ancestorSelected = selectLock(
+            effectiveManifest,
+            workspaceLocks,
+            lockWarnings,
+          );
+          workspaceSelected = ancestorSelected;
+          if (ancestorSelected.name) {
+            warnings.delete('NO_LOCKFILE');
+            for (const code of [...probeWarnings, ...lockWarnings]) {
+              warnings.add(code);
+            }
+            selected = ancestorSelected;
+            selectedLock = workspaceLocks.get(ancestorSelected.name) ?? null;
+            importerPath = rel;
+          } else {
+            for (const code of [...probeWarnings, ...lockWarnings]) {
+              if (code !== 'NO_LOCKFILE') warnings.add(code);
+            }
+            if (lockWarnings.has('LOCKFILE_MISMATCH')) {
+              warnings.delete('NO_LOCKFILE');
+              selected = ancestorSelected;
+            }
+          }
+          break;
+        }
+        if (comparable(at) === comparable(boundary)) break;
+        const parent = api.dirname(at);
+        if (parent === at) break;
+        at = parent;
+      }
+    }
+  }
+
   signal.throwIfAborted();
   const hash = createHash('sha256');
   const hashField = (name: string, bytes: Buffer | null) => {
@@ -411,8 +648,10 @@ export async function readProjectInput(
     const file = locks.get(name);
     // Keep ignored npm 12 shrinkwrap bytes in the input-change fingerprint.
     const hashContents =
-      selected.name === name ||
-      (selected.manager === 'npm' && name === 'npm-shrinkwrap.json');
+      (!workspaceRoot && selected.name === name) ||
+      (!workspaceRoot &&
+        selected.manager === 'npm' &&
+        name === 'npm-shrinkwrap.json');
     hashField(
       name,
       file ? (hashContents ? file.bytes : Buffer.alloc(0)) : null,
@@ -426,7 +665,40 @@ export async function readProjectInput(
       failedInputs.has(name) ? Buffer.from(failedInputs.get(name)!) : null,
     );
   }
-  const lock = selected.name ? locks.get(selected.name) : null;
+  if (workspaceRoot) {
+    hashField('workspace:root', Buffer.from(comparable(workspaceRoot)));
+    hashField('workspace:importer', Buffer.from(importerPath ?? ''));
+    hashField('workspace:package.json', workspaceManifestFile?.bytes ?? null);
+    hashField(
+      'workspace:pnpm-workspace.yaml',
+      workspaceYamlFile?.bytes ?? null,
+    );
+    for (const name of LOCK_NAMES) {
+      const file = workspaceLocks?.get(name) ?? null;
+      const hashContents =
+        workspaceSelected?.name === name ||
+        (workspaceSelected?.manager === 'npm' &&
+          name === 'npm-shrinkwrap.json');
+      hashField(
+        `workspace:${name}`,
+        file ? (hashContents ? file.bytes : Buffer.alloc(0)) : null,
+      );
+    }
+    for (const name of CONFIG_NAMES) {
+      hashField(
+        `workspace:${name}`,
+        workspaceConfigs?.get(name)?.bytes ?? null,
+      );
+    }
+    for (const name of ['package.json', ...LOCK_NAMES, ...CONFIG_NAMES]) {
+      hashField(
+        `workspace:failure:${name}`,
+        workspaceFailures?.has(name)
+          ? Buffer.from(workspaceFailures.get(name)!)
+          : null,
+      );
+    }
+  }
   return {
     path: canonical,
     requestPath,
@@ -436,7 +708,14 @@ export async function readProjectInput(
     manifest,
     manager: selected.manager,
     lock:
-      selected.name && lock ? { name: selected.name, text: lock.text } : null,
+      selected.name && selectedLock
+        ? {
+            name: selected.name,
+            text: selectedLock.text,
+            ...(importerPath ? { importerPath } : {}),
+          }
+        : null,
+    ...(workspaceRoot ? { workspaceRoot } : {}),
     registryPolicy,
     warningCodes: [...warnings].sort(compareProjectText),
   };
