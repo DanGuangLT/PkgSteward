@@ -995,5 +995,33 @@ describe('ProjectsService read-only job lifecycle', () => {
       ]);
       expect(f.service.get(started.jobId).stale).toBe(false);
     });
+
+    it('marks a workspace subpackage job stale when a root lockfile or workspace config is deleted', async () => {
+      const f = fixture();
+      const wsRoot = 'D:\\projects';
+      readInput.mockResolvedValue({
+        ...source(),
+        lock: { name: 'pnpm-lock.yaml', text: '{}', importerPath: 'app' },
+        workspaceRoot: wsRoot,
+      });
+      const started = await f.service.start({ path: REQUEST });
+      f.pending.resolve(complete());
+      await flush();
+      f.service.markStaleForDeletedPaths([`${wsRoot}\\pnpm-lock.yaml`]);
+      expect(f.service.get(started.jobId).stale).toBe(true);
+    });
+  });
+
+  it('includes lockfileScope=workspace in detail when lock comes from a workspace root', async () => {
+    const f = fixture();
+    readInput.mockResolvedValue({
+      ...source(),
+      lock: { name: 'pnpm-lock.yaml', text: '{}', importerPath: 'app' },
+      workspaceRoot: 'D:\\projects',
+    });
+    buildInventory.mockResolvedValue(inventory());
+    const detail = await f.service.detail(REQUEST);
+    expect(detail.lockfileScope).toBe('workspace');
+    expect(detail.lockfile).toBe('pnpm-lock.yaml');
   });
 });

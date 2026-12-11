@@ -43,13 +43,21 @@ export async function buildProjectInventory(
         : 'npm';
   if (input.manager !== manager)
     return unavailableInventory('LOCKFILE_MISMATCH');
-  const reader =
-    manager === 'pnpm'
-      ? readPnpmLock
-      : manager === 'yarn'
-        ? readYarnLock
-        : readNpmLock;
-  const result = await reader(input.lock.text, input.manifest, signal);
+  const result = await (manager === 'pnpm'
+    ? readPnpmLock(
+        input.lock.text,
+        input.manifest,
+        signal,
+        input.lock.importerPath ?? '.',
+      )
+    : manager === 'yarn'
+      ? readYarnLock(input.lock.text, input.manifest, signal)
+      : readNpmLock(
+          input.lock.text,
+          input.manifest,
+          signal,
+          input.lock.importerPath ?? '',
+        ));
   signal.throwIfAborted();
   // Parser record limits and this deduplicated audit-pair cap are independent.
   normalizeInventory(result, input.manifest);

@@ -995,4 +995,118 @@ describe('readProjectInput', () => {
     });
     await expect(f.read()).rejects.toMatchObject({ name: 'AbortError' });
   });
+
+  describe('monorepo ancestor workspace-root lockfile fallback', () => {
+    const dirStat = (overrides: Partial<IProjectFileStat> = {}) =>
+      stat(0, { isFile: () => false, isDirectory: () => true, ...overrides });
+
+    it('resolves root pnpm-lock.yaml and importerPath for a matching workspace subpackage inside scanRoots', async () => {
+      const f = fixture();
+      const monoRoot = 'D:\\TEST\\mono';
+      const subPkg = 'D:\\TEST\\mono\\apps\\web';
+      const putAt = (dir: string, name: string, text: string) => {
+        const file = key(path.join(dir, name));
+        f.files.set(file, Buffer.from(text));
+        f.stats.set(file, stat(Buffer.byteLength(text)));
+      };
+      f.stats.set(key('D:\\TEST\\mono\\apps'), dirStat());
+      f.stats.set(key(monoRoot), dirStat());
+      putAt(
+        subPkg,
+        'package.json',
+        JSON.stringify({
+          name: 'web',
+          version: '1.0.0',
+          dependencies: { alpha: '^1.0.0' },
+        }),
+      );
+      putAt(
+        monoRoot,
+        'package.json',
+        JSON.stringify({
+          name: 'mono',
+          private: true,
+          packageManager: 'pnpm@11.0.0',
+        }),
+      );
+      putAt(monoRoot, 'pnpm-workspace.yaml', 'packages:\n  - "apps/*"\n');
+      const lockText = [
+        "lockfileVersion: '9.0'",
+        'importers:',
+        '  .: {}',
+        '  apps/web:',
+        '    dependencies:',
+        '      alpha:',
+        '        specifier: ^1.0.0',
+        '        version: 1.2.0',
+        'packages:',
+        '  alpha@1.2.0:',
+        '    resolution: {integrity: sha512-TEST}',
+        '',
+      ].join('\n');
+      putAt(monoRoot, 'pnpm-lock.yaml', lockText);
+      f.scan.projects.push({
+        ...f.scan.projects[0],
+        path: subPkg,
+        hasLockfile: false,
+      });
+      f.deps.scanRoots = ['D:\\TEST'];
+
+      const input = await f.read(subPkg);
+      expect(input.manager).toBe('pnpm');
+      expect(input.lock).toEqual({
+        name: 'pnpm-lock.yaml',
+        text: lockText,
+        importerPath: 'apps/web',
+      });
+      expect(input.workspaceRoot).toBe(monoRoot);
+      expect(input.warningCodes).not.toContain('NO_LOCKFILE');
+
+      const hash1 = input.inputHash;
+      putAt(monoRoot, 'pnpm-lock.yaml', `${lockText}\n# changed`);
+      const input2 = await f.read(subPkg);
+      expect(input2.inputHash).not.toBe(hash1);
+
+      putAt(monoRoot, '.npmrc', 'registry=https://private.example.test/\n');
+      const input3 = await f.read(subPkg);
+      expect(input3.registryPolicy).toBe('REGISTRY_CONFIG_UNSUPPORTED');
+      expect(input3.warningCodes).toContain('REGISTRY_CONFIG_UNSUPPORTED');
+    });
+
+    it('stops ancestor lookup at ForbiddenException boundary or symlinked ancestor dir', async () => {
+      const f = fixture();
+      const subPkg = 'D:\\TEST\\blocked\\apps\\web';
+      const putAt = (dir: string, name: string, text: string) => {
+        const file = key(path.join(dir, name));
+        f.files.set(file, Buffer.from(text));
+        f.stats.set(file, stat(Buffer.byteLength(text)));
+      };
+      putAt(
+        subPkg,
+        'package.json',
+        JSON.stringify({ name: 'web', dependencies: { alpha: '^1.0.0' } }),
+      );
+      f.stats.set(
+        key('D:\\TEST\\blocked\\apps'),
+        dirStat({ isSymbolicLink: () => true }),
+      );
+      f.stats.set(key('D:\\TEST\\blocked'), dirStat());
+      putAt(
+        'D:\\TEST\\blocked',
+        'package.json',
+        JSON.stringify({ workspaces: ['apps/*'] }),
+      );
+      putAt(
+        'D:\\TEST\\blocked',
+        'package-lock.json',
+        '{"lockfileVersion":3,"packages":{"":{}}}',
+      );
+      f.scan.projects.push({ ...f.scan.projects[0], path: subPkg });
+      f.deps.scanRoots = ['D:\\TEST'];
+
+      const input = await f.read(subPkg);
+      expect(input.lock).toBeNull();
+      expect(input.warningCodes).toContain('NO_LOCKFILE');
+    });
+  });
 });

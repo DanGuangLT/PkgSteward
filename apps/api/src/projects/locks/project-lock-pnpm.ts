@@ -95,6 +95,7 @@ export async function readPnpmLock(
   text: string,
   manifest: IManifestInput,
   signal: AbortSignal,
+  importerPath = '.',
 ): Promise<ILockInventory> {
   signal.throwIfAborted();
   if (Buffer.byteLength(text) > PROJECT_LOCK_BYTES)
@@ -140,7 +141,9 @@ export async function readPnpmLock(
   const lock = records.at(-1)!;
   if (!isProjectRecord(lock.importers) || !isProjectRecord(lock.packages))
     return unavailableInventory('INVALID_LOCKFILE');
-  const root = lock.importers['.'];
+  const root = Object.hasOwn(lock.importers, importerPath)
+    ? lock.importers[importerPath]
+    : undefined;
   if (!rootSpecsMatch(root, manifest, true) || !isProjectRecord(root))
     return unavailableInventory('LOCKFILE_MISMATCH');
   const keys = Object.keys(lock.packages);

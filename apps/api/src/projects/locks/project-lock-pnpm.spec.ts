@@ -467,4 +467,43 @@ describe('readPnpmLock', () => {
     next.abort();
     await assertion;
   });
+  it('reads a specific workspace importerPath instead of root importer "."', async () => {
+    const workspaceLock = [
+      "lockfileVersion: '9.0'",
+      'importers:',
+      '  .: {}',
+      '  apps/web:',
+      '    dependencies:',
+      '      alpha:',
+      '        specifier: ^1.0.0',
+      '        version: 1.2.0',
+      'packages:',
+      '  alpha@1.2.0:',
+      '    resolution: {integrity: sha512-TEST}',
+      '',
+    ].join('\n');
+    const result = await readPnpmLock(
+      workspaceLock,
+      manifest(),
+      new AbortController().signal,
+      'apps/web',
+    );
+    expect(result).toMatchObject({
+      coverage: 'complete',
+      failureCode: null,
+      warningCodes: [],
+    });
+    expect(result.direct).toEqual(new Map([['alpha', ['1.2.0']]]));
+    expect(
+      await readPnpmLock(
+        workspaceLock,
+        manifest(),
+        new AbortController().signal,
+        'apps/missing',
+      ),
+    ).toMatchObject({
+      coverage: 'unavailable',
+      failureCode: 'LOCKFILE_MISMATCH',
+    });
+  });
 });

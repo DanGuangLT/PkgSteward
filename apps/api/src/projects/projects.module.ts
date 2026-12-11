@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import type { NextFunction, Request, Response } from 'express';
 import { NotFoundException } from '@/common/exceptions/app.exception';
 import { toPathPlatform } from '@/common/utils/path.util';
+import { parseScanRootPaths } from '@/config/environment/scan-roots';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import type { IMutationGateService } from '@/core/mutation-gate/interfaces/mutation-gate.types';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
@@ -53,17 +54,26 @@ export const createProjectsRuntime = (
   disk: { peekCompletedSize: (path: string) => IProjectDetail['diskUsage'] },
   guard: Pick<IPathGuardService, 'assertAllowed'>,
   config: ConfigService,
-  runtimeConfig?: Pick<RuntimeConfigService, 'getNpmCommandTimeoutMs'>,
+  runtimeConfig?: Pick<RuntimeConfigService, 'getNpmCommandTimeoutMs'> &
+    Partial<Pick<RuntimeConfigService, 'getScanRootPathsRaw'>>,
 ): IProjectsRuntime => {
-  const configured = config.get<number | string>('NPM_COMMAND_TIMEOUT_MS');
+  const configured = config?.get?.<number | string>('NPM_COMMAND_TIMEOUT_MS');
   const fallbackTimeoutMs =
     configured === undefined || configured === ''
       ? undefined
       : Number(configured);
+  const platform = toPathPlatform();
   return {
     input: {
-      platform: toPathPlatform(),
+      platform,
       fs,
+      get scanRoots() {
+        const raw = runtimeConfig?.getScanRootPathsRaw
+          ? runtimeConfig.getScanRootPathsRaw()
+          : config?.get?.<string>('SCAN_ROOT_PATHS');
+        const parsed = parseScanRootPaths(raw, platform);
+        return parsed.kind === 'paths' ? parsed.paths : ['*'];
+      },
       assertAllowed: async (path) => (await guard.assertAllowed(path)).realPath,
       now: () => new Date(),
     },
