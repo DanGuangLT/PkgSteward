@@ -35,7 +35,7 @@ export function formatScriptCopyCommand(manager: ProjectManager, scriptName: str
 }
 
 export function resolveProjectPackageMutationBlock(
-  context: Pick<RunnerContext, "available" | "reason" | "nativeConsoleAvailable"> | null,
+  context: Pick<RunnerContext, "available" | "reason" | "nativeConsoleAvailable" | "workspace"> | null,
   contextError: string | null,
   runnerBusy: boolean,
 ): string | null {
@@ -43,6 +43,7 @@ export function resolveProjectPackageMutationBlock(
   if (!context) return contextError ?? "PROJECT_NOT_SCANNED"
   if (!context.available || context.reason) return context.reason ?? "UNKNOWN"
   if (context.nativeConsoleAvailable === false) return "NATIVE_CONSOLE_UNAVAILABLE"
+  if (context.workspace?.kind === "leaf") return "WORKSPACE_LEAF"
   return null
 }
 

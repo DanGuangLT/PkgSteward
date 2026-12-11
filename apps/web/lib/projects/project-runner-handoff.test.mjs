@@ -54,6 +54,9 @@ test("resolveProjectPackageMutationBlock gates mutations when runner is busy or 
   assert.equal(resolveProjectPackageMutationBlock(null, "BACKEND_UNAVAILABLE", false), "BACKEND_UNAVAILABLE")
   assert.equal(resolveProjectPackageMutationBlock({ available: false, reason: "UNSUPPORTED_MANAGER" }, null, false), "UNSUPPORTED_MANAGER")
   assert.equal(resolveProjectPackageMutationBlock({ ...ready, nativeConsoleAvailable: false }, null, false), "NATIVE_CONSOLE_UNAVAILABLE")
+  assert.equal(resolveProjectPackageMutationBlock({ ...ready, workspace: { kind: "leaf", root: "D:\\mono" } }, null, false), "WORKSPACE_LEAF")
+  assert.equal(resolveProjectPackageMutationBlock({ ...ready, workspace: { kind: "root", root: "D:\\mono" } }, null, false), null)
+  assert.equal(resolveProjectPackageMutationBlock({ ...ready, workspace: { kind: "standalone", root: null } }, null, false), null)
 })
 
 test("selectOutdatedBatchNames collects unique outdated dependency names capped at limit", () => {

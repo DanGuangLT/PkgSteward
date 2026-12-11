@@ -60,7 +60,9 @@ export function ProjectPageShell({
     "overview",
   )
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<ProjectDetailTab>>(() => new Set(["overview"]))
-  const [actionSelection, setActionSelection] = useState<Omit<RunnerSelection, "consoleShell">>({ action: "install_all" })
+  const [actionSelection, setActionSelection] = useState<Omit<RunnerSelection, "consoleShell">>(() => (
+    context?.workspace?.kind === "leaf" ? { action: "script" } : { action: "install_all" }
+  ))
   const runnerSectionRef = useRef<HTMLElement>(null)
   const runnerPackageInputRef = useRef<HTMLInputElement>(null)
   const runnerRunButtonRef = useRef<HTMLButtonElement>(null)

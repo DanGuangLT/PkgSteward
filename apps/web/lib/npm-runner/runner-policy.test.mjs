@@ -160,3 +160,21 @@ test("supports P1 runner actions (upgrade_one, update_many, ci, audit_fix, depen
   assert.equal(buildRunRequest(withLock, { action: "script", script: "test.e2e" }, requestId).script, "test.e2e")
   assert.equal(buildRunRequest(withLock, { action: "script", script: "build/web" }, requestId).script, "build/web")
 })
+
+test("gates non-script runner actions on workspace leaf while allowing declared scripts", () => {
+  const leaf = {
+    ...context,
+    manager: "pnpm",
+    warnings: [],
+    workspace: { kind: "leaf", root: "D:\\work\\mono-root" },
+  }
+  const baseState = initialRunnerState(leaf)
+  assert.equal(runnerEligibility(baseState, { action: "install_all" }), "WORKSPACE_LEAF")
+  assert.equal(runnerEligibility(baseState, { action: "install_one", package: "alpha" }), "WORKSPACE_LEAF")
+  assert.equal(runnerEligibility(baseState, { action: "update_many", packages: ["alpha"] }), "WORKSPACE_LEAF")
+  assert.equal(runnerEligibility(baseState, { action: "ci" }), "WORKSPACE_LEAF")
+  assert.equal(runnerEligibility(baseState, { action: "audit_fix" }), "WORKSPACE_LEAF")
+  assert.equal(runnerEligibility(baseState, { action: "script", script: "install" }), null)
+  assert.throws(() => buildRunRequest(leaf, { action: "install_all" }, requestId), { code: "WORKSPACE_LEAF" })
+  assert.equal(buildRunRequest(leaf, { action: "script", script: "install" }, requestId).action, "script")
+})

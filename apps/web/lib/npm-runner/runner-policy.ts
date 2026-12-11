@@ -151,6 +151,9 @@ function validScriptName(name: string): boolean {
 }
 
 function selectionError(context: RunnerContext, selection: RunnerSelection): string | null {
+  if (context.workspace?.kind === "leaf" && selection.action !== "script") {
+    return "WORKSPACE_LEAF"
+  }
   switch (selection.action) {
     case "install_all":
     case "update_all":

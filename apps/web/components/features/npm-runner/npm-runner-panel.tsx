@@ -53,7 +53,9 @@ export function NpmRunnerPanel({
     runnerShellCodec,
     behavior?.defaultConsoleShell ?? "cmd",
   )
-  const [localSelection, setLocalSelection] = useState<Omit<RunnerSelection, "consoleShell">>({ action: "install_all" })
+  const [localSelection, setLocalSelection] = useState<Omit<RunnerSelection, "consoleShell">>(() => (
+    state.context?.workspace?.kind === "leaf" ? { action: "script" } : { action: "install_all" }
+  ))
   const actionSelection = controlledSelection ?? localSelection
   const setActionSelection = onSelectionChange ?? setLocalSelection
   const selection: RunnerSelection = { ...actionSelection, consoleShell: shellChoice }

@@ -366,6 +366,7 @@ export interface RunnerContext {
   reason: RunFailureCode | null
   scripts: RunnerScript[]
   warnings: RunWarningCode[]
+  workspace?: { kind: "standalone" | "root" | "leaf"; root: string | null }
 }
 export interface RunJob extends RunStart {
   requestPath: string
