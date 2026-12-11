@@ -31,15 +31,76 @@ describe('StartNpmRunDto admission boundary', () => {
   it.each([
     { action: 'install_all' },
     { action: 'install_one', package: '@scope/pkg@1.2.3' },
+    {
+      action: 'install_one',
+      package: '@scope/pkg@1.2.3',
+      dependencyGroup: 'devDependencies',
+    },
+    {
+      action: 'install_one',
+      package: 'alpha',
+      dependencyGroup: 'optionalDependencies',
+    },
     { action: 'update_all' },
     { action: 'update_one', package: 'alpha' },
+    { action: 'upgrade_one', package: 'alpha' },
+    { action: 'update_many', packages: ['alpha', '@scope/beta'] },
     { action: 'uninstall_one', package: 'alpha' },
+    { action: 'ci' },
+    { action: 'audit_fix' },
     { action: 'script', script: 'dev' },
   ])('accepts the exact fields for $action', (fields) => {
     expect(errors({ ...base, ...fields })).toEqual([]);
   });
 
-  it.each(['install_all', 'update_all', 'script'])(
+  it('validates dependencyGroup and packages boundaries strictly', () => {
+    expect(
+      errors({
+        ...base,
+        action: 'install_one',
+        package: 'alpha',
+        dependencyGroup: 'peerDependencies',
+      }),
+    ).not.toEqual([]);
+    expect(
+      errors({
+        ...base,
+        action: 'update_one',
+        package: 'alpha',
+        dependencyGroup: 'dependencies',
+      }),
+    ).not.toEqual([]);
+    expect(
+      errors({
+        ...base,
+        action: 'update_many',
+        packages: [],
+      }),
+    ).not.toEqual([]);
+    expect(
+      errors({
+        ...base,
+        action: 'update_many',
+        packages: ['alpha', 'alpha'],
+      }),
+    ).not.toEqual([]);
+    expect(
+      errors({
+        ...base,
+        action: 'update_many',
+        packages: Array.from({ length: 51 }, (_, i) => `pkg-${i}`),
+      }),
+    ).not.toEqual([]);
+    expect(
+      errors({
+        ...base,
+        action: 'update_all',
+        packages: ['alpha'],
+      }),
+    ).not.toEqual([]);
+  });
+
+  it.each(['install_all', 'update_all', 'ci', 'audit_fix', 'script'])(
     '%s forbids package, including null',
     (action) => {
       for (const value of ['alpha', null, 1, '']) {
@@ -54,7 +115,7 @@ describe('StartNpmRunDto admission boundary', () => {
       }
     },
   );
-  it.each(['install_one', 'update_one', 'uninstall_one'])(
+  it.each(['install_one', 'update_one', 'upgrade_one', 'uninstall_one'])(
     '%s requires a string package and forbids script',
     (action) => {
       for (const value of [undefined, null, 1, [], {}, '']) {

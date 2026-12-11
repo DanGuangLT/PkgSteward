@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   RUN_ACTIONS,
+  RUN_DEPENDENCY_GROUPS,
   RUN_FAILURE_CODES,
   RUN_STATUSES,
   RUN_WARNING_CODES,
@@ -20,6 +21,7 @@ import type {
   INativeConsoleMeta,
   IRunCommandResult,
   IRunRecoveryHold,
+  RunDependencyGroup,
 } from '@/npm-runner/interfaces/npm-runner.types';
 
 export class RunnerScriptEntity implements IRunnerScript {
@@ -96,6 +98,9 @@ export class RunJobEntity extends RunStartEntity implements IRunJob {
   manager!: IRunJob['manager'];
   @ApiProperty({ type: String, nullable: true }) version!: string | null;
   @ApiProperty({ type: String, nullable: true }) package!: string | null;
+  @ApiPropertyOptional({ type: [String] }) packages?: string[];
+  @ApiPropertyOptional({ enum: [...RUN_DEPENDENCY_GROUPS] })
+  dependencyGroup?: RunDependencyGroup;
   @ApiProperty({ type: String, nullable: true }) script!: string | null;
   @ApiProperty({
     enum: ['preflight', 'executing', 'stopping', 'finalizing', 'done'],

@@ -246,6 +246,8 @@ describe('NpmRunnerService lifecycle', () => {
     { path: 'D:\\TEST\\other' },
     { action: 'script' as const, script: 'dev' },
     { package: 'alpha' },
+    { packages: ['alpha'] },
+    { dependencyGroup: 'devDependencies' as const },
     { script: 'dev' },
     { inputHash: 'b'.repeat(64) },
     { consoleShell: 'powershell' as const },

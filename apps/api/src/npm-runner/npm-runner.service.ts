@@ -268,6 +268,8 @@ export class NpmRunnerService
       toComparable(input.path, this.runtime.input.platform),
       input.action,
       input.package ?? null,
+      input.packages ?? null,
+      input.dependencyGroup ?? null,
       input.script ?? null,
       input.inputHash,
       consoleShell,
@@ -341,6 +343,10 @@ export class NpmRunnerService
         manager: 'unknown',
         version: null,
         package: input.package ?? null,
+        ...(input.packages ? { packages: [...input.packages] } : {}),
+        ...(input.dependencyGroup
+          ? { dependencyGroup: input.dependencyGroup }
+          : {}),
         script: input.script ?? null,
         status: 'running',
         phase: 'preflight',

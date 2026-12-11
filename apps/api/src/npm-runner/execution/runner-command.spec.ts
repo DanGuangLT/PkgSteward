@@ -501,4 +501,119 @@ describe('runner command grammar and fixed argv', () => {
     context.tool = tool('npm');
     expect(() => buildRunCommand(context, request('install_all'))).toThrow();
   });
+
+  it('supports dependencyGroup flags on install_one for npm and pnpm', () => {
+    for (const [group, flag] of [
+      ['dependencies', '--save-prod'],
+      ['devDependencies', '--save-dev'],
+      ['optionalDependencies', '--save-optional'],
+    ] as const) {
+      const npmCmd = buildRunCommand(
+        runnerInput('npm'),
+        request('install_one', { package: 'beta', dependencyGroup: group }),
+      );
+      expect(npmCmd.args.slice(-4)).toEqual(['install', flag, '--', 'beta']);
+      expect(npmCmd.args).toContain(flag);
+      const pnpmCmd = buildRunCommand(
+        runnerInput('pnpm'),
+        request('install_one', { package: 'beta', dependencyGroup: group }),
+      );
+      expect(pnpmCmd.args).toContain('add');
+      expect(pnpmCmd.args).toContain(flag);
+      expect(pnpmCmd.args.at(-1)).toBe('beta');
+    }
+  });
+
+  it('builds upgrade_one preserving manifest dependency group and refuses peer-only or @version', () => {
+    const context = runnerInput('npm');
+    context.manifest.dependencies.push({
+      name: 'dev-pkg',
+      declarations: [{ group: 'devDependencies', spec: '^1.0.0' }],
+    });
+    context.manifest.dependencies.push({
+      name: 'peer-pkg',
+      declarations: [{ group: 'peerDependencies', spec: '^1.0.0' }],
+    });
+    expect(
+      buildRunCommand(
+        context,
+        request('upgrade_one', { package: 'dev-pkg' }),
+      ).args.slice(-4),
+    ).toEqual(['install', '--save-dev', '--', 'dev-pkg@latest']);
+    expect(() =>
+      buildRunCommand(context, request('upgrade_one', { package: 'peer-pkg' })),
+    ).toThrow();
+    expect(() =>
+      buildRunCommand(
+        context,
+        request('upgrade_one', { package: 'alpha@1.0.0' }),
+      ),
+    ).toThrow();
+
+    const pnpmCtx = runnerInput('pnpm');
+    expect(
+      buildRunCommand(
+        pnpmCtx,
+        request('upgrade_one', { package: 'alpha' }),
+      ).args.slice(-6),
+    ).toEqual([
+      'update',
+      '--latest',
+      '--global=false',
+      '--reporter=append-only',
+      '--',
+      'alpha',
+    ]);
+  });
+
+  it('builds update_many, ci (with lockfile guard), audit_fix (never --force), and allows dot/slash script names', () => {
+    const npmCtx = runnerInput('npm');
+    npmCtx.manifest.dependencies.push({
+      name: 'beta',
+      declarations: [{ group: 'devDependencies', spec: '^1.0.0' }],
+    });
+    npmCtx.lockFiles = ['package-lock.json'];
+    expect(
+      buildRunCommand(
+        npmCtx,
+        request('update_many', { packages: ['alpha', 'beta'] }),
+      ).args.slice(-4),
+    ).toEqual(['update', '--', 'alpha', 'beta']);
+
+    expect(buildRunCommand(npmCtx, request('ci')).args.at(-1)).toBe('ci');
+    const pnpmCtx = runnerInput('pnpm');
+    pnpmCtx.lockFiles = ['pnpm-lock.yaml'];
+    expect(buildRunCommand(pnpmCtx, request('ci')).args.slice(-3)).toEqual([
+      'install',
+      '--frozen-lockfile',
+      '--reporter=append-only',
+    ]);
+    const noLock = runnerInput('npm');
+    expect(() => buildRunCommand(noLock, request('ci'))).toThrow();
+
+    const npmAuditFix = buildRunCommand(npmCtx, request('audit_fix'));
+    expect(npmAuditFix.args).not.toContain('--no-audit');
+    expect(npmAuditFix.args).not.toContain('--force');
+    expect(npmAuditFix.args.slice(-2)).toEqual(['audit', 'fix']);
+
+    const pnpmAuditFix = buildRunCommand(pnpmCtx, request('audit_fix'));
+    expect(pnpmAuditFix.args).not.toContain('--force');
+    expect(pnpmAuditFix.args.slice(-2)).toEqual(['audit', '--fix']);
+
+    for (const scriptName of ['test.e2e', 'build/web']) {
+      npmCtx.scripts[scriptName] = 'echo TEST';
+      expect(
+        buildRunCommand(
+          npmCtx,
+          request('script', { script: scriptName }),
+        ).args.at(-1),
+      ).toBe(scriptName);
+    }
+    for (const unsafe of ['test..e2e', 'build/', 'build.', './dev']) {
+      npmCtx.scripts[unsafe] = 'echo TEST';
+      expect(() =>
+        buildRunCommand(npmCtx, request('script', { script: unsafe })),
+      ).toThrow();
+    }
+  });
 });
