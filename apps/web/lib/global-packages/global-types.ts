@@ -2,10 +2,10 @@ import { ApiError } from "../api/response.ts"
 import type { Risk, RunFailureCode, RunLogPage, RunStatus, RunWarningCode } from "@/lib/api/types"
 
 export type GlobalManager = "npm" | "pnpm" | "yarn"
-export type GlobalAction = "remove" | "change" | "repair"
+export type GlobalAction = "install" | "remove" | "change" | "repair"
 export type GlobalJobKind = "inventory" | "versions" | "preview" | "mutation"
 export type GlobalReasonCode = RunFailureCode
-  | "LOCATION_AMBIGUOUS" | "REGISTRY_CONFIG_UNSUPPORTED" | "LINKED_PACKAGE" | "PROTECTED_PACKAGE"
+  | "LOCATION_AMBIGUOUS" | "REGISTRY_CONFIG_UNSUPPORTED" | "LINKED_PACKAGE" | "PROTECTED_PACKAGE" | "ALREADY_INSTALLED"
   | "BIN_CONFLICT" | "NO_VERSION_CHANGE" | "PREVIEW_CHANGED" | "PREVIEW_EXPIRED" | "PREVIEW_CONSUMED"
   | "REQUEST_MISMATCH" | "LIMIT_EXCEEDED" | "REGISTRY_UNAVAILABLE" | "REGISTRY_INVALID_RESPONSE"
   | "REGISTRY_NOT_FOUND" | "REGISTRY_RATE_LIMITED" | "REGISTRY_AUTH_REQUIRED" | "INVENTORY_FAILED" | "POSTCONDITION_FAILED"
@@ -145,13 +145,46 @@ export interface GlobalJob extends GlobalJobStart {
 }
 export type GlobalLogPage = RunLogPage
 export interface GlobalError { code: string; statusCode?: number }
+export interface GlobalOutdatedRequest { manager?: GlobalManager }
+export interface GlobalOutdatedItem {
+  manager: GlobalManager
+  name: string
+  currentVersion: string
+  latestVersion: string | null
+  behindLatest: boolean
+  deprecated: boolean
+  warning: GlobalReasonCode | null
+}
+export interface GlobalOutdatedSkippedManager {
+  manager: GlobalManager
+  reason: GlobalReasonCode
+}
+export interface GlobalOutdatedResult {
+  checkedAt: string
+  items: GlobalOutdatedItem[]
+  skippedManagers: GlobalOutdatedSkippedManager[]
+}
+
+export function isValidGlobalPackageName(value: string): boolean {
+  if (
+    typeof value !== "string" ||
+    !value ||
+    value.length > 214 ||
+    value.includes("\0") ||
+    /[\s"'`%!^&|<>();\\]/.test(value) ||
+    value.includes("..")
+  ) {
+    return false
+  }
+  return /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(value)
+}
 
 const reasonCodes = new Set<GlobalReasonCode>([
   "PROJECT_NOT_SCANNED", "INPUT_CHANGED", "WORKSPACE_LEAF", "UNSUPPORTED_MANAGER", "LOCKFILE_MISMATCH",
   "TOOL_NOT_FOUND", "TOOL_LAYOUT_UNSUPPORTED", "TOOL_VERSION_MISMATCH", "CONFIG_UNSUPPORTED", "INVALID_PACKAGE_SPEC",
   "SCRIPT_NOT_FOUND", "SCRIPT_NAME_UNSUPPORTED", "READERS_RUNNING", "RUNNING", "SPAWN_FAILED", "COMMAND_FAILED",
   "CANCELLED", "TIMED_OUT", "SHUTDOWN", "TERMINATION_UNCONFIRMED", "AUDIT_WRITE_FAILED", "CACHE_INVALIDATION_FAILED",
-  "INTERNAL_SERVER_ERROR", "LOCATION_AMBIGUOUS", "REGISTRY_CONFIG_UNSUPPORTED", "LINKED_PACKAGE", "PROTECTED_PACKAGE",
+  "INTERNAL_SERVER_ERROR", "LOCATION_AMBIGUOUS", "REGISTRY_CONFIG_UNSUPPORTED", "LINKED_PACKAGE", "PROTECTED_PACKAGE", "ALREADY_INSTALLED",
   "BIN_CONFLICT", "NO_VERSION_CHANGE", "PREVIEW_CHANGED", "PREVIEW_EXPIRED", "PREVIEW_CONSUMED", "REQUEST_MISMATCH",
   "LIMIT_EXCEEDED", "REGISTRY_UNAVAILABLE", "REGISTRY_INVALID_RESPONSE", "REGISTRY_NOT_FOUND", "REGISTRY_RATE_LIMITED",
   "REGISTRY_AUTH_REQUIRED", "INVENTORY_FAILED", "POSTCONDITION_FAILED", "MANAGER_DISABLED",

@@ -41,6 +41,11 @@ export type DisabledReasonKey =
   | "autoPolling"
   | "noMatchingVersions"
   | "shellLockedWhileRunning"
+  | "enterPackageName"
+  | "invalidPackageName"
+  | "packageAlreadyInstalled"
+  | "outdatedUnavailable"
+  | "outdatedChecking"
 
 export function scanStartDisabledReason(
   phase: "idle" | "starting" | "tracking" | "refreshing",

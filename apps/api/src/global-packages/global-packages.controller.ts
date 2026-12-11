@@ -35,6 +35,7 @@ import {
 import { GlobalExecuteDto } from '@/global-packages/dto/global-execute.dto';
 import { GlobalJobIdDto } from '@/global-packages/dto/global-job-id.dto';
 import { GlobalLogQueryDto } from '@/global-packages/dto/global-log-query.dto';
+import { GlobalOutdatedDto } from '@/global-packages/dto/global-outdated.dto';
 import { GlobalPreviewDto } from '@/global-packages/dto/global-preview.dto';
 import type { IGlobalPackagesHttpController } from '@/global-packages/interfaces/global-packages.controller.interface';
 import type { IGlobalPackagesService } from '@/global-packages/interfaces/global-packages.service.interface';
@@ -42,6 +43,7 @@ import type {
   IGlobalJob,
   IGlobalJobStart,
   IGlobalLogPage,
+  IGlobalOutdatedResult,
   IGlobalSnapshot,
 } from '@/global-packages/interfaces/global-packages.types';
 import { GlobalPackagesService } from '@/global-packages/global-packages.service';
@@ -49,6 +51,7 @@ import {
   GlobalJobEntity,
   GlobalJobStartEntity,
   GlobalLogPageEntity,
+  GlobalOutdatedResultEntity,
   GlobalSnapshotEntity,
 } from '@/global-packages/entities/global-packages.entity';
 
@@ -73,6 +76,7 @@ const envelope = (entity: Type, statusCode: number, nullable = false) => ({
   GlobalJobStartEntity,
   GlobalJobEntity,
   GlobalLogPageEntity,
+  GlobalOutdatedResultEntity,
 )
 @ApiBadRequestResponse({
   description: 'VALIDATION_ERROR: invalid input or consent',
@@ -142,6 +146,27 @@ export class GlobalPackagesController implements IGlobalPackagesHttpController {
       data: plainToInstance(
         GlobalJobStartEntity,
         await this.service.versions(input),
+      ),
+    };
+  }
+
+  @Post('outdated')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({
+    summary:
+      'Check public registry outdated versions for installed manageable packages without mutating state',
+  })
+  @ApiOkResponse({ schema: envelope(GlobalOutdatedResultEntity, 200) })
+  async outdated(
+    @Body() input: GlobalOutdatedDto,
+  ): Promise<IApiResponse<IGlobalOutdatedResult>> {
+    return {
+      statusCode: 200,
+      message: 'Global outdated check completed',
+      data: plainToInstance(
+        GlobalOutdatedResultEntity,
+        await this.service.outdated(input),
       ),
     };
   }

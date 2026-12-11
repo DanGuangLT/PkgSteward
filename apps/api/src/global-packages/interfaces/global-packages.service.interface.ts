@@ -4,6 +4,8 @@ import type {
   IGlobalJob,
   IGlobalJobStart,
   IGlobalLogPage,
+  IGlobalOutdatedRequest,
+  IGlobalOutdatedResult,
   IGlobalPreviewRequest,
   IGlobalSnapshot,
   IGlobalVersionsRequest,
@@ -13,6 +15,7 @@ export interface IGlobalPackagesService {
   getSnapshot(): IGlobalSnapshot | null;
   inventory(input: IGlobalActivityRequest): Promise<IGlobalJobStart>;
   versions(input: IGlobalVersionsRequest): Promise<IGlobalJobStart>;
+  outdated(input: IGlobalOutdatedRequest): Promise<IGlobalOutdatedResult>;
   preview(input: IGlobalPreviewRequest): Promise<IGlobalJobStart>;
   execute(input: IGlobalExecuteRequest): Promise<IGlobalJobStart>;
   // HTTP waits for fresh-facts validation while provisional jobs remain pollable.

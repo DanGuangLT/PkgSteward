@@ -41,7 +41,7 @@ export class GlobalPreviewDto
 
   @ApiPropertyOptional({
     maxLength: 128,
-    description: 'Exact version or tag; required only for change',
+    description: 'Exact version or tag; required for change and install',
   })
   @ValidateBy({
     name: 'globalTargetVersion',
@@ -49,7 +49,8 @@ export class GlobalPreviewDto
       validate(value: unknown, args?: ValidationArguments): boolean {
         if (!args) return false;
         const body = args.object as { action?: unknown };
-        if (body.action === 'change') return isGlobalTargetVersion(value);
+        if (body.action === 'change' || body.action === 'install')
+          return isGlobalTargetVersion(value);
         return (
           (body.action === 'remove' || body.action === 'repair') &&
           !Object.hasOwn(body, 'targetVersion')

@@ -1,6 +1,7 @@
 import { AppException } from '@/common/exceptions/app.exception';
 import {
   assertGlobalPackageMutable,
+  assessGlobalInstallWarnings,
   assessGlobalVersionChange,
   getGlobalRisk,
   globalConfirmText,
@@ -386,6 +387,16 @@ describe('version policy', () => {
       'INVALID_PACKAGE_SPEC',
     );
   });
+  it('assesses install prerelease warning while requiring canonical exact version', () => {
+    expect(assessGlobalInstallWarnings('1.2.3')).toEqual([]);
+    expect(assessGlobalInstallWarnings('2.0.0-beta.1')).toEqual([
+      'PRERELEASE_VERSION',
+    ]);
+    expectReason(
+      () => assessGlobalInstallWarnings('latest'),
+      'INVALID_PACKAGE_SPEC',
+    );
+  });
 });
 
 describe('shared machine-wide risk and exact confirmation', () => {
@@ -406,15 +417,26 @@ describe('shared machine-wide risk and exact confirmation', () => {
       expect(globalConfirmText(manager, 'change', '@test/tool', '2.0.0')).toBe(
         `CHANGE GLOBAL ${manager} @test/tool TO 2.0.0`,
       );
+      expect(globalConfirmText(manager, 'install', '@test/tool', '2.0.0')).toBe(
+        `INSTALL GLOBAL ${manager} @test/tool@2.0.0`,
+      );
     },
   );
-  it('requires a resolved exact target for change', () => {
+  it('requires a resolved exact target for change and install', () => {
     expectReason(
       () => globalConfirmText('npm', 'change', 'tool', null),
       'INVALID_PACKAGE_SPEC',
     );
     expectReason(
       () => globalConfirmText('npm', 'change', 'tool', 'latest'),
+      'INVALID_PACKAGE_SPEC',
+    );
+    expectReason(
+      () => globalConfirmText('npm', 'install', 'tool', null),
+      'INVALID_PACKAGE_SPEC',
+    );
+    expectReason(
+      () => globalConfirmText('npm', 'install', 'tool', 'latest'),
       'INVALID_PACKAGE_SPEC',
     );
   });

@@ -23,6 +23,7 @@ const id = "00000000-0000-4000-8000-000000000001"
 const requests = [
   ["", "GET"], ["inventory/", "POST", { requestId: id }],
   ["versions/", "POST", { requestId: id, manager: "pnpm", package: "@test/tool" }],
+  ["outdated/", "POST", { manager: "npm" }],
   ["preview/", "POST", { requestId: id, manager: "pnpm", package: "@test/tool", action: "change", targetVersion: "latest" }],
   ["execute/", "POST", { previewId: id, requestId: id, confirm: true, acknowledgedRisks: ["MACHINE_WIDE"], confirmText: "TEST exact" }],
   ["jobs/latest/", "GET"], ["jobs/[id]/", "GET"], ["jobs/[id]/logs/", "GET"], ["jobs/[id]/cancel/", "POST"],
@@ -38,7 +39,7 @@ test("nine real handlers preserve status/envelope/details/no-store and await Nex
     const route = await loadRoute(path)
     const query = path.includes("logs") ? "?cursor=23" : ""
     const invoke = () => route[method](request(path, method, body, query), params)
-    const statusCode = method === "POST" && !path.endsWith("cancel/") ? 202 : 200
+    const statusCode = method === "POST" && !path.endsWith("cancel/") && !path.endsWith("outdated/") ? 202 : 200
     const envelope = { statusCode, message: "TEST", code: "SUCCESS", data: { jobId: id }, timestamp: "TEST-time" }
     let captured
     t.mock.method(globalThis, "fetch", async (url, init) => { captured = { url, init }; return Response.json(envelope, { status: statusCode }) })

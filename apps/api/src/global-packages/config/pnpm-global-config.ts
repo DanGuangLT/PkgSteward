@@ -1004,7 +1004,7 @@ export function assessPnpmGlobalRegistryPolicy(
   return {
     changeAllowed: !unsupported,
     reason:
-      input.action === 'change' && unsupported
+      (input.action === 'change' || input.action === 'install') && unsupported
         ? 'REGISTRY_CONFIG_UNSUPPORTED'
         : null,
     publicAuthPresent: policy.publicAuthPresent,

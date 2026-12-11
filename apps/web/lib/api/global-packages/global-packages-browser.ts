@@ -3,7 +3,7 @@ import { requestApi } from "../request.ts"
 import { unwrapApiData } from "../response.ts"
 import type {
   GlobalActivityRequest, GlobalExecuteRequest, GlobalJob, GlobalJobStart, GlobalLogPage,
-  GlobalPreviewRequest, GlobalSnapshot, GlobalVersionsRequest,
+  GlobalOutdatedRequest, GlobalOutdatedResult, GlobalPreviewRequest, GlobalSnapshot, GlobalVersionsRequest,
 } from "@/lib/global-packages/global-types"
 
 export async function getBrowserGlobalSnapshot(signal?: AbortSignal): Promise<GlobalSnapshot | null> {
@@ -16,6 +16,11 @@ export async function startBrowserGlobalInventory(input: GlobalActivityRequest, 
 }
 export async function startBrowserGlobalVersions(input: GlobalVersionsRequest, signal?: AbortSignal): Promise<GlobalJobStart> {
   return unwrapApiData(await requestApi<GlobalJobStart>(`/api${globalPackagesPaths.versions}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), signal,
+  }, null))
+}
+export async function checkBrowserGlobalOutdated(input: GlobalOutdatedRequest, signal?: AbortSignal): Promise<GlobalOutdatedResult> {
+  return unwrapApiData(await requestApi<GlobalOutdatedResult>(`/api${globalPackagesPaths.outdated}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), signal,
   }, null))
 }

@@ -303,5 +303,18 @@ describe('buildYarnGlobalCommand', () => {
         ),
       'REGISTRY_CONFIG_UNSUPPORTED',
     );
+    const installCmd = buildYarnGlobalCommand(
+      {
+        location: yarnLocation('1.22.22'),
+        environment: { PATH: YARN_PATHS.binDir },
+        action: 'install',
+        packageName: 'semver',
+        exactVersion: '7.7.2',
+        publicRegistry: true,
+      },
+      yarnLocation('1.22.22').yarn!,
+    );
+    expect(installCmd.args.slice(1, 3)).toEqual(['global', 'add']);
+    expect(installCmd.args.slice(-2)).toEqual(['--', 'semver@7.7.2']);
   });
 });

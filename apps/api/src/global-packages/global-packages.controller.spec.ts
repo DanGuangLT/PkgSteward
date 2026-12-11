@@ -21,6 +21,8 @@ import type {
   IGlobalJob,
   IGlobalJobStart,
   IGlobalLogPage,
+  IGlobalOutdatedRequest,
+  IGlobalOutdatedResult,
   IGlobalPreviewRequest,
   IGlobalVersionsRequest,
 } from '@/global-packages/interfaces/global-packages.types';
@@ -28,6 +30,7 @@ import {
   GlobalJobEntity,
   GlobalJobStartEntity,
   GlobalLogPageEntity,
+  GlobalOutdatedResultEntity,
   GlobalSnapshotEntity,
 } from '@/global-packages/entities/global-packages.entity';
 import {
@@ -74,6 +77,7 @@ const routes = [
   ['getSnapshot', RequestMethod.GET, '/', HttpStatus.OK],
   ['inventory', RequestMethod.POST, 'inventory', HttpStatus.ACCEPTED],
   ['versions', RequestMethod.POST, 'versions', HttpStatus.ACCEPTED],
+  ['outdated', RequestMethod.POST, 'outdated', HttpStatus.OK],
   ['preview', RequestMethod.POST, 'preview', HttpStatus.ACCEPTED],
   ['getLatest', RequestMethod.GET, 'jobs/latest', HttpStatus.OK],
   ['getJob', RequestMethod.GET, 'jobs/:id', HttpStatus.OK],
@@ -108,6 +112,26 @@ describe('GlobalPackagesController HTTP contract', () => {
       ),
       versions: jest.fn<Promise<IGlobalJobStart>, [IGlobalVersionsRequest]>(
         () => Promise.resolve(accepted),
+      ),
+      outdated: jest.fn<
+        Promise<IGlobalOutdatedResult>,
+        [IGlobalOutdatedRequest]
+      >(() =>
+        Promise.resolve({
+          checkedAt: '2026-11-04T00:00:00.000Z',
+          items: [
+            {
+              manager: 'npm',
+              name: 'test-tool',
+              currentVersion: '1.0.0',
+              latestVersion: '2.0.0',
+              behindLatest: true,
+              deprecated: false,
+              warning: null,
+            },
+          ],
+          skippedManagers: [],
+        }),
       ),
       preview: jest.fn<Promise<IGlobalJobStart>, [IGlobalPreviewRequest]>(() =>
         Promise.resolve(accepted),
@@ -178,6 +202,10 @@ describe('GlobalPackagesController HTTP contract', () => {
     expect(cancelled.data).toBeInstanceOf(GlobalJobEntity);
     expect(service.cancel.mock.calls).toEqual([[TEST_JOB_ID]]);
     expect(waitForPreflight.mock.calls).toEqual([[TEST_JOB_ID]]);
+    const outdated = await controller.outdated({ manager: 'npm' });
+    expect(outdated.statusCode).toBe(200);
+    expect(outdated.data).toBeInstanceOf(GlobalOutdatedResultEntity);
+    expect(service.outdated.mock.calls).toEqual([[{ manager: 'npm' }]]);
   });
 
   it('preserves null reads and recursively excludes private service facts', () => {

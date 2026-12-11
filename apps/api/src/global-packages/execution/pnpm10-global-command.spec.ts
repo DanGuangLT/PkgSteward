@@ -191,4 +191,25 @@ describe('pnpm 10 pinned commands', () => {
   ])('shares the global version gate %s', (version, accepted) => {
     expect(isPnpmGlobalVersion(String(version))).toBe(accepted);
   });
+  it('builds pnpm 10 add command for install action', async () => {
+    const installArgs = buildPnpm10GlobalCommand({
+      ...(await setup()).input,
+      action: 'install',
+    }).args;
+    expect(installArgs.slice(4)).toEqual([
+      'add',
+      '--global',
+      '--global-dir',
+      expect.any(String),
+      '--global-bin-dir',
+      P10.home,
+      '--store-dir',
+      P10.store,
+      '--registry',
+      'https://registry.npmjs.org',
+      '--reporter=append-only',
+      '--',
+      'semver@7.7.4',
+    ]);
+  });
 });

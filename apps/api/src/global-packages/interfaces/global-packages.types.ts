@@ -12,7 +12,12 @@ import type {
 export const GLOBAL_MANAGERS = ['npm', 'pnpm', 'yarn'] as const;
 export type GlobalManager = (typeof GLOBAL_MANAGERS)[number];
 export const GLOBAL_DISABLED_MANAGERS: readonly GlobalManager[] = [];
-export const GLOBAL_ACTIONS = ['remove', 'change', 'repair'] as const;
+export const GLOBAL_ACTIONS = [
+  'install',
+  'remove',
+  'change',
+  'repair',
+] as const;
 export type GlobalAction = (typeof GLOBAL_ACTIONS)[number];
 export const GLOBAL_JOB_KINDS = [
   'inventory',
@@ -41,6 +46,7 @@ export const GLOBAL_REASON_CODES = [
   'REGISTRY_NOT_FOUND',
   'REGISTRY_RATE_LIMITED',
   'REGISTRY_AUTH_REQUIRED',
+  'ALREADY_INSTALLED',
   'INVENTORY_FAILED',
   'POSTCONDITION_FAILED',
   'MANAGER_DISABLED',
@@ -207,3 +213,24 @@ export interface IGlobalJob extends IGlobalJobStart {
   npmRepair?: IGlobalNpmRepair | null;
 }
 export type IGlobalLogPage = IRunLogPage;
+export interface IGlobalOutdatedRequest {
+  manager?: GlobalManager;
+}
+export interface IGlobalOutdatedItem {
+  manager: GlobalManager;
+  name: string;
+  currentVersion: string;
+  latestVersion: string | null;
+  behindLatest: boolean;
+  deprecated: boolean;
+  warning: GlobalReasonCode | null;
+}
+export interface IGlobalOutdatedSkippedManager {
+  manager: GlobalManager;
+  reason: GlobalReasonCode;
+}
+export interface IGlobalOutdatedResult {
+  checkedAt: string;
+  items: IGlobalOutdatedItem[];
+  skippedManagers: IGlobalOutdatedSkippedManager[];
+}

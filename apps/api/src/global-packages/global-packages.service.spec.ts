@@ -81,7 +81,7 @@ describe('pnpm 10 shared-project service integration', () => {
     throw new Error('TEST pnpm 10 job did not finish');
   }
   async function setup10(
-    action: 'change' | 'remove' = 'remove',
+    action: 'install' | 'change' | 'remove' = 'remove',
     fixture?: Awaited<ReturnType<typeof pnpm10InventoryFixture>>,
     target = {
       name: action === 'change' ? 'is-number' : 'semver',
@@ -126,7 +126,9 @@ describe('pnpm 10 shared-project service integration', () => {
       manager: 'pnpm' as const,
       action,
       package: target.name,
-      ...(action === 'change' ? { targetVersion: target.version } : {}),
+      ...(action === 'change' || action === 'install'
+        ? { targetVersion: target.version }
+        : {}),
     };
     const ready = async () => {
       const start = await service.preview(request);
@@ -232,6 +234,84 @@ describe('pnpm 10 shared-project service integration', () => {
     expect(config.missingDirectoryPaths).toContain(binDir);
     expect(h.entries.has(binDir.toLowerCase())).toBe(false);
     expect(f.child.launch).not.toHaveBeenCalled();
+  });
+
+  it('completes pnpm 10 shared-project install preview -> execute -> postcondition and refuses protected or existing packages', async () => {
+    const h7 = await pnpm10InventoryFixture(7);
+    const h6 = await pnpm10InventoryFixture(6);
+    const inv6 = await readPnpm10GlobalInventory(h6.location, h6.deps);
+    const semverDep = inv6.pnpm10Inventory!.project.dependencies.find(
+      (d) => d.name === 'semver',
+    )!;
+    const f = await setup10('install', h7, {
+      name: 'semver',
+      version: semverDep.version,
+    });
+    jest.spyOn(GlobalRegistry.prototype, 'getTarget').mockResolvedValue({
+      name: 'semver',
+      version: semverDep.version,
+      requestedVersion: semverDep.version,
+      manifestHash: 'TEST',
+      integrity: 'TEST',
+      bins: [...semverDep.bins],
+      engines: null,
+      deprecated: false,
+    });
+    const preview = await f.ready();
+    expect(preview).toMatchObject({
+      manager: 'pnpm',
+      action: 'install',
+      package: 'semver',
+      currentVersion: null,
+      targetVersion: semverDep.version,
+      confirmText: `INSTALL GLOBAL pnpm semver@${semverDep.version}`,
+    });
+    expect(preview.warningCodes).toContain('PNPM_SHARED_GLOBAL_PROJECT');
+    const execStart = await f.execute(preview);
+    await waitForLaunch10(f, execStart.jobId);
+    expect(f.child.launch.mock.calls[0][0].args).toEqual(
+      expect.arrayContaining([
+        'add',
+        '--global',
+        `semver@${semverDep.version}`,
+      ]),
+    );
+    f.h.entries.clear();
+    for (const [key, entry] of h6.entries) f.h.entries.set(key, entry);
+    f.h.location.pnpm10 = h6.location.pnpm10;
+    f.h.location.configIdentities = [...h6.location.configIdentities];
+    f.child.exit();
+    expect(await finish10(f.service, execStart.jobId)).toMatchObject({
+      status: 'completed',
+      failureCode: null,
+      mutationSpawned: true,
+      terminationVerified: true,
+      auditWritten: true,
+    });
+
+    const dupStart = await f.service.preview({
+      requestId: f.uuid(),
+      manager: 'pnpm',
+      action: 'install',
+      package: 'is-number',
+      targetVersion: '6.0.0',
+    });
+    expect(await finish10(f.service, dupStart.jobId)).toMatchObject({
+      status: 'failed',
+      failureCode: 'ALREADY_INSTALLED',
+    });
+
+    await expectGlobalReason(
+      () =>
+        f.service.preview({
+          requestId: f.uuid(),
+          manager: 'pnpm',
+          action: 'install',
+          package: '@pnpm/exe.win32-x64',
+          targetVersion: '10.0.0',
+        }),
+      'PROTECTED_PACKAGE',
+    );
   });
   describe.each(['before-execute', 'after-intent'] as const)(
     'private-hoist drift %s',
@@ -2888,6 +2968,180 @@ describe.each(TEST_NPM_VERSIONS)('M7 execute/preview (npm %s)', (v) => {
     },
   );
 
+  it('completes npm install preview -> execute -> postcondition and enforces protected, existing, bin, registry, TOCTOU, and postcondition guards', async () => {
+    const f = setup(true);
+    f.inventory.mockImplementation((resolved) =>
+      Promise.resolve(
+        resolved.manager !== 'npm' || f.child.launch.mock.calls.length === 0
+          ? emptyInventory()
+          : {
+              ...testInventory({
+                ...testFacts(true),
+                current: {
+                  ...testFacts(true).current,
+                  version: '2.0.0',
+                  bins: testFacts(true).target!.bins,
+                },
+              }),
+            },
+      ),
+    );
+    const start = await f.service.preview(
+      testRequest({ action: 'install', targetVersion: 'latest' }),
+    );
+    const prevJob = await done(f.service, start.jobId);
+    expect(prevJob.status).toBe('completed');
+    const preview = prevJob.preview!;
+    expect(preview).toMatchObject({
+      action: 'install',
+      package: 'test-tool',
+      currentVersion: null,
+      requestedVersion: 'latest',
+      targetVersion: '2.0.0',
+      confirmText: 'INSTALL GLOBAL npm test-tool@2.0.0',
+    });
+
+    await expect(
+      f.service.execute(
+        f.consent(preview, { confirmText: 'INSTALL GLOBAL npm wrong@2.0.0' }),
+      ),
+    ).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      details: { field: 'confirmText' },
+    });
+
+    const execStart = await f.service.execute(f.consent(preview));
+    await flushJobs();
+    expect(f.child.launch).toHaveBeenCalledTimes(1);
+    expect(f.child.launch.mock.calls[0][0].args).toEqual(
+      expect.arrayContaining(['install', '--global', '--', 'test-tool@2.0.0']),
+    );
+    f.child.exit();
+    expect(await done(f.service, execStart.jobId)).toMatchObject({
+      status: 'completed',
+      failureCode: null,
+      mutationSpawned: true,
+      auditWritten: true,
+    });
+    expect(
+      f.audit.mock.calls.map(([r]) => `${r.operation}:${r.phase}`),
+    ).toEqual([
+      'global-packages.install:intent',
+      'global-packages.install:result',
+    ]);
+
+    for (const pkgName of ['node', 'npm', 'corepack', 'pkgsteward']) {
+      await expectGlobalReason(
+        () =>
+          f.service.preview(
+            testRequest({
+              package: pkgName,
+              action: 'install',
+              targetVersion: '1.0.0',
+            }),
+          ),
+        'PROTECTED_PACKAGE',
+      );
+    }
+
+    const fAlready = setup(true);
+    const alreadyJob = await fAlready.service.preview(
+      testRequest({ action: 'install', targetVersion: 'latest' }),
+    );
+    expect(await done(fAlready.service, alreadyJob.jobId)).toMatchObject({
+      status: 'failed',
+      failureCode: 'ALREADY_INSTALLED',
+    });
+
+    const fBin = setup(true);
+    fBin.inventory.mockImplementation(() =>
+      Promise.resolve({
+        packages: [
+          {
+            name: 'other-tool',
+            version: '1.0.0',
+            bins: [{ name: 'test-tool', target: 'bin/other.js' }],
+            status: 'manageable',
+            reason: null,
+          },
+        ],
+        facts: [],
+        binOwners: [{ name: 'test-tool', owner: 'other-tool' }],
+        ownershipComplete: true,
+      }),
+    );
+    const binJob = await fBin.service.preview(
+      testRequest({ action: 'install', targetVersion: 'latest' }),
+    );
+    expect(await done(fBin.service, binJob.jobId)).toMatchObject({
+      status: 'failed',
+      failureCode: 'BIN_CONFLICT',
+    });
+
+    const fReg = setup(true);
+    fReg.inventory.mockResolvedValue(emptyInventory());
+    fReg.fs.put(fReg.facts.location.userConfig, {
+      text: 'registry=https://registry.example.test/\n',
+    });
+    fReg.facts.location.configIdentities[0] = testConfigIdentity(
+      fReg.facts.location.userConfig,
+      'registry=https://registry.example.test/\n',
+    );
+    const regJob = await fReg.service.preview(
+      testRequest({ action: 'install', targetVersion: 'latest' }),
+    );
+    expect(await done(fReg.service, regJob.jobId)).toMatchObject({
+      status: 'failed',
+      failureCode: 'REGISTRY_CONFIG_UNSUPPORTED',
+    });
+
+    const fDrift = setup(true);
+    let driftInstalled = false;
+    fDrift.inventory.mockImplementation((resolved) =>
+      Promise.resolve(
+        resolved.manager !== 'npm' || !driftInstalled
+          ? emptyInventory()
+          : testInventory(fDrift.facts),
+      ),
+    );
+    const driftPrev = await fDrift.service.preview(
+      testRequest({ action: 'install', targetVersion: 'latest' }),
+    );
+    const driftPrevDone = await done(fDrift.service, driftPrev.jobId);
+    driftInstalled = true;
+    const driftExec = await fDrift.service.execute(
+      fDrift.consent(driftPrevDone.preview!),
+    );
+    expect(await done(fDrift.service, driftExec.jobId)).toMatchObject({
+      status: 'failed',
+      failureCode: 'PREVIEW_CHANGED',
+    });
+    expect(fDrift.child.launch).not.toHaveBeenCalled();
+
+    const fBadPost = setup(true);
+    fBadPost.inventory.mockImplementation((resolved) =>
+      Promise.resolve(
+        resolved.manager !== 'npm' ||
+          fBadPost.child.launch.mock.calls.length === 0
+          ? emptyInventory()
+          : testInventory(testFacts(false)),
+      ),
+    );
+    const badPrev = await fBadPost.service.preview(
+      testRequest({ action: 'install', targetVersion: 'latest' }),
+    );
+    const badPrevDone = await done(fBadPost.service, badPrev.jobId);
+    const badExec = await fBadPost.service.execute(
+      fBadPost.consent(badPrevDone.preview!),
+    );
+    await flushJobs();
+    fBadPost.child.exit();
+    expect(await done(fBadPost.service, badExec.jobId)).toMatchObject({
+      status: 'failed',
+      failureCode: 'POSTCONDITION_FAILED',
+    });
+  });
+
   it('takes gate and reserves one provisional job synchronously before preflight awaits', async () => {
     const f = setup();
     const preview = await f.ready();
@@ -3892,6 +4146,249 @@ describe('pnpm 12 service integration', () => {
       });
     },
   );
+
+  it('completes clean empty pnpm 12 install with storeDir: null, omitting --store-dir, and passes postcondition', async () => {
+    const f = setupPnpm12Service(true);
+    f.location.storeDir = null;
+    f.location.pnpm = { ...f.location.pnpm!, storeDir: null };
+    f.setBefore(emptyPnpmInventory());
+    const updatedFacts = pnpm12PreviewFacts();
+    updatedFacts.current.version = '8.0.0';
+    f.setAfter({
+      ...testInventory(updatedFacts),
+      pnpmInventory: updatedFacts.pnpmInventory,
+    });
+    const prevStart = await f.service.preview(
+      f.request({ action: 'install', targetVersion: 'latest' }),
+    );
+    const prevJob = await finishPnpmJob(f.service, prevStart.jobId);
+    expect(prevJob).toMatchObject({ status: 'completed', failureCode: null });
+    expect(prevJob.preview).toMatchObject({
+      action: 'install',
+      currentVersion: null,
+      targetVersion: '8.0.0',
+      confirmText: 'INSTALL GLOBAL pnpm is-number@8.0.0',
+    });
+
+    const execStart = await f.service.execute(f.consent(prevJob.preview!));
+    await flushJobs();
+    expect(f.child.launch).toHaveBeenCalledTimes(1);
+    const launched = f.child.launch.mock.calls[0][0];
+    expect(launched.file).toBe(PNPM12_EXE);
+    expect(launched.args).not.toContain('--store-dir');
+    expect(launched.args).toEqual(
+      expect.arrayContaining(['add', '--global', 'is-number@8.0.0']),
+    );
+    f.child.exit({ exitCode: 0, termination: 'verified' });
+    expect(await finishPnpmJob(f.service, execStart.jobId)).toMatchObject({
+      status: 'completed',
+      failureCode: null,
+      mutationSpawned: true,
+      terminationVerified: true,
+    });
+  });
+});
+
+describe('global outdated check (non-mutating)', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('returns empty results without probing or touching gate when snapshot is null', async () => {
+    const f = setupNpmService(false, '11.17.0');
+    const result = await f.service.outdated({});
+    expect(result).toEqual({
+      checkedAt: f.runtime.now().toISOString(),
+      items: [],
+      skippedManagers: [],
+    });
+    expect(f.location).not.toHaveBeenCalled();
+    expect(f.versions).not.toHaveBeenCalled();
+    expect(f.tryEnter).not.toHaveBeenCalled();
+    expect(f.audit).not.toHaveBeenCalled();
+  });
+
+  it('checks manageable packages across npm and pnpm without mutation, records skipped managers, and honors manager filter', async () => {
+    const f = setupPnpmService(true);
+    const invStart = await f.service.inventory({ requestId: f.uuid() });
+    await finishPnpmJob(f.service, invStart.jobId);
+    f.versions.mockReset();
+    f.versions.mockImplementation((input) => {
+      if (input.packageName === 'test-tool') {
+        return Promise.resolve({
+          manager: 'npm',
+          package: 'test-tool',
+          versions: ['1.0.0', '2.0.0'],
+          tags: { latest: '2.0.0' },
+          deprecatedVersions: ['1.0.0'],
+        });
+      }
+      return Promise.resolve({
+        manager: 'pnpm',
+        package: 'is-number',
+        versions: ['7.0.0'],
+        tags: { latest: '7.0.0' },
+        deprecatedVersions: [],
+      });
+    });
+
+    const all = await f.service.outdated({});
+    expect(all).toEqual({
+      checkedAt: f.runtime.now().toISOString(),
+      items: [
+        {
+          manager: 'npm',
+          name: 'test-tool',
+          currentVersion: '1.0.0',
+          latestVersion: '2.0.0',
+          behindLatest: true,
+          deprecated: true,
+          warning: null,
+        },
+        {
+          manager: 'pnpm',
+          name: 'is-number',
+          currentVersion: '7.0.0',
+          latestVersion: '7.0.0',
+          behindLatest: false,
+          deprecated: false,
+          warning: null,
+        },
+      ],
+      skippedManagers: [{ manager: 'yarn', reason: 'TOOL_NOT_FOUND' }],
+    });
+    expect(f.tryEnter).not.toHaveBeenCalled();
+    expect(f.audit).not.toHaveBeenCalled();
+    expect(f.child.launch).not.toHaveBeenCalled();
+
+    const pnpmOnly = await f.service.outdated({ manager: 'pnpm' });
+    expect(pnpmOnly.items).toHaveLength(1);
+    expect(pnpmOnly.items[0].manager).toBe('pnpm');
+    expect(pnpmOnly.skippedManagers).toEqual([]);
+  });
+
+  it('refuses custom registry .npmrc with REGISTRY_CONFIG_UNSUPPORTED and zero fetches, and isolates per-package errors', async () => {
+    const f = setupNpmService(false, '11.17.0');
+    const customUserConfig = 'registry=https://registry.example.test/\n';
+    f.fs.put(f.facts.location.userConfig, { text: customUserConfig });
+    const invStart = await f.service.inventory({ requestId: f.uuid() });
+    await done(f.service, invStart.jobId);
+
+    f.versions.mockReset();
+    const blocked = await f.service.outdated({ manager: 'npm' });
+    expect(blocked.items).toEqual([
+      {
+        manager: 'npm',
+        name: 'test-tool',
+        currentVersion: '1.0.0',
+        latestVersion: null,
+        behindLatest: false,
+        deprecated: false,
+        warning: 'REGISTRY_CONFIG_UNSUPPORTED',
+      },
+    ]);
+    expect(f.versions).not.toHaveBeenCalled();
+
+    f.fs.put(f.facts.location.userConfig, { text: '' });
+    f.inventory.mockResolvedValue({
+      packages: [
+        {
+          name: 'missing-pkg',
+          version: '1.0.0',
+          bins: [],
+          status: 'manageable',
+          reason: null,
+        },
+        {
+          name: 'good-pkg',
+          version: '1.0.0',
+          bins: [],
+          status: 'manageable',
+          reason: null,
+        },
+      ],
+      facts: [],
+      binOwners: [],
+      ownershipComplete: true,
+    });
+    const inv2 = await f.service.inventory({ requestId: f.uuid() });
+    await done(f.service, inv2.jobId);
+    f.versions.mockImplementation((input) =>
+      input.packageName === 'missing-pkg'
+        ? Promise.reject(
+            new AppException(409, 'Not found', 'CONFLICT', {
+              reason: 'REGISTRY_NOT_FOUND',
+            }),
+          )
+        : Promise.resolve({
+            manager: 'npm',
+            package: 'good-pkg',
+            versions: ['1.0.0', '1.2.0'],
+            tags: { latest: '1.2.0' },
+            deprecatedVersions: [],
+          }),
+    );
+    const partial = await f.service.outdated({ manager: 'npm' });
+    expect(partial.items).toEqual([
+      {
+        manager: 'npm',
+        name: 'good-pkg',
+        currentVersion: '1.0.0',
+        latestVersion: '1.2.0',
+        behindLatest: true,
+        deprecated: false,
+        warning: null,
+      },
+      {
+        manager: 'npm',
+        name: 'missing-pkg',
+        currentVersion: '1.0.0',
+        latestVersion: null,
+        behindLatest: false,
+        deprecated: false,
+        warning: 'REGISTRY_NOT_FOUND',
+      },
+    ]);
+  });
+
+  it('rejects >100 manageable packages with 409 LIMIT_EXCEEDED and runs safely alongside an active mutation job', async () => {
+    const f = setupNpmService(false, '11.17.0');
+    f.inventory.mockResolvedValue({
+      packages: Array.from({ length: 101 }, (_, idx) => ({
+        name: `pkg-${String(idx).padStart(3, '0')}`,
+        version: '1.0.0',
+        bins: [],
+        status: 'manageable' as const,
+        reason: null,
+      })),
+      facts: [],
+      binOwners: [],
+      ownershipComplete: true,
+    });
+    const invStart = await f.service.inventory({ requestId: f.uuid() });
+    await done(f.service, invStart.jobId);
+    f.location.mockClear();
+    f.versions.mockClear();
+
+    await expectGlobalReason(() => f.service.outdated({}), 'LIMIT_EXCEEDED');
+    expect(f.location).not.toHaveBeenCalled();
+    expect(f.versions).not.toHaveBeenCalled();
+
+    const fBusy = setupNpmService(false, '11.17.0');
+    const invBusy = await fBusy.service.inventory({ requestId: fBusy.uuid() });
+    await done(fBusy.service, invBusy.jobId);
+    const preview = await fBusy.ready();
+    fBusy.tryEnter.mockClear();
+    const execStart = await fBusy.service.execute(fBusy.consent(preview));
+    await flushJobs();
+    expect(fBusy.tryEnter).toHaveBeenCalledTimes(1);
+
+    const duringMutation = await fBusy.service.outdated({ manager: 'npm' });
+    expect(duringMutation.items).toHaveLength(1);
+    expect(fBusy.tryEnter).toHaveBeenCalledTimes(1);
+    expect(fBusy.service.getLatest()?.jobId).toBe(execStart.jobId);
+
+    fBusy.child.exit();
+    await done(fBusy.service, execStart.jobId);
+  });
 });
 
 describe('yarn 1.x shared-project service integration', () => {
@@ -4077,6 +4574,78 @@ describe('yarn 1.x shared-project service integration', () => {
     const service = new GlobalPackagesService(f.runtime);
     return { ...f, service, loc, writeState, makeDirectory };
   }
+
+  it('completes yarn 1.x shared-project install preview -> execute and refuses existing or protected packages', async () => {
+    const f = setupYarnService();
+    f.writeState('7.7.1', '3.0.0', false);
+    const prevStart = await f.service.preview({
+      requestId: f.uuid(),
+      manager: 'yarn',
+      package: 'semver',
+      action: 'install',
+      targetVersion: '7.7.2',
+    });
+    const prevJob = await finishYarnJob(f.service, prevStart.jobId);
+    expect(prevJob).toMatchObject({ status: 'completed', failureCode: null });
+    const preview = prevJob.preview!;
+    expect(preview).toMatchObject({
+      manager: 'yarn',
+      action: 'install',
+      package: 'semver',
+      currentVersion: null,
+      targetVersion: '7.7.2',
+      confirmText: 'INSTALL GLOBAL yarn semver@7.7.2',
+    });
+    expect(preview.sharedPackages).toEqual([
+      { name: '@types/is-odd', version: '3.0.0', linked: false },
+      { name: 'is-odd', version: '3.0.0', linked: false },
+    ]);
+
+    const execStart = await f.service.execute(
+      testConsent({
+        requestId: f.uuid(),
+        previewId: preview.previewId,
+        confirmText: preview.confirmText,
+      }),
+    );
+    await settleJobs();
+    expect(f.child.launch).toHaveBeenCalledTimes(1);
+    expect(f.child.launch.mock.calls[0][0].args).toEqual(
+      expect.arrayContaining(['global', 'add', 'semver@7.7.2']),
+    );
+    f.writeState('7.7.2', '3.0.0', true);
+    f.child.exit();
+    expect(await finishYarnJob(f.service, execStart.jobId)).toMatchObject({
+      status: 'completed',
+      failureCode: null,
+      mutationSpawned: true,
+      auditWritten: true,
+    });
+
+    const dupStart = await f.service.preview({
+      requestId: f.uuid(),
+      manager: 'yarn',
+      package: 'semver',
+      action: 'install',
+      targetVersion: '7.7.2',
+    });
+    expect(await finishYarnJob(f.service, dupStart.jobId)).toMatchObject({
+      status: 'failed',
+      failureCode: 'ALREADY_INSTALLED',
+    });
+
+    await expectGlobalReason(
+      () =>
+        f.service.preview({
+          requestId: f.uuid(),
+          manager: 'yarn',
+          package: 'yarn',
+          action: 'install',
+          targetVersion: '1.22.22',
+        }),
+      'PROTECTED_PACKAGE',
+    );
+  });
 
   async function waitForYarnLaunch(
     f: ReturnType<typeof setupYarnService>,

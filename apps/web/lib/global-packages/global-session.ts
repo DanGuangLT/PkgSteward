@@ -413,7 +413,8 @@ export function createGlobalSession({ api, clock, visibility, onChange, onMutate
     select(selection)
     publish({ ...state, form: clearGlobalPreview(state.form) })
     const input: GlobalPreviewRequest = { requestId: uuid(), manager: selection.manager, package: selection.package,
-      action: selection.action, ...(selection.action === "change" ? { targetVersion: selection.targetVersion } : {}) }
+      action: selection.action,
+      ...(selection.action === "change" || selection.action === "install" ? { targetVersion: selection.targetVersion } : {}) }
     await begin("preview", input, signal => api.preview(input, signal))
   }
   async function execute(): Promise<void> {

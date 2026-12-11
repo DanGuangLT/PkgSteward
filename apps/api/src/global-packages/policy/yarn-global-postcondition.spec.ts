@@ -302,4 +302,59 @@ describe('yarn-global-postcondition', () => {
       }),
     ).not.toThrow();
   });
+
+  it('refuses install if already installed and verifies install postcondition', async () => {
+    const withoutSemver = await seed({
+      includeSemver: false,
+      foreignBin: true,
+    });
+    const withSemver = await seed({
+      semverVersion: '7.7.2',
+      includeSemver: true,
+      foreignBin: true,
+    });
+    await expectGlobalReason(
+      () =>
+        assertYarnGlobalMutable({
+          location: withSemver.loc,
+          inventory: withSemver.inventory,
+          packageName: 'semver',
+          action: 'install',
+        }),
+      'ALREADY_INSTALLED',
+    );
+    expect(() =>
+      assertYarnGlobalMutable({
+        location: withoutSemver.loc,
+        inventory: withoutSemver.inventory,
+        packageName: 'semver',
+        action: 'install',
+      }),
+    ).not.toThrow();
+
+    const beforeFacts: IGlobalPreviewFacts = {
+      location: withoutSemver.loc,
+      current: null,
+      target: {
+        name: 'semver',
+        version: '7.7.2',
+        requestedVersion: '7.7.2',
+        manifestHash: 'TEST',
+        integrity: 'TEST',
+        bins: [{ name: 'semver', target: 'bin/semver.js' }],
+        engines: null,
+        deprecated: false,
+      },
+      binOwners: withoutSemver.inventory.binOwners,
+      registryChangeAllowed: true,
+      yarnInventory: withoutSemver.inventory.yarnInventory,
+    };
+    const retainedBefore = snapshotGlobalPreviewFacts(beforeFacts);
+    expect(
+      verifyYarnGlobalPostcondition(retainedBefore, withSemver.inventory, {
+        action: 'install',
+        package: 'semver',
+      }),
+    ).toBe(true);
+  });
 });

@@ -18,6 +18,7 @@ import type {
 import { parseRunnerPackageSpec } from '@/npm-runner/execution/runner-command';
 
 export const GLOBAL_PROTECTED_PACKAGES = [
+  'node',
   'npm',
   'corepack',
   'pnpm',
@@ -243,6 +244,22 @@ function assertPnpmGlobalPackageMutable(input: IGlobalProtectionInput): void {
     });
   }
 }
+export function isGlobalWriteAction(action: GlobalAction): boolean {
+  return action === 'change' || action === 'install';
+}
+export function isGlobalProtectedPackageName(packageName: string): boolean {
+  return (
+    GLOBAL_PROTECTED_PACKAGES.some((name) => name === packageName) ||
+    packageName.startsWith('@pnpm/exe.')
+  );
+}
+export function assessGlobalInstallWarnings(
+  target: string,
+): GlobalWarningCode[] {
+  const after = exactVersion(target);
+  if (!after) return fail('INVALID_PACKAGE_SPEC', 400);
+  return after.prerelease.length > 0 ? ['PRERELEASE_VERSION'] : [];
+}
 export function assessGlobalVersionChange(
   current: string,
   target: string,
@@ -288,5 +305,7 @@ export function globalConfirmText(
   }
   if (targetVersion === null || !exactVersion(targetVersion))
     return fail('INVALID_PACKAGE_SPEC', 400);
+  if (action === 'install')
+    return `INSTALL GLOBAL ${manager} ${packageName}@${targetVersion}`;
   return `CHANGE GLOBAL ${manager} ${packageName} TO ${targetVersion}`;
 }

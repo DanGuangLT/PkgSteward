@@ -14,7 +14,10 @@ import type {
 } from '@/global-packages/interfaces/global-packages.runtime';
 import type { GlobalReasonCode } from '@/global-packages/interfaces/global-packages.types';
 import type { IYarnGlobalConfig } from '@/global-packages/interfaces/yarn-global.types';
-import { isGlobalPackageName } from '@/global-packages/policy/global-policy';
+import {
+  isGlobalPackageName,
+  isGlobalWriteAction,
+} from '@/global-packages/policy/global-policy';
 import type {
   IRunnerFileIdentity,
   IRunnerFs,
@@ -64,7 +67,7 @@ const YARN_UNSAFE_CHILD_ENV = new Set([
 export interface IYarnMutationInput {
   location: IGlobalResolvedLocation;
   environment: Readonly<NodeJS.ProcessEnv>;
-  action: 'change' | 'remove';
+  action: 'install' | 'change' | 'remove';
   packageName: string;
   exactVersion: string | null;
   publicRegistry: boolean;
@@ -411,13 +414,14 @@ export function buildYarnGlobalCommand(
         (semver.parse(exactVersion)!.build.length
           ? `+${semver.parse(exactVersion)!.build.join('.')}`
           : '');
+  const isWrite = isGlobalWriteAction(action);
   if (
     !isGlobalPackageName(packageName) ||
-    (action === 'change' ? !validExactVersion : exactVersion !== null)
+    (isWrite ? !validExactVersion : exactVersion !== null)
   )
     commandFail('INVALID_PACKAGE_SPEC');
   if (
-    action === 'change' &&
+    isWrite &&
     (!input.publicRegistry ||
       config.policy.changeUnsupported ||
       config.policy.unknownRouting)
@@ -446,7 +450,7 @@ export function buildYarnGlobalCommand(
   const args = [
     tool.entry!,
     'global',
-    action === 'change' ? 'add' : 'remove',
+    isWrite ? 'add' : 'remove',
     '--global-folder',
     config.globalDir,
     '--prefix',
@@ -456,9 +460,9 @@ export function buildYarnGlobalCommand(
     '--mutex',
     `file:${config.mutexFile}`,
     '--non-interactive',
-    ...(action === 'change' ? ['--registry', PUBLIC_REGISTRY] : []),
+    ...(isWrite ? ['--registry', PUBLIC_REGISTRY] : []),
     '--',
-    action === 'change' ? `${packageName}@${exactVersion}` : packageName,
+    isWrite ? `${packageName}@${exactVersion}` : packageName,
   ];
   return {
     file: tool.file,

@@ -300,7 +300,8 @@ describe('global public contract and entity exclusions', () => {
   });
   it('limits managers/actions/kinds and reuses the M6 status values', () => {
     expect(GLOBAL_MANAGERS).toEqual(['npm', 'pnpm', 'yarn']);
-    expect(GLOBAL_ACTIONS).toEqual(['remove', 'change', 'repair']);
+    expect(GLOBAL_ACTIONS).toEqual(['install', 'remove', 'change', 'repair']);
+    expect(GLOBAL_REASON_CODES).toContain('ALREADY_INSTALLED');
     expect(GLOBAL_JOB_KINDS).toEqual([
       'inventory',
       'versions',

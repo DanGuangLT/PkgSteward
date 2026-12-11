@@ -395,6 +395,7 @@ describe('Global packages HTTP PC (real Nest/service/adapters, mocked IO)', () =
     await f.removeAndExit();
     expect(await latest(app)).toMatchObject({
       status: 'completed',
+      failureCode: null,
       mutationSpawned: true,
       terminationVerified: true,
       gateHeld: false,
@@ -663,6 +664,188 @@ describe('Global packages HTTP PC (real Nest/service/adapters, mocked IO)', () =
       .send({ requestId: uuid(++serial) });
     assertError(response, 503, 'SERVICE_UNAVAILABLE');
     expect(f.probe).not.toHaveBeenCalled();
+    expect(f.child.launch).not.toHaveBeenCalled();
+  });
+
+  it('runs HTTP install preview -> confirm -> execute and refuses PROTECTED_PACKAGE / ALREADY_INSTALLED', async () => {
+    let installedNew = false;
+    const prevProbe = f.probe.getMockImplementation()!;
+    f.probe.mockImplementation((file, args, options) => {
+      if (args.includes('list')) {
+        options.signal.throwIfAborted();
+        return Promise.resolve({
+          stdout: Buffer.from(
+            JSON.stringify({
+              dependencies: {
+                'test-tool': { version: '1.0.0' },
+                ...(installedNew ? { 'new-tool': { version: '2.0.0' } } : {}),
+              },
+            }),
+          ),
+          stderr: Buffer.alloc(0),
+          exitCode: 0,
+          terminationVerified: true,
+        });
+      }
+      return prevProbe(file, args, options);
+    });
+    jest.spyOn(GlobalRegistry.prototype, 'getTarget').mockResolvedValue({
+      name: 'new-tool',
+      version: '2.0.0',
+      requestedVersion: 'latest',
+      manifestHash: 'TEST-new-manifest',
+      integrity: `sha512-${Buffer.alloc(64, 2).toString('base64')}`,
+      bins: [{ name: 'new-tool', target: 'bin/new.js' }],
+      engines: null,
+      deprecated: false,
+    });
+    const app = await open();
+
+    const prot = await request(app.getHttpServer())
+      .post(`${base}/preview`)
+      .send({
+        requestId: uuid(++serial),
+        manager: 'npm',
+        package: 'pkgsteward',
+        action: 'install',
+        targetVersion: '1.0.0',
+      })
+      .expect(403);
+    assertError(prot, 403, 'FORBIDDEN', 'PROTECTED_PACKAGE');
+
+    await request(app.getHttpServer())
+      .post(`${base}/preview`)
+      .send({
+        requestId: uuid(++serial),
+        manager: 'npm',
+        package: 'test-tool',
+        action: 'install',
+        targetVersion: '2.0.0',
+      })
+      .expect(202);
+    await flushJobs();
+    expect(await latest(app)).toMatchObject({
+      status: 'failed',
+      failureCode: 'ALREADY_INSTALLED',
+    });
+
+    const startRes = await request(app.getHttpServer())
+      .post(`${base}/preview`)
+      .send({
+        requestId: uuid(++serial),
+        manager: 'npm',
+        package: 'new-tool',
+        action: 'install',
+        targetVersion: 'latest',
+      })
+      .expect(202);
+    await flushJobs();
+    const prevJob = await latest(app);
+    expect(prevJob).toMatchObject({
+      status: 'completed',
+      preview: {
+        previewId: (startRes.body as IApiResponse<IGlobalJobStart>).data
+          ?.previewId,
+        action: 'install',
+        package: 'new-tool',
+        currentVersion: null,
+        targetVersion: '2.0.0',
+        confirmText: 'INSTALL GLOBAL npm new-tool@2.0.0',
+      },
+    });
+    const preview = prevJob!.preview!;
+
+    await request(app.getHttpServer())
+      .post(`${base}/execute`)
+      .send(consent(preview))
+      .expect(202);
+    await flushJobs();
+    expect(f.child.launch).toHaveBeenCalledTimes(1);
+    expect(f.child.launch.mock.calls[0][0].args).toEqual(
+      expect.arrayContaining(['install', '--global', '--', 'new-tool@2.0.0']),
+    );
+    const newPkgDir = `${TEST_PATHS.prefix}\\node_modules\\new-tool`;
+    f.fs.put(newPkgDir, { directory: true });
+    f.fs.put(`${newPkgDir}\\bin`, { directory: true });
+    f.fs.put(`${newPkgDir}\\package.json`, {
+      text: JSON.stringify({
+        name: 'new-tool',
+        version: '2.0.0',
+        bin: { 'new-tool': 'bin/new.js' },
+      }),
+    });
+    f.fs.put(`${newPkgDir}\\bin\\new.js`, { text: '// new-tool' });
+    installedNew = true;
+    f.child.exit();
+    await flushJobs();
+    expect(await latest(app)).toMatchObject({
+      status: 'completed',
+      failureCode: null,
+      mutationSpawned: true,
+      terminationVerified: true,
+      auditWritten: true,
+    });
+  });
+
+  it('serves POST /global-packages/outdated without mutating state or job slot', async () => {
+    const app = await open();
+    const emptyRes = await request(app.getHttpServer())
+      .post(`${base}/outdated`)
+      .send({})
+      .expect(200);
+    expect(emptyRes.headers['cache-control']).toBe('no-store');
+    expect(emptyRes.body).toMatchObject({
+      statusCode: 200,
+      data: {
+        items: [],
+        skippedManagers: [],
+      },
+    });
+
+    const invalidMgr = await request(app.getHttpServer())
+      .post(`${base}/outdated`)
+      .send({ manager: 'bun' })
+      .expect(400);
+    assertError(invalidMgr, 400, 'VALIDATION_ERROR');
+
+    await request(app.getHttpServer())
+      .post(`${base}/inventory`)
+      .send({ requestId: uuid(++serial) })
+      .expect(202);
+    await flushJobs();
+    const jobBefore = await latest(app);
+
+    jest.spyOn(GlobalRegistry.prototype, 'getVersions').mockResolvedValue({
+      manager: 'npm',
+      package: 'test-tool',
+      versions: ['1.0.0', '2.0.0'],
+      tags: { latest: '2.0.0' },
+      deprecatedVersions: [],
+    });
+
+    const checked = await request(app.getHttpServer())
+      .post(`${base}/outdated`)
+      .send({ manager: 'npm' })
+      .expect(200);
+    expect(checked.headers['cache-control']).toBe('no-store');
+    expect(checked.body).toMatchObject({
+      statusCode: 200,
+      data: {
+        items: [
+          {
+            manager: 'npm',
+            name: 'test-tool',
+            currentVersion: '1.0.0',
+            latestVersion: '2.0.0',
+            behindLatest: true,
+            deprecated: false,
+            warning: null,
+          },
+        ],
+        skippedManagers: [],
+      },
+    });
+    expect(await latest(app)).toEqual(jobBefore);
     expect(f.child.launch).not.toHaveBeenCalled();
   });
 

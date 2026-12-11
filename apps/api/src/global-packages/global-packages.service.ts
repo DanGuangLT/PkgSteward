@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { OnModuleDestroy } from '@nestjs/common';
+import * as semver from 'semver';
 import { GLOBAL_PACKAGES_RUNTIME } from '@/global-packages/interfaces/global-packages.runtime';
 import type { IGlobalServiceRuntime } from '@/global-packages/interfaces/global-packages.runtime';
 import type { IGlobalPackagesService } from '@/global-packages/interfaces/global-packages.service.interface';
@@ -13,6 +14,11 @@ import type {
   IGlobalJobStart,
   IGlobalLogPage,
   IGlobalNpmVersion,
+  IGlobalOutdatedItem,
+  IGlobalOutdatedRequest,
+  IGlobalOutdatedResult,
+  IGlobalOutdatedSkippedManager,
+  IGlobalPackage,
   IGlobalPreviewRequest,
   IGlobalSnapshot,
   IGlobalVersionsRequest,
@@ -76,7 +82,11 @@ import {
   GLOBAL_CONFIG_FILE_LIMIT,
   GLOBAL_CONFIG_TOTAL_LIMIT,
 } from '@/global-packages/config/global-config';
-import { assertGlobalPackageMutable } from '@/global-packages/policy/global-policy';
+import {
+  assertGlobalPackageMutable,
+  isGlobalProtectedPackageName,
+  isGlobalWriteAction,
+} from '@/global-packages/policy/global-policy';
 import { buildGlobalCommand } from '@/global-packages/execution/global-command';
 import {
   readRunnerFile,
@@ -85,7 +95,6 @@ import {
 } from '@/npm-runner/toolchain/runner-tool';
 import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
 import type { IAuditRecord } from '@/core/audit-log/interfaces/audit-log.types';
 
 interface IActiveGlobal {
@@ -175,6 +184,26 @@ const canonical = (value: unknown): string => {
   return JSON.stringify(normalize(value));
 };
 
+const OUTDATED_PACKAGE_LIMIT = 100;
+const OUTDATED_TIMEOUT_MS = 30_000;
+const OUTDATED_CONCURRENCY = 4;
+
+type RegistryBaseInput = Omit<IGlobalRegistryInput, 'packageName' | 'action'>;
+
+function pickLatestVersion(versions: {
+  versions: readonly string[];
+  tags: Readonly<Record<string, string>>;
+}): string | null {
+  if (Object.hasOwn(versions.tags, 'latest')) return versions.tags.latest;
+  const stable = versions.versions
+    .filter((entry) => {
+      const parsed = semver.parse(entry);
+      return parsed !== null && parsed.prerelease.length === 0;
+    })
+    .sort(semver.rcompare);
+  return stable[0] ?? null;
+}
+
 @Injectable()
 export class GlobalPackagesService
   implements IGlobalPackagesService, OnModuleDestroy
@@ -206,6 +235,218 @@ export class GlobalPackagesService
 
   versions(input: IGlobalVersionsRequest): Promise<IGlobalJobStart> {
     return this.admit('versions', input);
+  }
+
+  async outdated(
+    input: IGlobalOutdatedRequest,
+  ): Promise<IGlobalOutdatedResult> {
+    this.assertOpen();
+    this.assertWindows();
+    const snap = this.snapshot;
+    if (!snap) {
+      return {
+        checkedAt: this.runtime.now().toISOString(),
+        items: [],
+        skippedManagers: [],
+      };
+    }
+    const candidates = input.manager
+      ? snap.managers.filter((entry) => entry.manager === input.manager)
+      : snap.managers;
+    const skippedManagers: IGlobalOutdatedSkippedManager[] = [];
+    const managerPackages: {
+      manager: GlobalManager;
+      packages: IGlobalPackage[];
+    }[] = [];
+    for (const entry of candidates) {
+      if (
+        !entry.available ||
+        GLOBAL_DISABLED_MANAGERS.includes(entry.manager)
+      ) {
+        skippedManagers.push({
+          manager: entry.manager,
+          reason:
+            entry.reason ??
+            (GLOBAL_DISABLED_MANAGERS.includes(entry.manager)
+              ? 'MANAGER_DISABLED'
+              : 'INVENTORY_FAILED'),
+        });
+        continue;
+      }
+      const manageable = entry.packages.filter(
+        (pkg) => pkg.status === 'manageable',
+      );
+      if (manageable.length > 0) {
+        managerPackages.push({
+          manager: entry.manager,
+          packages: manageable,
+        });
+      }
+    }
+    const totalPackages = managerPackages.reduce(
+      (sum, entry) => sum + entry.packages.length,
+      0,
+    );
+    if (totalPackages > OUTDATED_PACKAGE_LIMIT) throw fail('LIMIT_EXCEEDED');
+    if (totalPackages === 0) {
+      skippedManagers.sort((a, b) => a.manager.localeCompare(b.manager));
+      return {
+        checkedAt: this.runtime.now().toISOString(),
+        items: [],
+        skippedManagers,
+      };
+    }
+
+    const timeoutController = new AbortController();
+    const timer = this.runtime.setTimer(
+      () => timeoutController.abort(new Error('Global outdated timed out')),
+      OUTDATED_TIMEOUT_MS,
+    );
+    const items: IGlobalOutdatedItem[] = [];
+    try {
+      const tasks: {
+        manager: GlobalManager;
+        location: IGlobalResolvedLocation;
+        baseInput: RegistryBaseInput;
+        pkg: IGlobalPackage;
+      }[] = [];
+      for (const group of managerPackages) {
+        if (timeoutController.signal.aborted) {
+          skippedManagers.push({
+            manager: group.manager,
+            reason: 'REGISTRY_UNAVAILABLE',
+          });
+          continue;
+        }
+        try {
+          const location = await discoverGlobalLocation(group.manager, {
+            fs: this.runtime.fs,
+            environment: this.runtime.environment,
+            execPath: this.runtime.execPath,
+            paths: this.runtime.paths,
+            scannedProjectPaths: this.runtime.scannedProjectPaths(),
+            signal: timeoutController.signal,
+            spawn: (file, args, options) =>
+              this.runtime.probe(file, args, options),
+            makeDirectory: (path) => this.runtime.makeDirectory(path),
+          });
+          const baseInput = await this.readManagerRegistryInputBase(
+            location,
+            timeoutController.signal,
+          );
+          for (const pkg of group.packages) {
+            tasks.push({
+              manager: group.manager,
+              location,
+              baseInput,
+              pkg,
+            });
+          }
+        } catch (error) {
+          skippedManagers.push({
+            manager: group.manager,
+            reason: timeoutController.signal.aborted
+              ? 'REGISTRY_UNAVAILABLE'
+              : error instanceof AppException
+                ? reasonOf(error)
+                : 'INVENTORY_FAILED',
+          });
+        }
+      }
+
+      let nextIndex = 0;
+      const runWorker = async () => {
+        while (true) {
+          const currentIndex = nextIndex++;
+          if (currentIndex >= tasks.length) return;
+          const task = tasks[currentIndex];
+          const policyInput: IGlobalRegistryInput = {
+            ...task.baseInput,
+            packageName: task.pkg.name,
+            action: 'change',
+          };
+          const decision = this.registryDecision(task.location, policyInput);
+          if (!decision.changeAllowed) {
+            items.push({
+              manager: task.manager,
+              name: task.pkg.name,
+              currentVersion: task.pkg.version,
+              latestVersion: null,
+              behindLatest: false,
+              deprecated: false,
+              warning: decision.reason ?? 'REGISTRY_CONFIG_UNSUPPORTED',
+            });
+            continue;
+          }
+          if (timeoutController.signal.aborted) {
+            items.push({
+              manager: task.manager,
+              name: task.pkg.name,
+              currentVersion: task.pkg.version,
+              latestVersion: null,
+              behindLatest: false,
+              deprecated: false,
+              warning: 'REGISTRY_UNAVAILABLE',
+            });
+            continue;
+          }
+          try {
+            const versions = await this.registry.getVersions(
+              { ...policyInput, manager: task.manager },
+              timeoutController.signal,
+            );
+            const latestVersion = pickLatestVersion(versions);
+            const behindLatest = Boolean(
+              latestVersion &&
+              semver.valid(task.pkg.version) &&
+              semver.valid(latestVersion) &&
+              semver.gt(latestVersion, task.pkg.version),
+            );
+            const deprecated = versions.deprecatedVersions.includes(
+              task.pkg.version,
+            );
+            items.push({
+              manager: task.manager,
+              name: task.pkg.name,
+              currentVersion: task.pkg.version,
+              latestVersion,
+              behindLatest,
+              deprecated,
+              warning: null,
+            });
+          } catch (error) {
+            items.push({
+              manager: task.manager,
+              name: task.pkg.name,
+              currentVersion: task.pkg.version,
+              latestVersion: null,
+              behindLatest: false,
+              deprecated: false,
+              warning: timeoutController.signal.aborted
+                ? 'REGISTRY_UNAVAILABLE'
+                : error instanceof AppException
+                  ? reasonOf(error)
+                  : 'REGISTRY_UNAVAILABLE',
+            });
+          }
+        }
+      };
+      const workerCount = Math.min(OUTDATED_CONCURRENCY, tasks.length);
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    } finally {
+      this.runtime.clearTimer(timer);
+    }
+
+    items.sort(
+      (a, b) =>
+        a.manager.localeCompare(b.manager) || a.name.localeCompare(b.name),
+    );
+    skippedManagers.sort((a, b) => a.manager.localeCompare(b.manager));
+    return {
+      checkedAt: this.runtime.now().toISOString(),
+      items,
+      skippedManagers,
+    };
   }
 
   preview(input: IGlobalPreviewRequest): Promise<IGlobalJobStart> {
@@ -532,9 +773,11 @@ export class GlobalPackagesService
     if (
       kind === 'preview' &&
       'manager' in request &&
-      request.manager === 'pnpm' &&
       'package' in request &&
-      request.package === 'npm'
+      ((request.manager === 'pnpm' && request.package === 'npm') ||
+        ('action' in request &&
+          request.action === 'install' &&
+          isGlobalProtectedPackageName(request.package)))
     )
       throw fail('PROTECTED_PACKAGE', 403);
     const fingerprint = canonical({ kind, ...request });
@@ -653,8 +896,20 @@ export class GlobalPackagesService
     request: IGlobalPreviewRequest,
     signal: AbortSignal,
   ): Promise<IGlobalRegistryInput> {
+    const base = await this.readManagerRegistryInputBase(location, signal);
+    return {
+      ...base,
+      packageName: request.package,
+      action: request.action,
+    };
+  }
+
+  private async readManagerRegistryInputBase(
+    location: IGlobalResolvedLocation,
+    signal: AbortSignal,
+  ): Promise<RegistryBaseInput> {
     if (location.manager === 'pnpm' || location.manager === 'yarn')
-      return await this.staticRegistryInput(location, request, signal);
+      return await this.staticRegistryInputBase(location, signal);
     const configs: string[] = [];
     const identities: IGlobalResolvedLocation['configIdentities'] = [];
     const budget = { remaining: GLOBAL_CONFIG_TOTAL_LIMIT };
@@ -689,8 +944,6 @@ export class GlobalPackagesService
     }
     assertGlobalConfigUnchanged(location.configIdentities, identities);
     return {
-      packageName: request.package,
-      action: request.action,
       configs,
       environment: this.runtime.environment,
       provenanceKnown: true,
@@ -706,11 +959,10 @@ export class GlobalPackagesService
       : assessGlobalRegistryPolicy(input);
   }
 
-  private async staticRegistryInput(
+  private async staticRegistryInputBase(
     location: IGlobalResolvedLocation,
-    request: IGlobalPreviewRequest,
     signal: AbortSignal,
-  ): Promise<IGlobalRegistryInput> {
+  ): Promise<RegistryBaseInput> {
     const config =
       location.manager === 'yarn'
         ? location.yarn
@@ -751,8 +1003,6 @@ export class GlobalPackagesService
     assertGlobalConfigUnchanged(config.configIdentities, identities);
     assertGlobalConfigUnchanged(location.configIdentities, identities);
     return {
-      packageName: request.package,
-      action: request.action,
       configs: [],
       // Discovery has already unioned every original file/environment source.
       environment: {},
@@ -765,7 +1015,7 @@ export class GlobalPackagesService
     request: IGlobalPreviewRequest,
     location: IGlobalResolvedLocation,
     inventory: IGlobalInventoryResult,
-    current: IGlobalPackageFacts,
+    current: IGlobalPackageFacts | null,
   ): void {
     if (location.manager === 'yarn') {
       assertYarnGlobalMutable({
@@ -787,14 +1037,29 @@ export class GlobalPackagesService
       location.storeDir = inventory.pnpm10Inventory!.project.storeDir;
       return;
     }
-    const group = current.pnpmGroup;
-    if (!group || !location.pnpm || !inventory.pnpmInventory)
+    if (!location.pnpm || !inventory.pnpmInventory)
       throw fail('INVENTORY_FAILED');
     if (
       !inventory.ownershipComplete ||
       !inventory.pnpmInventory.ownershipComplete
     )
       throw fail('BIN_CONFLICT');
+    if (request.action === 'install') {
+      if (inventory.packages.some((r) => r.name === request.package))
+        throw fail('ALREADY_INSTALLED');
+      if (inventory.packages.some((r) => r.status === 'invalid'))
+        throw fail('INVENTORY_FAILED');
+      if (inventory.pnpmInventory.unreferencedDirectories.length)
+        throw fail('INVENTORY_FAILED');
+      const groupStore = inventory.pnpmInventory.groups[0]?.storeDir ?? null;
+      if (location.storeDir === null && groupStore) {
+        location.storeDir = groupStore;
+        location.pnpm = { ...location.pnpm, storeDir: groupStore };
+      }
+      return;
+    }
+    const group = current?.pnpmGroup;
+    if (!group) throw fail('INVENTORY_FAILED');
     if (
       inventory.packages.filter((row) => row.name === request.package)
         .length !== 1 ||
@@ -1081,6 +1346,11 @@ export class GlobalPackagesService
       }
     }
     assertGlobalLocationsDistinct(locations);
+    if (
+      request.action === 'install' &&
+      isGlobalProtectedPackageName(request.package)
+    )
+      throw fail('PROTECTED_PACKAGE', 403);
     if (npmSelf(request))
       return await this.readNpmFacts(
         request,
@@ -1099,28 +1369,30 @@ export class GlobalPackagesService
     let row = inventory.packages.find(
       (entry) => entry.name === request.package,
     );
-    let current = inventory.facts.find(
-      (entry) => entry.name === request.package,
-    );
-    if (!row || !current) throw fail(row?.reason ?? 'INVENTORY_FAILED');
-    if (row.status !== 'manageable')
-      throw fail(row.reason ?? 'PROTECTED_PACKAGE', 403);
-    this.assertInventoryMutable(request, location, inventory, current);
+    let current: IGlobalPackageFacts | null =
+      inventory.facts.find((entry) => entry.name === request.package) ?? null;
+    if (request.action === 'install') {
+      if (row || current)
+        throw fail(finalCheck ? 'PREVIEW_CHANGED' : 'ALREADY_INSTALLED');
+      this.assertInventoryMutable(request, location, inventory, null);
+    } else {
+      if (!row || !current) throw fail(row?.reason ?? 'INVENTORY_FAILED');
+      if (row.status !== 'manageable')
+        throw fail(row.reason ?? 'PROTECTED_PACKAGE', 403);
+      this.assertInventoryMutable(request, location, inventory, current);
+    }
     const policy = await this.registryInput(location, request, activity.signal);
     activity.checkpoint();
-    if (
-      request.action === 'change' &&
-      !this.registryDecision(location, policy).changeAllowed
-    )
+    const isWrite = isGlobalWriteAction(request.action);
+    if (isWrite && !this.registryDecision(location, policy).changeAllowed)
       throw fail('REGISTRY_CONFIG_UNSUPPORTED');
-    const target =
-      request.action === 'change'
-        ? await this.registry.getTarget(
-            { ...policy, manager: request.manager },
-            request.targetVersion!,
-            activity.signal,
-          )
-        : null;
+    const target = isWrite
+      ? await this.registry.getTarget(
+          { ...policy, manager: request.manager },
+          request.targetVersion!,
+          activity.signal,
+        )
+      : null;
     activity.checkpoint();
     if (finalCheck) {
       await this.registryInput(location, request, activity.signal);
@@ -1133,22 +1405,30 @@ export class GlobalPackagesService
       });
       activity.checkpoint();
       row = inventory.packages.find((entry) => entry.name === request.package);
-      current = inventory.facts.find((entry) => entry.name === request.package);
-      if (!row || !current || row.status !== 'manageable')
-        throw fail('PREVIEW_CHANGED');
-      this.assertInventoryMutable(request, location, inventory, current);
+      current =
+        inventory.facts.find((entry) => entry.name === request.package) ?? null;
+      if (request.action === 'install') {
+        if (row || current) throw fail('PREVIEW_CHANGED');
+        this.assertInventoryMutable(request, location, inventory, null);
+      } else {
+        if (!row || !current || row.status !== 'manageable')
+          throw fail('PREVIEW_CHANGED');
+        this.assertInventoryMutable(request, location, inventory, current);
+      }
     }
     assertGlobalPackageMutable({
       packageName: request.package,
-      packageRoot: current.packageRoot,
+      packageRoot: current
+        ? current.packageRoot
+        : win32.join(location.globalRoot, ...request.package.split('/')),
       linked: false,
-      currentBins: current.bins,
+      currentBins: current?.bins ?? [],
       targetBins: target?.bins ?? [],
       binOwners: inventory.binOwners,
       ownershipComplete: inventory.ownershipComplete,
       protectedPaths: location.protectedPaths,
-      pnpmGroup: current.pnpmGroup,
-      groupPackages: current.pnpmGroup
+      pnpmGroup: current?.pnpmGroup,
+      groupPackages: current?.pnpmGroup
         ? inventory.facts.filter(
             (entry) =>
               entry.pnpmGroup?.installDir.toLowerCase() ===
@@ -1181,6 +1461,7 @@ export class GlobalPackagesService
       if (
         [
           'PROTECTED_PACKAGE',
+          'ALREADY_INSTALLED',
           'BIN_CONFLICT',
           'LINKED_PACKAGE',
           'REGISTRY_CONFIG_UNSUPPORTED',
@@ -1494,6 +1775,21 @@ export class GlobalPackagesService
             );
             const bins = (value: readonly { name: string; target: string }[]) =>
               [...value].sort((a, b) => a.name.localeCompare(b.name));
+            const sameBins = (
+              left: readonly { name: string; target: string }[],
+              right: readonly { name: string; target: string }[],
+            ): boolean => {
+              const a = bins(left);
+              const b = bins(right);
+              return (
+                a.length === b.length &&
+                a.every(
+                  (item, index) =>
+                    item.name === b[index]?.name &&
+                    item.target === b[index]?.target,
+                )
+              );
+            };
             active.postcondition =
               request.action === 'remove'
                 ? !row && !facts
@@ -1509,14 +1805,8 @@ export class GlobalPackagesService
                   row.status === 'manageable' &&
                   row.version === active.facts?.target?.version &&
                   facts.version === active.facts?.target?.version &&
-                  isDeepStrictEqual(
-                    bins(row.bins),
-                    bins(active.facts?.target?.bins ?? []),
-                  ) &&
-                  isDeepStrictEqual(
-                    bins(facts.bins),
-                    bins(active.facts?.target?.bins ?? []),
-                  );
+                  sameBins(row.bins, active.facts?.target?.bins ?? []) &&
+                  sameBins(facts.bins, active.facts?.target?.bins ?? []);
             active.refreshed = true;
           }
         }

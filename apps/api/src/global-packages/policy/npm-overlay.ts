@@ -347,6 +347,7 @@ export function assertNpmOverlayMutable(
   facts: INpmSelfFacts,
 ): INpmOverlayClassification {
   const classification = classifyNpmOverlay(facts);
+  if (action === 'install') refuse('PROTECTED_PACKAGE');
   if (
     classification.state === 'unsupported' ||
     classification.state === 'linked'

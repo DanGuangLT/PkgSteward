@@ -9,6 +9,7 @@ import { GlobalPreviewDto } from '@/global-packages/dto/global-preview.dto';
 import { GlobalExecuteDto } from '@/global-packages/dto/global-execute.dto';
 import { GlobalJobIdDto } from '@/global-packages/dto/global-job-id.dto';
 import { GlobalLogQueryDto } from '@/global-packages/dto/global-log-query.dto';
+import { GlobalOutdatedDto } from '@/global-packages/dto/global-outdated.dto';
 
 const requestId = '00000000-0000-4000-8000-000000000001';
 const previewId = '00000000-0000-4000-8000-000000000002';
@@ -30,6 +31,15 @@ const errors = <T extends object>(type: ClassConstructor<T>, body: object) =>
   );
 
 describe('global activity DTO contracts', () => {
+  it('accepts optional global manager for outdated checks and rejects unknown keys or managers', () => {
+    expect(errors(GlobalOutdatedDto, {})).toEqual([]);
+    for (const manager of ['npm', 'pnpm', 'yarn']) {
+      expect(errors(GlobalOutdatedDto, { manager })).toEqual([]);
+    }
+    expect(errors(GlobalOutdatedDto, { manager: 'bun' })).not.toEqual([]);
+    expect(errors(GlobalOutdatedDto, { extra: 1 })).not.toEqual([]);
+  });
+
   it('accepts only a UUID v4 requestId for inventory', () => {
     expect(errors(GlobalActivityDto, { requestId })).toEqual([]);
     expect(
@@ -171,12 +181,35 @@ describe('global preview DTO discriminants', () => {
       [],
     );
   });
-  it.each([null, 1, 'install', 'update', 'REMOVE'])(
-    'rejects action %p',
-    (action) => {
-      expect(errors(GlobalPreviewDto, { ...base, action })).not.toEqual([]);
-    },
-  );
+  it('accepts install with exact version or dist-tag and rejects missing/invalid install target', () => {
+    expect(
+      errors(GlobalPreviewDto, {
+        ...base,
+        action: 'install',
+        targetVersion: '1.2.3',
+      }),
+    ).toEqual([]);
+    expect(
+      errors(GlobalPreviewDto, {
+        ...base,
+        action: 'install',
+        targetVersion: 'latest',
+      }),
+    ).toEqual([]);
+    expect(
+      errors(GlobalPreviewDto, { ...base, action: 'install' }),
+    ).not.toEqual([]);
+    expect(
+      errors(GlobalPreviewDto, {
+        ...base,
+        action: 'install',
+        targetVersion: '^1.2.3',
+      }),
+    ).not.toEqual([]);
+  });
+  it.each([null, 1, 'update', 'REMOVE'])('rejects action %p', (action) => {
+    expect(errors(GlobalPreviewDto, { ...base, action })).not.toEqual([]);
+  });
   it.each([
     { confirm: true },
     { acknowledgedRisks: [] },

@@ -237,4 +237,35 @@ describe('pnpm 10 semantic postcondition', () => {
       }),
     ).toBe(false);
   });
+  it('verifies install adds only target package while keeping existing neighbours unchanged', async () => {
+    const { before, next } = await setup(7, 6);
+    const installedDep = next.pnpm10Inventory!.project.dependencies.find(
+      (d) => d.name === 'semver',
+    )!;
+    const installBefore = {
+      ...before,
+      current: null,
+      target: {
+        ...before.target,
+        name: 'semver',
+        version: installedDep.version,
+        bins: [...installedDep.bins],
+      },
+    };
+    expect(
+      verifyPnpm10GlobalPostcondition(installBefore, next, {
+        action: 'install',
+        package: 'semver',
+      }),
+    ).toBe(true);
+    next.pnpm10Inventory!.binSlots = next.pnpm10Inventory!.binSlots.filter(
+      (s) => s.owner !== 'semver',
+    );
+    expect(
+      verifyPnpm10GlobalPostcondition(installBefore, next, {
+        action: 'install',
+        package: 'semver',
+      }),
+    ).toBe(false);
+  });
 });

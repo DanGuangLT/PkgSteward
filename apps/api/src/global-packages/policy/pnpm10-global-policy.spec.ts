@@ -66,5 +66,17 @@ describe('pnpm 10 shared project policy', () => {
     expect(() =>
       assertPnpm10GlobalMutable({ ...input, action: 'remove' }),
     ).not.toThrow();
+    input.location.pnpm10.policy.scopedRegistries = [];
+    await expectGlobalReason(
+      () => assertPnpm10GlobalMutable({ ...input, action: 'install' }),
+      'ALREADY_INSTALLED',
+    );
+    expect(() =>
+      assertPnpm10GlobalMutable({
+        ...input,
+        packageName: 'brand-new-tool',
+        action: 'install',
+      }),
+    ).not.toThrow();
   });
 });

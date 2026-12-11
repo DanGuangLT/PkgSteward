@@ -1348,7 +1348,11 @@
       "viewOnly": "Chỉ xem, không tự sửa đổi",
       "activeVersion": "Phiên bản công cụ",
       "available": "Khả dụng",
-      "unavailableBadge": "Không khả dụng"
+      "unavailableBadge": "Không khả dụng",
+      "filterAllHint": "Bấm để hiện tất cả gói ({count})",
+      "filterManageableHint": "Bấm để lọc các gói có thể quản lý ({count})",
+      "filterGuardedHint": "Bấm để lọc các gói được bảo vệ, liên kết hoặc lỗi ({count})",
+      "filterActive": "Đang lọc"
     },
     "inventory": "Gói đã cài đặt",
     "statusLabel": "Trạng thái",
@@ -1375,6 +1379,8 @@
     "none": "Không có",
     "unknown": "Chưa xác định",
     "removed": "Gỡ bỏ",
+    "notInstalled": "Chưa cài đặt",
+    "install": "Cài đặt",
     "remove": "Gỡ gói",
     "change": "Đổi phiên bản",
     "removePackage": "Xem trước việc gỡ {name}",
@@ -1406,10 +1412,33 @@
     "previewAgainHint": "Bản xem trước cũ đã bị xóa. Kiểm tra nguyên nhân, làm mới trạng thái nếu cần, rồi tạo bản xem trước mới từ dòng gói. Ứng dụng không tự thực thi.",
     "cancel": "Hủy",
     "packageStatus": {
-      "manageable": "Thao tác không khả dụng",
+      "actionsUnavailable": "Thao tác không khả dụng",
       "protected": "Gói được bảo vệ",
       "linked": "Gói liên kết",
       "invalid": "Không xác minh được dữ liệu gói"
+    },
+    "installCard": {
+      "title": "Cài gói global mới",
+      "description": "Chọn trình quản lý gói khả dụng, nhập tên gói từ npm registry công khai, tải phiên bản và xem trước đầy đủ rủi ro trước khi xác nhận.",
+      "packageLabel": "Tên gói npm",
+      "packagePlaceholder": "ví dụ: typescript hoặc @scope/tool",
+      "versionLabel": "Hoặc nhập phiên bản chính xác hay thẻ registry",
+      "versionPlaceholder": "ví dụ: latest hoặc 5.8.3",
+      "versionHint": "Tải danh sách phiên bản để chọn hoặc nhập phiên bản chính xác / thẻ. Thao tác cài đặt đi qua bước Xem trước và Xác nhận an toàn.",
+      "previewAction": "Xem trước cài đặt…",
+      "alreadyInstalledHint": "Gói {name} đã được cài ở phiên bản {version}. Hãy dùng Đổi phiên bản trong danh sách để nâng hoặc hạ phiên bản."
+    },
+    "outdated": {
+      "checkAction": "Kiểm tra bản mới",
+      "checking": "Đang kiểm tra bản mới…",
+      "checkedSummary": "Đã kiểm tra {total} gói lúc {time}: {count} gói có bản mới hơn.",
+      "checkSkipped": "Đã bỏ qua kiểm tra bản mới cho {manager}:",
+      "behindBadge": "Có bản {latest}",
+      "upToDateBadge": "Mới nhất",
+      "deprecatedBadge": "Ngừng hỗ trợ (deprecated)",
+      "warningBadge": "Không kiểm tra được",
+      "quickUpdate": "Cập nhật lên {version}",
+      "quickUpdateLabel": "Xem trước cập nhật {name} lên {version}"
     },
     "dialog": {
       "title": "Xác nhận thay đổi gói global",
@@ -1429,6 +1458,7 @@
       "expiresAt": "Bản xem trước hết hạn lúc {time}",
       "sending": "Đang gửi…",
       "confirmRemove": "Gỡ gói global",
+      "confirmInstall": "Cài gói global",
       "confirmChange": "Đổi phiên bản global",
       "confirmRestore": "Quay về npm đi kèm Node",
       "confirmRepair": "Sửa npm",
@@ -1517,6 +1547,7 @@
       "REGISTRY_CONFIG_UNSUPPORTED": "Cấu hình registry không được hỗ trợ cho thao tác này.",
       "LINKED_PACKAGE": "Gói là liên kết hoặc nằm ngoài cấu trúc đã xác minh. Chỉ được xem.",
       "PROTECTED_PACKAGE": "Gói hoặc lệnh của gói thuộc công cụ được bảo vệ. Thao tác global bị vô hiệu hóa.",
+      "ALREADY_INSTALLED": "Gói này đã được cài đặt trên trình quản lý gói đã chọn. Hãy dùng Đổi phiên bản ngay trên dòng gói để nâng hoặc hạ phiên bản.",
       "BIN_CONFLICT": "Lệnh xung đột với công cụ được bảo vệ, gói khác hoặc chủ sở hữu chưa rõ.",
       "NO_VERSION_CHANGE": "Đích phân giải thành đúng phiên bản đang cài.",
       "PREVIEW_CHANGED": "Thông tin đã xác minh thay đổi. Xem lại bản xem trước mới trước khi xác nhận.",
@@ -1779,7 +1810,12 @@
     "shellLockedWhileRunning": "Đang có lệnh chạy nên tạm khoá đổi terminal. Chờ lệnh kết thúc rồi chọn lại.",
     "maxBatchPackages": "Mỗi lượt chỉ hỗ trợ cập nhật tối đa 50 package cùng lúc.",
     "scriptIneligible": "Tên script này chứa ký tự chưa được runner hỗ trợ chạy trực tiếp.",
-    "upgradePeerOnly": "Chỉ khai báo trong peerDependencies nên không tự nâng lên @latest."
+    "upgradePeerOnly": "Chỉ khai báo trong peerDependencies nên không tự nâng lên @latest.",
+    "enterPackageName": "Nhập tên gói trước khi tải phiên bản hoặc cài đặt.",
+    "invalidPackageName": "Tên gói không đúng quy chuẩn npm hoặc chứa ký tự không hợp lệ.",
+    "packageAlreadyInstalled": "Gói đã được cài đặt trên trình quản lý gói này; dùng Đổi phiên bản trong danh sách.",
+    "outdatedUnavailable": "Làm mới và chọn một trình quản lý gói khả dụng trước khi kiểm tra bản mới.",
+    "outdatedChecking": "Đang truy vấn thông tin phiên bản mới nhất từ registry công khai…"
   },
   "settings": {
     "title": "Cài đặt",
