@@ -787,6 +787,68 @@ describe('Global packages HTTP PC (real Nest/service/adapters, mocked IO)', () =
     });
   });
 
+  it('serves POST /global-packages/outdated without mutating state or job slot', async () => {
+    const app = await open();
+    const emptyRes = await request(app.getHttpServer())
+      .post(`${base}/outdated`)
+      .send({})
+      .expect(200);
+    expect(emptyRes.headers['cache-control']).toBe('no-store');
+    expect(emptyRes.body).toMatchObject({
+      statusCode: 200,
+      data: {
+        items: [],
+        skippedManagers: [],
+      },
+    });
+
+    const invalidMgr = await request(app.getHttpServer())
+      .post(`${base}/outdated`)
+      .send({ manager: 'bun' })
+      .expect(400);
+    assertError(invalidMgr, 400, 'VALIDATION_ERROR');
+
+    await request(app.getHttpServer())
+      .post(`${base}/inventory`)
+      .send({ requestId: uuid(++serial) })
+      .expect(202);
+    await flushJobs();
+    const jobBefore = await latest(app);
+
+    jest.spyOn(GlobalRegistry.prototype, 'getVersions').mockResolvedValue({
+      manager: 'npm',
+      package: 'test-tool',
+      versions: ['1.0.0', '2.0.0'],
+      tags: { latest: '2.0.0' },
+      deprecatedVersions: [],
+    });
+
+    const checked = await request(app.getHttpServer())
+      .post(`${base}/outdated`)
+      .send({ manager: 'npm' })
+      .expect(200);
+    expect(checked.headers['cache-control']).toBe('no-store');
+    expect(checked.body).toMatchObject({
+      statusCode: 200,
+      data: {
+        items: [
+          {
+            manager: 'npm',
+            name: 'test-tool',
+            currentVersion: '1.0.0',
+            latestVersion: '2.0.0',
+            behindLatest: true,
+            deprecated: false,
+            warning: null,
+          },
+        ],
+        skippedManagers: [],
+      },
+    });
+    expect(await latest(app)).toEqual(jobBefore);
+    expect(f.child.launch).not.toHaveBeenCalled();
+  });
+
   it('runs Yarn Classic HTTP workflow with sharedPackages, preview -> consent -> execute and neighbor postcondition', async () => {
     const globalDotBin = `${Y.root}\\.bin`;
     const semverTarget = `${Y.root}\\semver\\bin\\semver.js`;

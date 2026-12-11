@@ -10,11 +10,16 @@ import {
   GLOBAL_WARNING_CODES,
 } from '@/global-packages/interfaces/global-packages.types';
 import type {
+  GlobalManager,
+  GlobalReasonCode,
   IGlobalBin,
   IGlobalBinDiff,
   IGlobalJob,
   IGlobalJobStart,
   IGlobalManagerInventory,
+  IGlobalOutdatedItem,
+  IGlobalOutdatedResult,
+  IGlobalOutdatedSkippedManager,
   IGlobalPackage,
   IGlobalPreview,
   IGlobalSnapshot,
@@ -300,5 +305,41 @@ export class GlobalJobEntity
   @ApiProperty({ type: GlobalVersionsEntity, nullable: true })
   @Type(() => GlobalVersionsEntity)
   versions!: GlobalVersionsEntity | null;
+}
+@Exclude()
+export class GlobalOutdatedItemEntity implements IGlobalOutdatedItem {
+  @Expose()
+  @ApiProperty({ enum: [...GLOBAL_MANAGERS] })
+  manager!: GlobalManager;
+  @Expose() @ApiProperty() name!: string;
+  @Expose() @ApiProperty() currentVersion!: string;
+  @Expose() @ApiProperty({ type: String, nullable: true }) latestVersion!:
+    string | null;
+  @Expose() @ApiProperty() behindLatest!: boolean;
+  @Expose() @ApiProperty() deprecated!: boolean;
+  @Expose()
+  @ApiProperty({ type: String, enum: [...GLOBAL_REASON_CODES], nullable: true })
+  warning!: GlobalReasonCode | null;
+}
+@Exclude()
+export class GlobalOutdatedSkippedManagerEntity implements IGlobalOutdatedSkippedManager {
+  @Expose()
+  @ApiProperty({ enum: [...GLOBAL_MANAGERS] })
+  manager!: GlobalManager;
+  @Expose()
+  @ApiProperty({ enum: [...GLOBAL_REASON_CODES] })
+  reason!: GlobalReasonCode;
+}
+@Exclude()
+export class GlobalOutdatedResultEntity implements IGlobalOutdatedResult {
+  @Expose() @ApiProperty({ format: 'date-time' }) checkedAt!: string;
+  @Expose()
+  @ApiProperty({ type: [GlobalOutdatedItemEntity] })
+  @Type(() => GlobalOutdatedItemEntity)
+  items!: GlobalOutdatedItemEntity[];
+  @Expose()
+  @ApiProperty({ type: [GlobalOutdatedSkippedManagerEntity] })
+  @Type(() => GlobalOutdatedSkippedManagerEntity)
+  skippedManagers!: GlobalOutdatedSkippedManagerEntity[];
 }
 export { RunLogPageEntity as GlobalLogPageEntity } from '@/npm-runner/entities/npm-runner.entity';

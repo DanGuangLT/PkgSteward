@@ -4189,6 +4189,208 @@ describe('pnpm 12 service integration', () => {
   });
 });
 
+describe('global outdated check (non-mutating)', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('returns empty results without probing or touching gate when snapshot is null', async () => {
+    const f = setupNpmService(false, '11.17.0');
+    const result = await f.service.outdated({});
+    expect(result).toEqual({
+      checkedAt: f.runtime.now().toISOString(),
+      items: [],
+      skippedManagers: [],
+    });
+    expect(f.location).not.toHaveBeenCalled();
+    expect(f.versions).not.toHaveBeenCalled();
+    expect(f.tryEnter).not.toHaveBeenCalled();
+    expect(f.audit).not.toHaveBeenCalled();
+  });
+
+  it('checks manageable packages across npm and pnpm without mutation, records skipped managers, and honors manager filter', async () => {
+    const f = setupPnpmService(true);
+    const invStart = await f.service.inventory({ requestId: f.uuid() });
+    await finishPnpmJob(f.service, invStart.jobId);
+    f.versions.mockReset();
+    f.versions.mockImplementation((input) => {
+      if (input.packageName === 'test-tool') {
+        return Promise.resolve({
+          manager: 'npm',
+          package: 'test-tool',
+          versions: ['1.0.0', '2.0.0'],
+          tags: { latest: '2.0.0' },
+          deprecatedVersions: ['1.0.0'],
+        });
+      }
+      return Promise.resolve({
+        manager: 'pnpm',
+        package: 'is-number',
+        versions: ['7.0.0'],
+        tags: { latest: '7.0.0' },
+        deprecatedVersions: [],
+      });
+    });
+
+    const all = await f.service.outdated({});
+    expect(all).toEqual({
+      checkedAt: f.runtime.now().toISOString(),
+      items: [
+        {
+          manager: 'npm',
+          name: 'test-tool',
+          currentVersion: '1.0.0',
+          latestVersion: '2.0.0',
+          behindLatest: true,
+          deprecated: true,
+          warning: null,
+        },
+        {
+          manager: 'pnpm',
+          name: 'is-number',
+          currentVersion: '7.0.0',
+          latestVersion: '7.0.0',
+          behindLatest: false,
+          deprecated: false,
+          warning: null,
+        },
+      ],
+      skippedManagers: [{ manager: 'yarn', reason: 'TOOL_NOT_FOUND' }],
+    });
+    expect(f.tryEnter).not.toHaveBeenCalled();
+    expect(f.audit).not.toHaveBeenCalled();
+    expect(f.child.launch).not.toHaveBeenCalled();
+
+    const pnpmOnly = await f.service.outdated({ manager: 'pnpm' });
+    expect(pnpmOnly.items).toHaveLength(1);
+    expect(pnpmOnly.items[0].manager).toBe('pnpm');
+    expect(pnpmOnly.skippedManagers).toEqual([]);
+  });
+
+  it('refuses custom registry .npmrc with REGISTRY_CONFIG_UNSUPPORTED and zero fetches, and isolates per-package errors', async () => {
+    const f = setupNpmService(false, '11.17.0');
+    const customUserConfig = 'registry=https://registry.example.test/\n';
+    f.fs.put(f.facts.location.userConfig, { text: customUserConfig });
+    const invStart = await f.service.inventory({ requestId: f.uuid() });
+    await done(f.service, invStart.jobId);
+
+    f.versions.mockReset();
+    const blocked = await f.service.outdated({ manager: 'npm' });
+    expect(blocked.items).toEqual([
+      {
+        manager: 'npm',
+        name: 'test-tool',
+        currentVersion: '1.0.0',
+        latestVersion: null,
+        behindLatest: false,
+        deprecated: false,
+        warning: 'REGISTRY_CONFIG_UNSUPPORTED',
+      },
+    ]);
+    expect(f.versions).not.toHaveBeenCalled();
+
+    f.fs.put(f.facts.location.userConfig, { text: '' });
+    f.inventory.mockResolvedValue({
+      packages: [
+        {
+          name: 'missing-pkg',
+          version: '1.0.0',
+          bins: [],
+          status: 'manageable',
+          reason: null,
+        },
+        {
+          name: 'good-pkg',
+          version: '1.0.0',
+          bins: [],
+          status: 'manageable',
+          reason: null,
+        },
+      ],
+      facts: [],
+      binOwners: [],
+      ownershipComplete: true,
+    });
+    const inv2 = await f.service.inventory({ requestId: f.uuid() });
+    await done(f.service, inv2.jobId);
+    f.versions.mockImplementation((input) =>
+      input.packageName === 'missing-pkg'
+        ? Promise.reject(
+            new AppException(409, 'Not found', 'CONFLICT', {
+              reason: 'REGISTRY_NOT_FOUND',
+            }),
+          )
+        : Promise.resolve({
+            manager: 'npm',
+            package: 'good-pkg',
+            versions: ['1.0.0', '1.2.0'],
+            tags: { latest: '1.2.0' },
+            deprecatedVersions: [],
+          }),
+    );
+    const partial = await f.service.outdated({ manager: 'npm' });
+    expect(partial.items).toEqual([
+      {
+        manager: 'npm',
+        name: 'good-pkg',
+        currentVersion: '1.0.0',
+        latestVersion: '1.2.0',
+        behindLatest: true,
+        deprecated: false,
+        warning: null,
+      },
+      {
+        manager: 'npm',
+        name: 'missing-pkg',
+        currentVersion: '1.0.0',
+        latestVersion: null,
+        behindLatest: false,
+        deprecated: false,
+        warning: 'REGISTRY_NOT_FOUND',
+      },
+    ]);
+  });
+
+  it('rejects >100 manageable packages with 409 LIMIT_EXCEEDED and runs safely alongside an active mutation job', async () => {
+    const f = setupNpmService(false, '11.17.0');
+    f.inventory.mockResolvedValue({
+      packages: Array.from({ length: 101 }, (_, idx) => ({
+        name: `pkg-${String(idx).padStart(3, '0')}`,
+        version: '1.0.0',
+        bins: [],
+        status: 'manageable' as const,
+        reason: null,
+      })),
+      facts: [],
+      binOwners: [],
+      ownershipComplete: true,
+    });
+    const invStart = await f.service.inventory({ requestId: f.uuid() });
+    await done(f.service, invStart.jobId);
+    f.location.mockClear();
+    f.versions.mockClear();
+
+    await expectGlobalReason(() => f.service.outdated({}), 'LIMIT_EXCEEDED');
+    expect(f.location).not.toHaveBeenCalled();
+    expect(f.versions).not.toHaveBeenCalled();
+
+    const fBusy = setupNpmService(false, '11.17.0');
+    const invBusy = await fBusy.service.inventory({ requestId: fBusy.uuid() });
+    await done(fBusy.service, invBusy.jobId);
+    const preview = await fBusy.ready();
+    fBusy.tryEnter.mockClear();
+    const execStart = await fBusy.service.execute(fBusy.consent(preview));
+    await flushJobs();
+    expect(fBusy.tryEnter).toHaveBeenCalledTimes(1);
+
+    const duringMutation = await fBusy.service.outdated({ manager: 'npm' });
+    expect(duringMutation.items).toHaveLength(1);
+    expect(fBusy.tryEnter).toHaveBeenCalledTimes(1);
+    expect(fBusy.service.getLatest()?.jobId).toBe(execStart.jobId);
+
+    fBusy.child.exit();
+    await done(fBusy.service, execStart.jobId);
+  });
+});
+
 describe('yarn 1.x shared-project service integration', () => {
   afterEach(() => jest.restoreAllMocks());
 

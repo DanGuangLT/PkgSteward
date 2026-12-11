@@ -213,3 +213,24 @@ export interface IGlobalJob extends IGlobalJobStart {
   npmRepair?: IGlobalNpmRepair | null;
 }
 export type IGlobalLogPage = IRunLogPage;
+export interface IGlobalOutdatedRequest {
+  manager?: GlobalManager;
+}
+export interface IGlobalOutdatedItem {
+  manager: GlobalManager;
+  name: string;
+  currentVersion: string;
+  latestVersion: string | null;
+  behindLatest: boolean;
+  deprecated: boolean;
+  warning: GlobalReasonCode | null;
+}
+export interface IGlobalOutdatedSkippedManager {
+  manager: GlobalManager;
+  reason: GlobalReasonCode;
+}
+export interface IGlobalOutdatedResult {
+  checkedAt: string;
+  items: IGlobalOutdatedItem[];
+  skippedManagers: IGlobalOutdatedSkippedManager[];
+}

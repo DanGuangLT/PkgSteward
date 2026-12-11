@@ -2,6 +2,7 @@ import type {
   GlobalActivityDto,
   GlobalVersionsDto,
 } from '@/global-packages/dto/global-activity.dto';
+import type { GlobalOutdatedDto } from '@/global-packages/dto/global-outdated.dto';
 import type { GlobalPreviewDto } from '@/global-packages/dto/global-preview.dto';
 import type { GlobalExecuteDto } from '@/global-packages/dto/global-execute.dto';
 import type { GlobalJobIdDto } from '@/global-packages/dto/global-job-id.dto';
@@ -11,6 +12,7 @@ import type {
   IGlobalJob,
   IGlobalJobStart,
   IGlobalLogPage,
+  IGlobalOutdatedResult,
   IGlobalSnapshot,
 } from '@/global-packages/interfaces/global-packages.types';
 
@@ -19,6 +21,7 @@ export interface IGlobalPackagesController {
   getSnapshot(): IGlobalSnapshot | null;
   inventory(input: GlobalActivityDto): Promise<IGlobalJobStart>;
   versions(input: GlobalVersionsDto): Promise<IGlobalJobStart>;
+  outdated(input: GlobalOutdatedDto): Promise<IGlobalOutdatedResult>;
   preview(input: GlobalPreviewDto): Promise<IGlobalJobStart>;
   execute(input: GlobalExecuteDto): Promise<IGlobalJobStart>;
   getLatest(): IGlobalJob | null;
@@ -32,6 +35,9 @@ export interface IGlobalPackagesHttpController {
   getSnapshot(): IApiResponse<IGlobalSnapshot | null>;
   inventory(input: GlobalActivityDto): Promise<IApiResponse<IGlobalJobStart>>;
   versions(input: GlobalVersionsDto): Promise<IApiResponse<IGlobalJobStart>>;
+  outdated(
+    input: GlobalOutdatedDto,
+  ): Promise<IApiResponse<IGlobalOutdatedResult>>;
   preview(input: GlobalPreviewDto): Promise<IApiResponse<IGlobalJobStart>>;
   execute(input: GlobalExecuteDto): Promise<IApiResponse<IGlobalJobStart>>;
   getLatest(): IApiResponse<IGlobalJob | null>;

@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { OnModuleDestroy } from '@nestjs/common';
+import * as semver from 'semver';
 import { GLOBAL_PACKAGES_RUNTIME } from '@/global-packages/interfaces/global-packages.runtime';
 import type { IGlobalServiceRuntime } from '@/global-packages/interfaces/global-packages.runtime';
 import type { IGlobalPackagesService } from '@/global-packages/interfaces/global-packages.service.interface';
@@ -13,6 +14,11 @@ import type {
   IGlobalJobStart,
   IGlobalLogPage,
   IGlobalNpmVersion,
+  IGlobalOutdatedItem,
+  IGlobalOutdatedRequest,
+  IGlobalOutdatedResult,
+  IGlobalOutdatedSkippedManager,
+  IGlobalPackage,
   IGlobalPreviewRequest,
   IGlobalSnapshot,
   IGlobalVersionsRequest,
@@ -178,6 +184,26 @@ const canonical = (value: unknown): string => {
   return JSON.stringify(normalize(value));
 };
 
+const OUTDATED_PACKAGE_LIMIT = 100;
+const OUTDATED_TIMEOUT_MS = 30_000;
+const OUTDATED_CONCURRENCY = 4;
+
+type RegistryBaseInput = Omit<IGlobalRegistryInput, 'packageName' | 'action'>;
+
+function pickLatestVersion(versions: {
+  versions: readonly string[];
+  tags: Readonly<Record<string, string>>;
+}): string | null {
+  if (Object.hasOwn(versions.tags, 'latest')) return versions.tags.latest;
+  const stable = versions.versions
+    .filter((entry) => {
+      const parsed = semver.parse(entry);
+      return parsed !== null && parsed.prerelease.length === 0;
+    })
+    .sort(semver.rcompare);
+  return stable[0] ?? null;
+}
+
 @Injectable()
 export class GlobalPackagesService
   implements IGlobalPackagesService, OnModuleDestroy
@@ -209,6 +235,218 @@ export class GlobalPackagesService
 
   versions(input: IGlobalVersionsRequest): Promise<IGlobalJobStart> {
     return this.admit('versions', input);
+  }
+
+  async outdated(
+    input: IGlobalOutdatedRequest,
+  ): Promise<IGlobalOutdatedResult> {
+    this.assertOpen();
+    this.assertWindows();
+    const snap = this.snapshot;
+    if (!snap) {
+      return {
+        checkedAt: this.runtime.now().toISOString(),
+        items: [],
+        skippedManagers: [],
+      };
+    }
+    const candidates = input.manager
+      ? snap.managers.filter((entry) => entry.manager === input.manager)
+      : snap.managers;
+    const skippedManagers: IGlobalOutdatedSkippedManager[] = [];
+    const managerPackages: {
+      manager: GlobalManager;
+      packages: IGlobalPackage[];
+    }[] = [];
+    for (const entry of candidates) {
+      if (
+        !entry.available ||
+        GLOBAL_DISABLED_MANAGERS.includes(entry.manager)
+      ) {
+        skippedManagers.push({
+          manager: entry.manager,
+          reason:
+            entry.reason ??
+            (GLOBAL_DISABLED_MANAGERS.includes(entry.manager)
+              ? 'MANAGER_DISABLED'
+              : 'INVENTORY_FAILED'),
+        });
+        continue;
+      }
+      const manageable = entry.packages.filter(
+        (pkg) => pkg.status === 'manageable',
+      );
+      if (manageable.length > 0) {
+        managerPackages.push({
+          manager: entry.manager,
+          packages: manageable,
+        });
+      }
+    }
+    const totalPackages = managerPackages.reduce(
+      (sum, entry) => sum + entry.packages.length,
+      0,
+    );
+    if (totalPackages > OUTDATED_PACKAGE_LIMIT) throw fail('LIMIT_EXCEEDED');
+    if (totalPackages === 0) {
+      skippedManagers.sort((a, b) => a.manager.localeCompare(b.manager));
+      return {
+        checkedAt: this.runtime.now().toISOString(),
+        items: [],
+        skippedManagers,
+      };
+    }
+
+    const timeoutController = new AbortController();
+    const timer = this.runtime.setTimer(
+      () => timeoutController.abort(new Error('Global outdated timed out')),
+      OUTDATED_TIMEOUT_MS,
+    );
+    const items: IGlobalOutdatedItem[] = [];
+    try {
+      const tasks: {
+        manager: GlobalManager;
+        location: IGlobalResolvedLocation;
+        baseInput: RegistryBaseInput;
+        pkg: IGlobalPackage;
+      }[] = [];
+      for (const group of managerPackages) {
+        if (timeoutController.signal.aborted) {
+          skippedManagers.push({
+            manager: group.manager,
+            reason: 'REGISTRY_UNAVAILABLE',
+          });
+          continue;
+        }
+        try {
+          const location = await discoverGlobalLocation(group.manager, {
+            fs: this.runtime.fs,
+            environment: this.runtime.environment,
+            execPath: this.runtime.execPath,
+            paths: this.runtime.paths,
+            scannedProjectPaths: this.runtime.scannedProjectPaths(),
+            signal: timeoutController.signal,
+            spawn: (file, args, options) =>
+              this.runtime.probe(file, args, options),
+            makeDirectory: (path) => this.runtime.makeDirectory(path),
+          });
+          const baseInput = await this.readManagerRegistryInputBase(
+            location,
+            timeoutController.signal,
+          );
+          for (const pkg of group.packages) {
+            tasks.push({
+              manager: group.manager,
+              location,
+              baseInput,
+              pkg,
+            });
+          }
+        } catch (error) {
+          skippedManagers.push({
+            manager: group.manager,
+            reason: timeoutController.signal.aborted
+              ? 'REGISTRY_UNAVAILABLE'
+              : error instanceof AppException
+                ? reasonOf(error)
+                : 'INVENTORY_FAILED',
+          });
+        }
+      }
+
+      let nextIndex = 0;
+      const runWorker = async () => {
+        while (true) {
+          const currentIndex = nextIndex++;
+          if (currentIndex >= tasks.length) return;
+          const task = tasks[currentIndex];
+          const policyInput: IGlobalRegistryInput = {
+            ...task.baseInput,
+            packageName: task.pkg.name,
+            action: 'change',
+          };
+          const decision = this.registryDecision(task.location, policyInput);
+          if (!decision.changeAllowed) {
+            items.push({
+              manager: task.manager,
+              name: task.pkg.name,
+              currentVersion: task.pkg.version,
+              latestVersion: null,
+              behindLatest: false,
+              deprecated: false,
+              warning: decision.reason ?? 'REGISTRY_CONFIG_UNSUPPORTED',
+            });
+            continue;
+          }
+          if (timeoutController.signal.aborted) {
+            items.push({
+              manager: task.manager,
+              name: task.pkg.name,
+              currentVersion: task.pkg.version,
+              latestVersion: null,
+              behindLatest: false,
+              deprecated: false,
+              warning: 'REGISTRY_UNAVAILABLE',
+            });
+            continue;
+          }
+          try {
+            const versions = await this.registry.getVersions(
+              { ...policyInput, manager: task.manager },
+              timeoutController.signal,
+            );
+            const latestVersion = pickLatestVersion(versions);
+            const behindLatest = Boolean(
+              latestVersion &&
+              semver.valid(task.pkg.version) &&
+              semver.valid(latestVersion) &&
+              semver.gt(latestVersion, task.pkg.version),
+            );
+            const deprecated = versions.deprecatedVersions.includes(
+              task.pkg.version,
+            );
+            items.push({
+              manager: task.manager,
+              name: task.pkg.name,
+              currentVersion: task.pkg.version,
+              latestVersion,
+              behindLatest,
+              deprecated,
+              warning: null,
+            });
+          } catch (error) {
+            items.push({
+              manager: task.manager,
+              name: task.pkg.name,
+              currentVersion: task.pkg.version,
+              latestVersion: null,
+              behindLatest: false,
+              deprecated: false,
+              warning: timeoutController.signal.aborted
+                ? 'REGISTRY_UNAVAILABLE'
+                : error instanceof AppException
+                  ? reasonOf(error)
+                  : 'REGISTRY_UNAVAILABLE',
+            });
+          }
+        }
+      };
+      const workerCount = Math.min(OUTDATED_CONCURRENCY, tasks.length);
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    } finally {
+      this.runtime.clearTimer(timer);
+    }
+
+    items.sort(
+      (a, b) =>
+        a.manager.localeCompare(b.manager) || a.name.localeCompare(b.name),
+    );
+    skippedManagers.sort((a, b) => a.manager.localeCompare(b.manager));
+    return {
+      checkedAt: this.runtime.now().toISOString(),
+      items,
+      skippedManagers,
+    };
   }
 
   preview(input: IGlobalPreviewRequest): Promise<IGlobalJobStart> {
@@ -658,8 +896,20 @@ export class GlobalPackagesService
     request: IGlobalPreviewRequest,
     signal: AbortSignal,
   ): Promise<IGlobalRegistryInput> {
+    const base = await this.readManagerRegistryInputBase(location, signal);
+    return {
+      ...base,
+      packageName: request.package,
+      action: request.action,
+    };
+  }
+
+  private async readManagerRegistryInputBase(
+    location: IGlobalResolvedLocation,
+    signal: AbortSignal,
+  ): Promise<RegistryBaseInput> {
     if (location.manager === 'pnpm' || location.manager === 'yarn')
-      return await this.staticRegistryInput(location, request, signal);
+      return await this.staticRegistryInputBase(location, signal);
     const configs: string[] = [];
     const identities: IGlobalResolvedLocation['configIdentities'] = [];
     const budget = { remaining: GLOBAL_CONFIG_TOTAL_LIMIT };
@@ -694,8 +944,6 @@ export class GlobalPackagesService
     }
     assertGlobalConfigUnchanged(location.configIdentities, identities);
     return {
-      packageName: request.package,
-      action: request.action,
       configs,
       environment: this.runtime.environment,
       provenanceKnown: true,
@@ -711,11 +959,10 @@ export class GlobalPackagesService
       : assessGlobalRegistryPolicy(input);
   }
 
-  private async staticRegistryInput(
+  private async staticRegistryInputBase(
     location: IGlobalResolvedLocation,
-    request: IGlobalPreviewRequest,
     signal: AbortSignal,
-  ): Promise<IGlobalRegistryInput> {
+  ): Promise<RegistryBaseInput> {
     const config =
       location.manager === 'yarn'
         ? location.yarn
@@ -756,8 +1003,6 @@ export class GlobalPackagesService
     assertGlobalConfigUnchanged(config.configIdentities, identities);
     assertGlobalConfigUnchanged(location.configIdentities, identities);
     return {
-      packageName: request.package,
-      action: request.action,
       configs: [],
       // Discovery has already unioned every original file/environment source.
       environment: {},
