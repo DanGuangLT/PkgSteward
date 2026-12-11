@@ -86,14 +86,14 @@ export function GlobalPackageActions({ manager, pkg, latestVersion = null, contr
       {options ? <div className="min-w-0 space-y-2">
         <Label htmlFor={`${id}-versions`}>{t("availableVersions")}</Label>
         <Select
-          value={chosenOption || undefined}
+          value={chosenOption}
           disabled={blocked}
           onValueChange={value => controller.select({ ...change, targetVersion: value })}
         >
           <SelectTrigger id={`${id}-versions`} className="min-h-10 w-full min-w-0 bg-background font-mono text-body-sm">
             <SelectValue placeholder={t("chooseVersion")} />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent position="popper" className="max-w-(--radix-select-trigger-width)">
             {tagEntries.length ? (
               <SelectGroup>
                 <SelectLabel>{t("tags")}</SelectLabel>

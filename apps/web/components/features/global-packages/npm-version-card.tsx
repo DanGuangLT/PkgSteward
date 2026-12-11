@@ -180,7 +180,7 @@ export function NpmVersionCard({ inventory, controller, blocked, onPreview }: {
             <div className="min-w-0 space-y-2">
               <Label htmlFor={`${id}-versions`}>{t("availableVersions")}</Label>
               <Select
-                value={chosen || undefined}
+                value={chosen}
                 disabled={blocked}
                 onValueChange={value => controller.select({ ...change, targetVersion: value })}
               >
@@ -191,7 +191,7 @@ export function NpmVersionCard({ inventory, controller, blocked, onPreview }: {
                 >
                   <SelectValue placeholder={t("chooseVersion")} />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent position="popper" className="max-w-(--radix-select-trigger-width)">
                   {visible.options.map(option => (
                     <SelectItem key={option.version} value={option.version} disabled={option.current}>
                       {visible.selectedHidden && option.version === chosen

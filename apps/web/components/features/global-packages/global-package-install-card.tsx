@@ -123,7 +123,7 @@ export function GlobalPackageInstallCard({
             <SelectTrigger id={`${id}-manager`} className="min-h-10 w-full min-w-0 bg-background font-mono text-body-sm">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent position="popper" className="max-w-(--radix-select-trigger-width)">
               {availableManagers.map(item => (
                 <SelectItem key={item.manager} value={item.manager}>
                   {item.manager}{item.version ? ` (${item.version})` : ""}
@@ -162,14 +162,14 @@ export function GlobalPackageInstallCard({
         <div className="min-w-0 space-y-2">
           <Label htmlFor={`${id}-versions`}>{t("availableVersions")}</Label>
           <Select
-            value={chosenOption || undefined}
+            value={chosenOption}
             disabled={blocked}
             onValueChange={value => setTargetVersion(value)}
           >
             <SelectTrigger id={`${id}-versions`} className="min-h-10 w-full min-w-0 bg-background font-mono text-body-sm">
               <SelectValue placeholder={t("chooseVersion")} />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent position="popper" className="max-w-(--radix-select-trigger-width)">
               {tagEntries.length ? (
                 <SelectGroup>
                   <SelectLabel>{t("tags")}</SelectLabel>
