@@ -2,6 +2,7 @@ export const globalPackagesPaths = {
   snapshot: "/global-packages",
   inventory: "/global-packages/inventory",
   versions: "/global-packages/versions",
+  outdated: "/global-packages/outdated",
   preview: "/global-packages/preview",
   execute: "/global-packages/execute",
   latest: "/global-packages/jobs/latest",

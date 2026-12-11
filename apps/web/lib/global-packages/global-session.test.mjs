@@ -945,3 +945,33 @@ test("an undismissed preview from server latest still displays on mount", async 
   await h.session.refresh(snapshot, terminal({ kind: "preview", ...selection, previewId, preview }))
   assert.deepEqual(h.session.getSnapshot().form.preview, preview)
 })
+
+test("install action forwards targetVersion in preview POST and displays returned install preview", async t => {
+  const h = harness(t)
+  await h.init()
+  const installSelection = { manager: "pnpm", package: "tsx", action: "install", targetVersion: "latest" }
+  const started = h.session.preview(installSelection)
+  const previewReq = h.last("preview")
+  assert.deepEqual(previewReq.args[0], {
+    requestId,
+    manager: "pnpm",
+    package: "tsx",
+    action: "install",
+    targetVersion: "latest",
+  })
+  previewReq.resolve({ jobId: id, requestId, previewId, status: "running" })
+  await started; await flush()
+  const installPreview = {
+    ...preview,
+    manager: "pnpm",
+    package: "tsx",
+    action: "install",
+    currentVersion: null,
+    requestedVersion: "latest",
+    targetVersion: "4.19.3",
+    confirmText: "INSTALL GLOBAL pnpm tsx@4.19.3",
+  }
+  await h.cycle(terminal({ kind: "preview", manager: "pnpm", package: "tsx", action: "install", previewId, preview: installPreview }), page())
+  assert.deepEqual(h.session.getSnapshot().form.preview, installPreview)
+  assert.equal(h.session.getSnapshot().phase, "idle")
+})

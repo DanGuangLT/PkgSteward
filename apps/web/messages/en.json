@@ -1338,7 +1338,11 @@
       "viewOnly": "View-only, safely guarded",
       "activeVersion": "Active version",
       "available": "Available",
-      "unavailableBadge": "Unavailable"
+      "unavailableBadge": "Unavailable",
+      "filterAllHint": "Click to show all packages ({count})",
+      "filterManageableHint": "Click to filter manageable packages ({count})",
+      "filterGuardedHint": "Click to filter protected, linked, or unverified packages ({count})",
+      "filterActive": "Filter active"
     },
     "inventory": "Installed packages",
     "statusLabel": "Status",
@@ -1365,6 +1369,8 @@
     "none": "None",
     "unknown": "Unknown",
     "removed": "Removed",
+    "notInstalled": "Not installed",
+    "install": "Install",
     "remove": "Remove",
     "change": "Change version",
     "removePackage": "Preview removal of {name}",
@@ -1396,10 +1402,33 @@
     "previewAgainHint": "The previous preview was cleared. Check the reason, refresh status if needed, then request a new preview from the package row. Nothing is executed automatically.",
     "cancel": "Cancel",
     "packageStatus": {
-      "manageable": "Actions unavailable",
+      "actionsUnavailable": "Actions unavailable",
       "protected": "Protected package",
       "linked": "Linked package",
       "invalid": "Package data cannot be verified"
+    },
+    "installCard": {
+      "title": "Install global package",
+      "description": "Choose an available package manager, enter a package name from the public npm registry, load versions, and review every risk before confirming.",
+      "packageLabel": "npm package name",
+      "packagePlaceholder": "e.g. typescript or @scope/tool",
+      "versionLabel": "Or enter an exact version or registry tag",
+      "versionPlaceholder": "e.g. latest or 5.8.3",
+      "versionHint": "Load available versions to pick one or type an exact version/tag. Installing goes through Preview and Confirm.",
+      "previewAction": "Preview install…",
+      "alreadyInstalledHint": "{name} is already installed at {version}. Use Change version in the list below to upgrade or downgrade it."
+    },
+    "outdated": {
+      "checkAction": "Check updates",
+      "checking": "Checking updates…",
+      "checkedSummary": "Checked {total} packages at {time}: {count} newer version(s) available.",
+      "checkSkipped": "Skipped outdated check for {manager}:",
+      "behindBadge": "Latest {latest}",
+      "upToDateBadge": "Up to date",
+      "deprecatedBadge": "Deprecated",
+      "warningBadge": "Check incomplete",
+      "quickUpdate": "Update to {version}",
+      "quickUpdateLabel": "Preview update of {name} to {version}"
     },
     "dialog": {
       "title": "Confirm a change to global packages",
@@ -1419,6 +1448,7 @@
       "expiresAt": "Preview expires at {time}",
       "sending": "Submitting…",
       "confirmRemove": "Remove global package",
+      "confirmInstall": "Install global package",
       "confirmChange": "Change global version",
       "confirmRestore": "Return to Node-bundled npm",
       "confirmRepair": "Repair npm",
@@ -1507,6 +1537,7 @@
       "REGISTRY_CONFIG_UNSUPPORTED": "The registry configuration is unsupported for this operation.",
       "LINKED_PACKAGE": "This package is linked or outside a verified layout. It is read-only.",
       "PROTECTED_PACKAGE": "This package or its commands belong to protected tooling. Global package actions are disabled.",
+      "ALREADY_INSTALLED": "This package is already installed for the selected package manager. Use Change version on its row to upgrade or downgrade it.",
       "BIN_CONFLICT": "A command conflicts with protected tooling, another package or an unknown owner.",
       "NO_VERSION_CHANGE": "The target resolves to the currently installed version.",
       "PREVIEW_CHANGED": "The verified facts changed. Review a new preview before confirming.",
@@ -1769,7 +1800,12 @@
     "shellLockedWhileRunning": "A command is currently running, so switching terminals is temporarily locked.",
     "maxBatchPackages": "Batch updates support up to 50 packages at a time.",
     "scriptIneligible": "This script name contains characters not supported by direct execution.",
-    "upgradePeerOnly": "Declared only in peerDependencies and cannot be upgraded automatically."
+    "upgradePeerOnly": "Declared only in peerDependencies and cannot be upgraded automatically.",
+    "enterPackageName": "Enter a package name before loading versions or installing.",
+    "invalidPackageName": "Package name is not a valid npm package identifier.",
+    "packageAlreadyInstalled": "This package is already installed for the selected manager; use Change version below.",
+    "outdatedUnavailable": "Refresh inventory and select an available package manager before checking updates.",
+    "outdatedChecking": "Querying latest versions from the public registry…"
   },
   "settings": {
     "title": "Settings",

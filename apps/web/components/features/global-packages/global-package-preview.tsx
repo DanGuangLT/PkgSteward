@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useId, useState } from "react"
-import { AlertTriangleIcon, EyeIcon, PencilIcon, RotateCcwIcon, Trash2Icon, WrenchIcon, XIcon } from "lucide-react"
+import { AlertTriangleIcon, DownloadIcon, EyeIcon, PencilIcon, RotateCcwIcon, Trash2Icon, WrenchIcon, XIcon } from "lucide-react"
 import { useFormatter, useTranslations } from "next-intl"
 import { RiskBadge } from "@/components/features/file-ops/risk-badge"
 import { GlobalActionLabel, GlobalActionName, GlobalCodeMessage } from "@/components/features/global-packages/global-package-job"
@@ -68,7 +68,7 @@ export function GlobalPackagePreview({ controller, blocked, onCloseAutoFocus, on
           {npm ? <>
             <div className="min-w-0"><dt className="text-muted-foreground">{t("dialog.npmTerminal")}</dt><dd className="break-all font-mono">{npm.terminalBefore ?? t("unknown")} → {npm.terminalAfter}</dd></div>
             <div className="min-w-0"><dt className="text-muted-foreground">{t("dialog.npmApp")}</dt><dd className="break-all">{t("dialog.npmAppValue", { version: npm.appVersion })}</dd></div>
-          </> : <div className="min-w-0"><dt className="text-muted-foreground">{t("dialog.change")}</dt><dd className="break-all font-mono">{preview.currentVersion ?? t("unknown")} → {preview.action === "change" ? preview.targetVersion ?? t("unknown") : t("removed")}</dd></div>}
+          </> : <div className="min-w-0"><dt className="text-muted-foreground">{t("dialog.change")}</dt><dd className="break-all font-mono">{preview.action === "install" ? t("notInstalled") : preview.currentVersion ?? t("unknown")} → {preview.action === "change" || preview.action === "install" ? preview.targetVersion ?? t("unknown") : t("removed")}</dd></div>}
         </dl>
         <p className="font-semibold"><GlobalActionName action={preview.action} npmSelf={npm !== undefined} /></p>
         {repair ? <div className="space-y-3 rounded-md border border-warning/40 bg-warning-soft p-4 text-warning">
@@ -132,8 +132,8 @@ export function GlobalPackagePreview({ controller, blocked, onCloseAutoFocus, on
         <DisabledTooltip reason={confirmDisabledReason} className="w-full sm:w-auto">
           <Button type="button" variant="destructive" disabled={blocked || error !== null}
             aria-busy={executing} className="h-auto min-h-10 w-full whitespace-normal sm:w-auto" onClick={() => { void execute() }}><GlobalActionLabel pending={executing}
-              icon={repair ? WrenchIcon : preview.action === "remove" ? npm ? RotateCcwIcon : Trash2Icon : PencilIcon}>{t(executing ? "loadingExecute"
-                : repair ? "dialog.confirmRepair" : preview.action === "remove" ? npm ? "dialog.confirmRestore" : "dialog.confirmRemove" : "dialog.confirmChange")}</GlobalActionLabel></Button>
+              icon={preview.action === "install" ? DownloadIcon : repair ? WrenchIcon : preview.action === "remove" ? npm ? RotateCcwIcon : Trash2Icon : PencilIcon}>{t(executing ? "loadingExecute"
+                : preview.action === "install" ? "dialog.confirmInstall" : repair ? "dialog.confirmRepair" : preview.action === "remove" ? npm ? "dialog.confirmRestore" : "dialog.confirmRemove" : "dialog.confirmChange")}</GlobalActionLabel></Button>
         </DisabledTooltip>
       </AlertDialogFooter>
     </AlertDialogContent>

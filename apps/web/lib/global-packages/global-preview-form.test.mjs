@@ -160,3 +160,28 @@ test("yarn 1.x preview keeps sharedPackages and suppresses YARN_SHARED_GLOBAL_PR
     assert.deepEqual(globalPreviewWarningCodes(berry.preview), ["YARN_SHARED_GLOBAL_PROJECT"])
   }
 })
+
+test("install preview supports currentVersion null, suppresses covered permanent warnings, and builds execute payload", () => {
+  const installSelection = { manager: "npm", package: "typescript", action: "install", targetVersion: "5.8.3" }
+  const installPreview = {
+    ...preview,
+    action: "install",
+    package: "typescript",
+    currentVersion: null,
+    requestedVersion: "5.8.3",
+    targetVersion: "5.8.3",
+    confirmText: "INSTALL GLOBAL npm typescript@5.8.3",
+    warningCodes: ["GLOBAL_CODE_EXECUTION", "GLOBAL_CONSUMERS_UNKNOWN", "PRERELEASE_VERSION"],
+  }
+  const displayed = displayGlobalPreview(initialGlobalPreviewForm(installSelection), installPreview)
+  assert.deepEqual(globalPreviewWarningCodes(displayed.preview), ["PRERELEASE_VERSION"])
+  const consented = setGlobalConsent(displayed, { acknowledged: true, confirmText: installPreview.confirmText })
+  assert.equal(globalConsentError(consented, now), null)
+  assert.deepEqual(buildGlobalExecuteInput(consented, "TEST-install-req", now), {
+    previewId: installPreview.previewId,
+    requestId: "TEST-install-req",
+    confirm: true,
+    acknowledgedRisks: ["MACHINE_WIDE"],
+    confirmText: "INSTALL GLOBAL npm typescript@5.8.3",
+  })
+})

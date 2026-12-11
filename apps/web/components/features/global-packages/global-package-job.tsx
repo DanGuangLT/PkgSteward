@@ -29,7 +29,7 @@ export function GlobalCodeMessage({ code, kind = "errors" }: { code: string; kin
 /** npm itself (package npm on manager npm): "remove" returns terminals to the Node-bundled npm (M9G). */
 export function GlobalActionName({ action, npmSelf }: { action: GlobalAction; npmSelf: boolean }) {
   const t = useTranslations("globalPackages")
-  return <>{t(action === "repair" ? "npmVersion.repair" : action === "change" ? "change" : npmSelf ? "npmVersion.restore" : "remove")}</>
+  return <>{t(action === "install" ? "install" : action === "repair" ? "npmVersion.repair" : action === "change" ? "change" : npmSelf ? "npmVersion.restore" : "remove")}</>
 }
 
 export function GlobalPackageJob({ controller, headingRef }: { controller: GlobalController; headingRef: RefObject<HTMLHeadingElement | null> }) {
@@ -135,7 +135,7 @@ export function GlobalPackageJob({ controller, headingRef }: { controller: Globa
     {job ? <div className="min-w-0 space-y-3 text-body-sm [overflow-wrap:anywhere]">
       {job.manager ? <p className="font-mono">{job.manager}{job.managerVersion ? ` ${job.managerVersion}` : ""}</p> : null}
       {job.package ? <p>{job.package}</p> : null}
-      {job.action ? <p><GlobalActionName action={job.action} npmSelf={job.manager === "npm" && job.package === "npm"} />: <span className="font-mono">{job.currentVersion ?? t("unknown")} → {job.action === "change" ? job.targetVersion ?? t("unknown") : t("removed")}</span></p> : null}
+      {job.action ? <p><GlobalActionName action={job.action} npmSelf={job.manager === "npm" && job.package === "npm"} />: <span className="font-mono">{job.action === "install" ? t("notInstalled") : job.currentVersion ?? t("unknown")} → {job.action === "change" || job.action === "install" ? job.targetVersion ?? t("unknown") : t("removed")}</span></p> : null}
       {job.npmRepair ? <dl className="grid min-w-0 gap-3">
         <div className="min-w-0"><dt className="text-muted-foreground">{t("job.repairDeleted")}</dt>
           <dd className="break-all font-mono">{job.npmRepair.deleted.length ? <ul>{job.npmRepair.deleted.map(path => <li key={path}>{path}</li>)}</ul> : t("none")}</dd></div>

@@ -13,6 +13,7 @@ import { DisabledTooltip } from "@/components/shared/disabled-tooltip"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { globalActionPending } from "@/lib/global-packages/global-session"
 import { npmVersionCard, npmVersionOptions } from "@/lib/global-packages/npm-version"
 import { globalActionDisabledReason } from "@/lib/ui/disabled-reasons"
@@ -178,25 +179,30 @@ export function NpmVersionCard({ inventory, controller, blocked, onPreview }: {
           {options ? options.length ? (
             <div className="min-w-0 space-y-2">
               <Label htmlFor={`${id}-versions`}>{t("availableVersions")}</Label>
-              <select
-                id={`${id}-versions`}
-                value={chosen}
+              <Select
+                value={chosen || undefined}
                 disabled={blocked}
-                aria-describedby={`${id}-hint`}
-                className="min-h-10 w-full min-w-0 rounded-md border border-input bg-background p-2 font-mono text-body-sm focus-ring-input"
-                onChange={event => controller.select({ ...change, targetVersion: event.target.value })}
+                onValueChange={value => controller.select({ ...change, targetVersion: value })}
               >
-                <option value="">{t("chooseVersion")}</option>
-                {visible.options.map(option => (
-                  <option key={option.version} value={option.version} disabled={option.current}>
-                    {visible.selectedHidden && option.version === chosen
-                      ? d("selectedHidden", { version: option.version })
-                      : option.current
-                        ? t("currentVersion", { version: option.version })
-                        : option.version}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  id={`${id}-versions`}
+                  aria-describedby={`${id}-hint`}
+                  className="min-h-10 w-full min-w-0 bg-background font-mono text-body-sm"
+                >
+                  <SelectValue placeholder={t("chooseVersion")} />
+                </SelectTrigger>
+                <SelectContent>
+                  {visible.options.map(option => (
+                    <SelectItem key={option.version} value={option.version} disabled={option.current}>
+                      {visible.selectedHidden && option.version === chosen
+                        ? d("selectedHidden", { version: option.version })
+                        : option.current
+                          ? t("currentVersion", { version: option.version })
+                          : option.version}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           ) : (
             <p className="text-body-sm">{t("npmVersion.noOptions")}</p>
