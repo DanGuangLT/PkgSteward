@@ -21,6 +21,7 @@ import type {
   INativeConsoleMeta,
   IRunCommandResult,
   IRunRecoveryHold,
+  IRunnerWorkspace,
   RunDependencyGroup,
 } from '@/npm-runner/interfaces/npm-runner.types';
 
@@ -62,6 +63,12 @@ export class NativeSessionMetaEntity implements INativeConsoleMeta {
   @Type(() => RunCommandResultEntity)
   sessionResult!: RunCommandResultEntity | null;
 }
+export class RunnerWorkspaceEntity implements IRunnerWorkspace {
+  @ApiProperty({ enum: ['standalone', 'root', 'leaf'] })
+  kind!: IRunnerWorkspace['kind'];
+  @ApiProperty({ type: String, nullable: true })
+  root!: string | null;
+}
 export class RunnerContextEntity implements IRunnerContext {
   @ApiProperty() requestPath!: string;
   @ApiProperty() path!: string;
@@ -83,6 +90,9 @@ export class RunnerContextEntity implements IRunnerContext {
   scripts!: RunnerScriptEntity[];
   @ApiProperty({ enum: [...RUN_WARNING_CODES], isArray: true })
   warnings!: IRunnerContext['warnings'];
+  @ApiPropertyOptional({ type: () => RunnerWorkspaceEntity })
+  @Type(() => RunnerWorkspaceEntity)
+  workspace?: RunnerWorkspaceEntity;
 }
 export class RunStartEntity implements IRunStart {
   @ApiProperty({ format: 'uuid' }) jobId!: string;

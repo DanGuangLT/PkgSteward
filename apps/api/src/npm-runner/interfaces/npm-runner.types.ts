@@ -162,6 +162,7 @@ export interface IRunnerContext {
   reason: RunFailureCode | null;
   scripts: IRunnerScript[];
   warnings: RunWarningCode[];
+  workspace?: IRunnerWorkspace;
 }
 export interface IRunJob extends IRunStart {
   requestPath: string;

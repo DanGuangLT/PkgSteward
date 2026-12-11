@@ -378,10 +378,20 @@ describe('NpmRunnerService lifecycle', () => {
       path: root,
       available: true,
       version: input.tool?.version,
+      workspace: { kind: 'standalone', root: null },
       scripts: [
         { name: 'dev', command: 'echo TEST', eligible: true },
         { name: 'bad name', command: 'echo TEST', eligible: false },
       ],
+    });
+    jest.mocked(readRunnerInput).mockResolvedValue({
+      ...runnerInput(),
+      manager: 'pnpm',
+      workspace: { kind: 'leaf', root: 'D:\\TEST' },
+    });
+    await expect(f.service.context(root)).resolves.toMatchObject({
+      workspace: { kind: 'leaf', root: 'D:\\TEST' },
+      manager: 'pnpm',
     });
     expect(JSON.stringify(context)).not.toContain('node.exe');
     expect(f.enter).not.toHaveBeenCalled();

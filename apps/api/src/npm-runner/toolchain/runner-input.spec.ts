@@ -871,6 +871,42 @@ describe('runner bounded ancestors/workspaces and cancellation', () => {
     f.put('D:\\TEST\\package.json', manifest({ workspaces: ['other/*'] }));
     expect((await f.read()).workspace.kind).toBe('standalone');
   });
+  it('infers pnpm manager and omits NO_LOCKFILE for pnpm workspace leaf without local lockfile or pin', async () => {
+    const f = setup();
+    f.resolveTool.mockResolvedValue(tool('pnpm', '12.21.0'));
+    f.put('D:\\TEST\\pnpm-workspace.yaml', "packages:\n  - 'project'\n");
+    f.put(
+      'D:\\TEST\\package.json',
+      JSON.stringify({ name: 'root-ws', private: true }),
+    );
+    const input = await f.read();
+    expect(input.workspace).toEqual({ kind: 'leaf', root: 'D:\\TEST' });
+    expect(input.manager).toBe('pnpm');
+    expect(input.tool?.manager).toBe('pnpm');
+    expect(input.warnings).not.toContain('NO_LOCKFILE');
+    expect(input.reason).toBeNull();
+  });
+  it('keeps npm manager and omits NO_LOCKFILE for npm workspace leaf without local lockfile', async () => {
+    const f = setup();
+    f.put('D:\\TEST\\package.json', manifest({ workspaces: ['project'] }));
+    const input = await f.read();
+    expect(input.workspace).toEqual({ kind: 'leaf', root: 'D:\\TEST' });
+    expect(input.manager).toBe('npm');
+    expect(input.warnings).not.toContain('NO_LOCKFILE');
+    expect(input.reason).toBeNull();
+  });
+  it('does not infer pnpm manager when ancestor pnpm-workspace.yaml has no packages key alongside npm workspaces', async () => {
+    const f = setup();
+    f.put('D:\\TEST\\package.json', manifest({ workspaces: ['project'] }));
+    f.put(
+      'D:\\TEST\\pnpm-workspace.yaml',
+      'onlyBuiltDependencies:\n  - esbuild\n',
+    );
+    const input = await f.read();
+    expect(input.workspace).toEqual({ kind: 'leaf', root: 'D:\\TEST' });
+    expect(input.manager).toBe('npm');
+    expect(input.warnings).not.toContain('NO_LOCKFILE');
+  });
   it.each([
     '../outside',
     'a/../b',

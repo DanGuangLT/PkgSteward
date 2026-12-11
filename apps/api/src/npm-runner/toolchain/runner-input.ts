@@ -111,8 +111,9 @@ const isNotFoundAppError = (error: unknown): boolean =>
 function workspacePatterns(
   raw: Record<string, unknown>,
   yaml: IRunnerTextFile | null,
-): string[] | null {
+): { patterns: string[]; fromPnpmYaml: boolean } | null {
   let declared: unknown = raw.workspaces;
+  let fromPnpmYaml = false;
   if (isProjectRecord(declared)) {
     if (!Object.hasOwn(declared, 'packages'))
       throw runnerFailure('CONFIG_UNSUPPORTED');
@@ -138,6 +139,7 @@ function workspacePatterns(
         throw runnerFailure('CONFIG_UNSUPPORTED');
     }
     if (value.packages !== undefined) {
+      fromPnpmYaml = true;
       if (declared !== undefined) {
         if (!Array.isArray(declared) || !Array.isArray(value.packages))
           throw runnerFailure('CONFIG_UNSUPPORTED');
@@ -167,7 +169,7 @@ function workspacePatterns(
     )
       throw runnerFailure('CONFIG_UNSUPPORTED');
   }
-  return patterns;
+  return { patterns, fromPnpmYaml };
 }
 
 // Match bounded relative paths only. No directory enumeration or filesystem globbing.
@@ -437,6 +439,7 @@ export async function readRunnerInput(
   for (const script of parsed.manifest.scripts)
     scripts[script.name] = script.command;
   let workspace: IRunnerWorkspace = { kind: 'standalone', root: null };
+  let workspaceIsPnpm = false;
   let yarnMarker =
     lockFiles.includes('yarn.lock') ||
     !!files.get(compare(api.join(canonical, '.yarnrc.yml')));
@@ -449,12 +452,19 @@ export async function readRunnerInput(
     failureReason: RunFailureCode = 'CONFIG_UNSUPPORTED',
   ) => {
     try {
-      const patterns = workspacePatterns(manifest, yaml);
-      if (patterns !== null) {
+      const resolved = workspacePatterns(manifest, yaml);
+      if (resolved !== null) {
         if (compare(at) === compare(canonical))
           workspace = { kind: 'root', root: at };
-        else if (workspaceMatches(api.relative(at, canonical), patterns))
+        else if (
+          workspaceMatches(api.relative(at, canonical), resolved.patterns)
+        ) {
           workspace = { kind: 'leaf', root: at };
+          workspaceIsPnpm =
+            resolved.fromPnpmYaml ||
+            (typeof manifest.packageManager === 'string' &&
+              manifest.packageManager.startsWith('pnpm@'));
+        }
       }
     } catch {
       reason ??= failureReason;
@@ -598,14 +608,17 @@ export async function readRunnerInput(
   } else if (families.size > 1) {
     manager = 'ambiguous';
     reason ??= 'UNSUPPORTED_MANAGER';
-  } else if (families.size === 0) manager = 'npm';
+  } else if (families.size === 0) {
+    manager = workspace.kind === 'leaf' && workspaceIsPnpm ? 'pnpm' : 'npm';
+  }
   if (manager === 'yarn' || yarnMarker) reason ??= 'UNSUPPORTED_MANAGER';
   const warnings: IRunnerInput['warnings'] = [
     'LOGS_MAY_CONTAIN_SECRETS',
     'PROJECT_CODE_EXECUTION',
     'PATH_RACE_RESIDUAL',
   ];
-  if (!lockFiles.length) warnings.push('NO_LOCKFILE');
+  if (!lockFiles.length && workspace.kind !== 'leaf')
+    warnings.push('NO_LOCKFILE');
   let selectedTool: IRunnerInput['tool'] = null;
   if (!reason && (manager === 'npm' || manager === 'pnpm')) {
     try {

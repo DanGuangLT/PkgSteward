@@ -230,6 +230,7 @@ export class NpmRunnerService
         eligible: isRunnerScriptName(name),
       })),
       warnings: [...input.warnings],
+      workspace: { ...input.workspace },
     };
   }
 

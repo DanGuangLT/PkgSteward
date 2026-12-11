@@ -342,6 +342,7 @@ describe('NpmRunner HTTP flow (real Nest, mocked IO)', () => {
     const app = await open();
     const context = await getContext(app);
     expect(context.available).toBe(true);
+    expect(context.workspace).toEqual({ kind: 'standalone', root: null });
     expect(f.launch).not.toHaveBeenCalled();
     expect(context).not.toHaveProperty('tool');
     expect(context).not.toHaveProperty('file');
