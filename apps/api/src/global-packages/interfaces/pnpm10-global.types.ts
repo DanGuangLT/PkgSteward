@@ -1,4 +1,4 @@
-import type { IRunnerFileIdentity } from '@/npm-runner/interfaces/npm-runner.types';
+import type { IRunnerFileIdentity } from '@/core/toolchain/toolchain.types';
 import type { IGlobalBin } from '@/global-packages/interfaces/global-packages.types';
 import type { IGlobalConfigIdentity } from '@/global-packages/interfaces/global-packages.runtime';
 import type { IPnpmGlobalPolicy } from '@/global-packages/interfaces/pnpm-global.types';

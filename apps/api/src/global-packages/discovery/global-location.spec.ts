@@ -22,7 +22,7 @@ import type {
   IGlobalCommand,
   IGlobalProbeResult,
 } from '@/global-packages/interfaces/global-packages.runtime';
-import * as runnerTools from '@/npm-runner/toolchain/runner-tool';
+import * as runnerTools from '@/core/toolchain/runner-tool';
 import {
   PNPM_TEST_PATHS as Q,
   pnpmLocation,

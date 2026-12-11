@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { OnModuleDestroy } from '@nestjs/common';
+import { canonicalJson } from '@/common/utils/structured-data.util';
 import { NotFoundException } from '@/common/exceptions/app.exception';
 import { PM_RUNTIME } from '@/package-managers/interfaces/pm.runtime';
 import type {
@@ -42,14 +43,7 @@ interface IActivePm {
   cancelResult: boolean;
 }
 // Property insertion order and omitted optional properties do not change a replay.
-const fingerprint = (value: object): string =>
-  JSON.stringify(value, (_key, item: unknown): unknown => {
-    if (item !== null && typeof item === 'object' && !Array.isArray(item))
-      return Object.fromEntries(
-        Object.entries(item).sort(([a], [b]) => a.localeCompare(b)),
-      );
-    return item;
-  });
+const fingerprint = canonicalJson;
 
 @Injectable()
 export class PackageManagersService

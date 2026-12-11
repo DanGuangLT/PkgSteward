@@ -1,4 +1,5 @@
 import { win32 } from 'node:path';
+import { toWin32PathKey } from '@/common/utils/path.util';
 import {
   assertGlobalDirectory,
   readGlobalDirectory,
@@ -10,13 +11,13 @@ import type {
   IYarnBinDirectory,
   IYarnBinSlot,
 } from '@/global-packages/interfaces/yarn-global.types';
-import type { IRunnerFs } from '@/npm-runner/interfaces/npm-runner.types';
+import type { IRunnerFs } from '@/core/toolchain/toolchain.types';
 import {
   runnerIdentity,
   sameRunnerIdentity,
-} from '@/npm-runner/toolchain/runner-tool';
+} from '@/core/toolchain/runner-tool';
 
-const compare = (p: string): string => win32.resolve(p).toLowerCase();
+const compare = toWin32PathKey;
 const inside = (path: string, parent: string): boolean =>
   compare(path) === compare(parent) ||
   compare(path).startsWith(`${compare(parent)}\\`);

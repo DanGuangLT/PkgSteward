@@ -8,10 +8,12 @@ import type {
   GlobalAction,
   GlobalManager,
 } from '@/global-packages/interfaces/global-packages.types';
-import type { IRunnerTool } from '@/npm-runner/interfaces/npm-runner.types';
+import type { IRunnerTool } from '@/core/toolchain/toolchain.types';
 import { win32 } from 'node:path';
 import * as semver from 'semver';
 import { AppException } from '@/common/exceptions/app.exception';
+import { toWin32PathKey } from '@/common/utils/path.util';
+import { EXTERNAL_ENDPOINTS } from '@/config/external-endpoints';
 import { captureGlobalEnvironment } from '@/global-packages/config/global-config';
 import {
   isGlobalPackageName,
@@ -19,8 +21,8 @@ import {
   isGlobalWriteAction,
 } from '@/global-packages/policy/global-policy';
 import type { GlobalReasonCode } from '@/global-packages/interfaces/global-packages.types';
-import { buildRunnerEnvironment } from '@/npm-runner/toolchain/runner-environment';
-import { isSupportedRunnerVersion } from '@/npm-runner/toolchain/runner-version-policy';
+import { buildRunnerEnvironment } from '@/core/toolchain/runner-environment';
+import { isSupportedRunnerVersion } from '@/core/toolchain/runner-version-policy';
 import type { IPnpmGlobalConfig } from '@/global-packages/interfaces/pnpm-global.types';
 import type {
   IPnpm10GlobalConfig,
@@ -35,7 +37,7 @@ import {
   buildYarnGlobalCommand,
 } from '@/global-packages/execution/yarn-global-command';
 
-const PUBLIC_REGISTRY = 'https://registry.npmjs.org';
+const PUBLIC_REGISTRY = EXTERNAL_ENDPOINTS.npmRegistryOrigin;
 // pnpm 11.22.0:214230-214250,272082: auto-approval ignores non-TTY consent.
 // 31685/304141,52491/297086,55739,36066: test platform/fs overrides.
 // 254775-254789: TABTAB_DEBUG opens an arbitrary append destination.
@@ -131,10 +133,9 @@ export function assertGlobalLauncher(
       !/\.exe$/i.test(tool.file) ||
       win32.basename(tool.file).toLowerCase() === 'node.exe' ||
       !isGlobalAbsolutePath(tool.packageDir) ||
-      !win32
-        .resolve(tool.file)
-        .toLowerCase()
-        .startsWith(`${win32.resolve(tool.packageDir).toLowerCase()}\\`)
+      !toWin32PathKey(tool.file).startsWith(
+        `${toWin32PathKey(tool.packageDir)}\\`,
+      )
     )
       return fail('TOOL_LAYOUT_UNSUPPORTED');
   } else if (
@@ -144,10 +145,9 @@ export function assertGlobalLauncher(
     !isGlobalAbsolutePath(tool.entry) ||
     !/\.(?:mjs|cjs|js)$/i.test(tool.entry) ||
     !isGlobalAbsolutePath(tool.packageDir) ||
-    !win32
-      .resolve(tool.entry)
-      .toLowerCase()
-      .startsWith(`${win32.resolve(tool.packageDir).toLowerCase()}\\`)
+    !toWin32PathKey(tool.entry).startsWith(
+      `${toWin32PathKey(tool.packageDir)}\\`,
+    )
   )
     return fail('TOOL_LAYOUT_UNSUPPORTED');
 }
@@ -494,7 +494,7 @@ function buildPnpmGlobalQuery(input: IGlobalQueryInput): IGlobalCommand {
   };
 }
 
-const comparable = (path: string): string => win32.resolve(path).toLowerCase();
+const comparable = toWin32PathKey;
 
 function pnpmEnvironment(
   snapshot: Readonly<NodeJS.ProcessEnv>,

@@ -28,7 +28,7 @@ import { toComparable } from '@/common/utils/path.util';
 import {
   readRunnerInput,
   revalidateRunnerInput,
-} from '@/npm-runner/toolchain/runner-input';
+} from '@/core/toolchain/runner-input';
 import {
   buildRunCommand,
   isRunnerScriptName,
@@ -36,14 +36,14 @@ import {
 import {
   buildInteractiveShellEnv,
   buildRunnerEnvironment,
-} from '@/npm-runner/toolchain/runner-environment';
-import { runnerFailure } from '@/npm-runner/toolchain/runner-tool';
-import { createRunLogStore } from '@/npm-runner/execution/runner-logs';
-import type { IRunLogStore } from '@/npm-runner/execution/runner-logs';
+} from '@/core/toolchain/runner-environment';
+import { runnerFailure } from '@/core/toolchain/runner-tool';
+import { createRunLogStore } from '@/core/toolchain/runner-logs';
+import type { IRunLogStore } from '@/core/toolchain/runner-logs';
 import type {
   IRunProcess,
   IRunProcessExit,
-} from '@/npm-runner/execution/runner-process';
+} from '@/core/toolchain/runner-process';
 import type { INativeExitOutcome } from '@/npm-runner/native-session/native-console-supervisor';
 import type { INativeInitCommand } from '@/npm-runner/native-session/native-protocol';
 import type {

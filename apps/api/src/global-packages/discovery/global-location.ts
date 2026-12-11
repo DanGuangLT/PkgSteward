@@ -6,16 +6,17 @@ import type {
   IGlobalTool,
 } from '@/global-packages/interfaces/global-packages.runtime';
 import type { GlobalManager } from '@/global-packages/interfaces/global-packages.types';
-import type { IRunnerFs } from '@/npm-runner/interfaces/npm-runner.types';
-import { launchRun } from '@/npm-runner/execution/runner-process';
+import type { IRunnerFs } from '@/core/toolchain/toolchain.types';
+import { launchRun } from '@/core/toolchain/runner-process';
 import type {
   IRunProcess,
   IRunProcessDeps,
   IRunProcessExit,
-} from '@/npm-runner/execution/runner-process';
+} from '@/core/toolchain/runner-process';
 import { win32 } from 'node:path';
 import { createHash } from 'node:crypto';
 import { AppException } from '@/common/exceptions/app.exception';
+import { toWin32PathKey } from '@/common/utils/path.util';
 import type { GlobalReasonCode } from '@/global-packages/interfaces/global-packages.types';
 import {
   assertGlobalConfigUnchanged,
@@ -35,7 +36,7 @@ import {
   readRunnerFile,
   resolveRunnerTool,
   revalidateRunnerTool,
-} from '@/npm-runner/toolchain/runner-tool';
+} from '@/core/toolchain/runner-tool';
 import { resolveYarnGlobalTool } from '@/global-packages/execution/yarn-global-command';
 import { readPnpmGlobalConfig } from '@/global-packages/config/pnpm-global-config';
 import { readPnpm10GlobalConfig } from '@/global-packages/config/pnpm10-global-config';
@@ -49,7 +50,7 @@ const failure = (reason: GlobalReasonCode): AppException =>
   new AppException(409, 'Global location or probe is unavailable', 'CONFLICT', {
     reason,
   });
-const comparable = (path: string) => win32.resolve(path).toLowerCase();
+const comparable = toWin32PathKey;
 const inside = (path: string, parent: string): boolean =>
   comparable(path) === comparable(parent) ||
   comparable(path).startsWith(`${comparable(parent)}\\`);

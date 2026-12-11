@@ -13,7 +13,7 @@ import type {
 import type {
   IRunProcessExit,
   IRunProcessCallbacks,
-} from '@/npm-runner/execution/runner-process';
+} from '@/core/toolchain/runner-process';
 import type {
   INativeSession,
   INativeSessionResult,
@@ -24,7 +24,7 @@ import type { INativeSessionStartInput } from '@/npm-runner/interfaces/npm-runne
 import type {
   INativeConsolePreflight,
   NativePreflightResult,
-} from '@/platform/windows/windows-native-console';
+} from '@/platform/interfaces/native-console.interface';
 import type {
   INativeRecoveryClearCheck,
   INativeRecoveryStartup,
@@ -32,7 +32,7 @@ import type {
 import {
   readRunnerInput,
   revalidateRunnerInput,
-} from '@/npm-runner/toolchain/runner-input';
+} from '@/core/toolchain/runner-input';
 import {
   fsFixture,
   root,
@@ -40,7 +40,7 @@ import {
 } from '@/npm-runner/__fixtures__/runner-test.fixture';
 import { NpmRunnerService } from '@/npm-runner/npm-runner.service';
 
-jest.mock('@/npm-runner/toolchain/runner-input', () => ({
+jest.mock('@/core/toolchain/runner-input', () => ({
   readRunnerInput: jest.fn(),
   revalidateRunnerInput: jest.fn(),
 }));

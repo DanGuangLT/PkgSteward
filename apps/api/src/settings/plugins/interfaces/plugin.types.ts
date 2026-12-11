@@ -1,7 +1,9 @@
+import { PLUGIN_ID_REGEX } from '@/config/settings-schema';
+
 export const PLUGIN_API_VERSION = 1 as const;
 export const MAX_PLUGIN_MANIFEST_BYTES = 64 * 1024;
 export const MAX_DISCOVERED_PLUGINS = 100;
-export const PLUGIN_ID_REGEX = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+export { PLUGIN_ID_REGEX };
 
 export const PLUGIN_MANIFEST_FILENAMES = [
   'manifest.json',

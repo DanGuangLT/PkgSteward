@@ -4,7 +4,7 @@ import type {
   NestModule,
   OnModuleInit,
 } from '@nestjs/common';
-import type { NextFunction, Request, Response } from 'express';
+import { noStoreMiddleware } from '@/common/middleware/no-store.middleware';
 import { AppPathsModule } from '@/core/app-paths/app-paths.module';
 import { AuditLogModule } from '@/core/audit-log/audit-log.module';
 import { MutationGateModule } from '@/core/mutation-gate/mutation-gate.module';
@@ -48,10 +48,7 @@ export class SettingsModule implements NestModule, OnModuleInit {
 
   configure(consumer: MiddlewareConsumer): void {
     consumer
-      .apply((_request: Request, response: Response, next: NextFunction) => {
-        response.setHeader('Cache-Control', 'no-store');
-        next();
-      })
+      .apply(noStoreMiddleware)
       .forRoutes(
         { path: 'settings', method: RequestMethod.ALL },
         { path: 'settings{/*path}', method: RequestMethod.ALL },

@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { ValidateBy } from 'class-validator';
-import { isRunnerPath } from '@/npm-runner/dto/runner-path-query.dto';
+import { isRunnerPath } from '@/core/toolchain/runner-spec.util';
 import type { IPmProjectRequest } from '@/package-managers/interfaces/pm.types';
 
 export class PmProjectQueryDto implements IPmProjectRequest {

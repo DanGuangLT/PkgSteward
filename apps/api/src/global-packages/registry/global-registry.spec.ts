@@ -5,7 +5,7 @@ import {
 } from '@/global-packages/registry/global-registry';
 import type { IGlobalRegistryRequest } from '@/global-packages/registry/global-registry';
 import { expectGlobalReason } from '@/global-packages/__fixtures__/global-adapters';
-import { ProjectRegistry } from '@/projects/registry/project-registry';
+import { ProjectRegistry } from '@/core/npm-registry/project-registry';
 
 const integrity = `sha512-${Buffer.alloc(64, 1).toString('base64')}`;
 const request = (

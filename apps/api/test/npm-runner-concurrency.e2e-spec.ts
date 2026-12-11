@@ -31,11 +31,11 @@ import type {
   IWalkSnapshot,
   ScanWalker,
 } from '@/scanner/interfaces/scanner.types';
+import { DISK_FS, type IDiskFs } from '@/core/fs/disk-fs';
 import { DiskUsageService } from '@/disk-usage/disk-usage.service';
-import { DISK_FS, DISK_WALKER } from '@/disk-usage/traversal/disk-usage-walker';
+import { DISK_WALKER } from '@/disk-usage/traversal/disk-usage-walker';
 import type {
   DiskWalker,
-  IDiskFs,
   IDiskUsageJob,
 } from '@/disk-usage/interfaces/disk-usage.types';
 import { FileOpsService } from '@/file-ops/file-ops.service';
@@ -65,8 +65,8 @@ import type {
 import type {
   IRunProcessCallbacks,
   IRunProcessExit,
-} from '@/npm-runner/execution/runner-process';
-import { resolveRunnerTool } from '@/npm-runner/toolchain/runner-tool';
+} from '@/core/toolchain/runner-process';
+import { resolveRunnerTool } from '@/core/toolchain/runner-tool';
 import {
   fsFixture,
   key,

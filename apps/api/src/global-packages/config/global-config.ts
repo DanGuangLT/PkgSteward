@@ -1,6 +1,11 @@
 import { win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { toWin32PathKey } from '@/common/utils/path.util';
 import { AppException } from '@/common/exceptions/app.exception';
+import {
+  isPublicNpmAuthKey,
+  isPublicNpmRegistryUrl,
+} from '@/config/external-endpoints';
 import { GLOBAL_ENVIRONMENT_KEYS } from '@/global-packages/interfaces/global-packages.runtime';
 import type {
   GlobalEnvironmentCapture,
@@ -64,8 +69,7 @@ export function captureGlobalEnvironment(
 }
 
 const publicRegistry = (value: string): boolean =>
-  value === 'https://registry.npmjs.org' ||
-  value === 'https://registry.npmjs.org/';
+  isPublicNpmRegistryUrl(value);
 const authKey = (key: string): boolean =>
   /^\/\/[^/]+\/.*:(?:_authtoken|_auth|_password|username|email|always-auth)$/.test(
     key,
@@ -102,8 +106,7 @@ const policySummary = (): IGlobalNpmrcPolicy => ({
 // Authentication entries are handled by key before their value is inspected.
 const recordAuth = (summary: IGlobalNpmrcPolicy, key: string): boolean => {
   if (!authKey(key)) return false;
-  if (key.startsWith('//registry.npmjs.org/:'))
-    summary.publicAuthPresent = true;
+  if (isPublicNpmAuthKey(key)) summary.publicAuthPresent = true;
   return true;
 };
 const inspectEntry = (
@@ -237,7 +240,7 @@ export function assessGlobalRegistryPolicy(
 }
 
 const configKey = (identity: IGlobalConfigIdentity): string =>
-  win32.resolve(identity.file.path).toLowerCase();
+  toWin32PathKey(identity.file.path);
 const statFacts = (identity: IGlobalConfigIdentity): Record<string, unknown> =>
   Object.fromEntries<unknown>(
     Object.entries(identity.file.stat).filter(

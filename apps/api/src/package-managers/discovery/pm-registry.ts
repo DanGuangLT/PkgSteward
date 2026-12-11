@@ -4,11 +4,11 @@ import { AppException } from '@/common/exceptions/app.exception';
 import {
   isProjectRecord,
   yieldProjectBatch,
-} from '@/projects/locks/project-lock-common';
+} from '@/common/utils/structured-data.util';
 import type {
   IProjectRegistry,
   IRegistryPackageMetadata,
-} from '@/projects/interfaces/projects.runtime';
+} from '@/core/npm-registry/npm-registry.types';
 import {
   getPmTargetReason,
   resolvePmTarget,

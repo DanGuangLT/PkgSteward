@@ -1,6 +1,6 @@
-import { createWindowsNativeConsole } from './windows-native-console';
-import type { IRunnerFs } from '../../npm-runner/interfaces/npm-runner.types';
-import type { IProcessInfo } from '../interfaces/process-snapshot.interface';
+import { createWindowsNativeConsole } from '@/platform/windows/windows-native-console';
+import type { IRunnerFs } from '@/core/toolchain/toolchain.types';
+import type { IProcessInfo } from '@/platform/interfaces/process-snapshot.interface';
 
 const node = 'C:\\node\\node.exe';
 const created = '2026-11-17T00:00:00.000Z';

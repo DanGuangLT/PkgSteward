@@ -5,6 +5,8 @@ import type {
 } from '@/global-packages/execution/global-command';
 import type { IPnpm10GlobalConfig } from '@/global-packages/interfaces/pnpm10-global.types';
 import { AppException } from '@/common/exceptions/app.exception';
+import { toWin32PathKey } from '@/common/utils/path.util';
+import { EXTERNAL_ENDPOINTS } from '@/config/external-endpoints';
 import { win32 } from 'node:path';
 import {
   environmentFor,
@@ -21,7 +23,7 @@ const fail = (reason: string): never => {
     reason,
   });
 };
-const key = (path: string) => win32.resolve(path).toLowerCase();
+const key = toWin32PathKey;
 const selector =
   /^(?:PNPM_HOME|XDG_(?:DATA|CACHE|STATE|CONFIG)_HOME|LOCALAPPDATA|APPDATA|USERPROFILE|HOME|npm_config_(?:userconfig|globalconfig|prefix|global_dir|global_bin_dir|store_dir|cache_dir|state_dir|config_dir|cache))$/i;
 const pathSelectors: Readonly<Record<string, string>> = {
@@ -155,7 +157,7 @@ export function buildPnpm10GlobalCommand(
     config.globalDir,
     ...(isWrite ? ['--global-bin-dir', config.binDir] : []),
     ...(store ? ['--store-dir', store] : []),
-    ...(isWrite ? ['--registry', 'https://registry.npmjs.org'] : []),
+    ...(isWrite ? ['--registry', EXTERNAL_ENDPOINTS.npmRegistryOrigin] : []),
     '--reporter=append-only',
     '--',
     isWrite ? `${packageName}@${exactVersion}` : packageName,

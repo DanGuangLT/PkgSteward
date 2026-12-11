@@ -1,7 +1,7 @@
 import { PmRegistry } from '@/package-managers/discovery/pm-registry';
 import { expectPmAppError } from '@/package-managers/__fixtures__/pm-error.fixture';
-import { ProjectRegistry } from '@/projects/registry/project-registry';
-import type { IRegistryPackageMetadata } from '@/projects/interfaces/projects.runtime';
+import { ProjectRegistry } from '@/core/npm-registry/project-registry';
+import type { IRegistryPackageMetadata } from '@/core/npm-registry/npm-registry.types';
 import type { PmManager } from '@/package-managers/interfaces/pm.types';
 
 const metadata = (): IRegistryPackageMetadata => ({

@@ -12,8 +12,8 @@ import type {
   IGlobalPreviewRequest,
 } from '@/global-packages/interfaces/global-packages.types';
 import type { IGlobalBin } from '@/global-packages/interfaces/global-packages.types';
-import type { IRunnerFileIdentity } from '@/npm-runner/interfaces/npm-runner.types';
-import { win32 } from 'node:path';
+import type { IRunnerFileIdentity } from '@/core/toolchain/toolchain.types';
+import { toWin32PathKey } from '@/common/utils/path.util';
 import { isDeepStrictEqual } from 'node:util';
 import {
   AppException,
@@ -34,7 +34,7 @@ import {
   assertNpmTarget,
   npmSelfWarnings,
   npmTerminalVersion,
-} from '@/global-packages/policy/npm-overlay';
+} from '@/global-packages/policy/npm-overlay.policy';
 import { validateConfirmation } from '@/core/risk/confirmation';
 import type { IGlobalConfigIdentity } from '@/global-packages/interfaces/global-packages.runtime';
 import type {
@@ -58,7 +58,7 @@ const refuse = (reason: string): never => {
     reason,
   });
 };
-const pathKey = (path: string): string => win32.resolve(path).toLowerCase();
+const pathKey = toWin32PathKey;
 const sortBins = (bins: readonly IGlobalBin[]): IGlobalBin[] =>
   [...bins].sort((a, b) => a.name.localeCompare(b.name));
 const statData = (file: IRunnerFileIdentity): Record<string, unknown> =>
@@ -529,9 +529,7 @@ export function createGlobalPreview(
     location.pnpm10 &&
     after.length > 0 &&
     facts.pnpm10Inventory?.project.missingPaths.some(
-      (p) =>
-        win32.resolve(p).toLowerCase() ===
-        win32.resolve(location.binDir).toLowerCase(),
+      (p) => toWin32PathKey(p) === toWin32PathKey(location.binDir),
     )
   )
     return refuse('PNPM_GLOBAL_NOT_CONFIGURED');

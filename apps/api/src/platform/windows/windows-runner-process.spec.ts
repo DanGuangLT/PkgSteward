@@ -9,7 +9,7 @@ import { createWindowsRunnerProcess } from '@/platform/windows/windows-runner-pr
 import type {
   IRunnerProcessIdentity,
   IWindowsRunnerProcess,
-} from '@/platform/windows/windows-runner-process';
+} from '@/platform/interfaces/runner-process.interface';
 
 const execaMock = execa as unknown as jest.Mock<
   Promise<{ exitCode: number }>,

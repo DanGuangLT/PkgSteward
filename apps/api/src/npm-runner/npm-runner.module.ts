@@ -2,7 +2,7 @@ import { Module, RequestMethod } from '@nestjs/common';
 import type { MiddlewareConsumer, NestModule } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
-import type { NextFunction, Request, Response } from 'express';
+import { noStoreMiddleware } from '@/common/middleware/no-store.middleware';
 import { AuditLogService } from '@/core/audit-log/audit-log.service';
 import { AppPathsModule } from '@/core/app-paths/app-paths.module';
 import { AppPathsService } from '@/core/app-paths/app-paths.service';
@@ -21,8 +21,14 @@ import { ProjectsService } from '@/projects/projects.service';
 import { PlatformModule } from '@/platform/platform.module';
 import { PROCESS_SNAPSHOT } from '@/platform/interfaces/process-snapshot.interface';
 import type { IProcessSnapshot } from '@/platform/interfaces/process-snapshot.interface';
-import { createWindowsRunnerProcess } from '@/platform/windows/windows-runner-process';
-import type { IWindowsRunnerProcess } from '@/platform/windows/windows-runner-process';
+import {
+  WINDOWS_RUNNER_PROCESS,
+  type IWindowsRunnerProcess,
+} from '@/platform/interfaces/runner-process.interface';
+import {
+  WINDOWS_NATIVE_CONSOLE_FACTORY,
+  type WindowsNativeConsoleFactory,
+} from '@/platform/interfaces/native-console.interface';
 import {
   NPM_RUNNER_FS,
   NPM_RUNNER_PROCESS,
@@ -49,9 +55,9 @@ import {
   AppException,
 } from '@/common/exceptions/app.exception';
 import { parseScanRootPaths } from '@/config/environment/scan-roots';
-import { createRunnerFs } from '@/npm-runner/toolchain/runner-input';
-import { resolveRunnerTool } from '@/npm-runner/toolchain/runner-tool';
-import { launchRun } from '@/npm-runner/execution/runner-process';
+import { createRunnerFs } from '@/core/toolchain/runner-fs';
+import { resolveRunnerTool } from '@/core/toolchain/runner-tool';
+import { launchRun } from '@/core/toolchain/runner-process';
 import { createWindowsNativeConsole } from '@/platform/windows/windows-native-console';
 import {
   createNativeSession,
@@ -67,6 +73,7 @@ import { NpmRunnerService } from '@/npm-runner/npm-runner.service';
 export interface INativeRuntimeBindings {
   appInstallDir: string;
   snapshot: IProcessSnapshot;
+  createConsole?: WindowsNativeConsoleFactory;
   persist(snapshot: INativeSessionSnapshot): Promise<void>;
   spawn?: NativeNodeSpawn;
   apiPid?: number;
@@ -125,9 +132,10 @@ export function createNativeRunnerAdapter(deps: {
   };
   native: INativeRuntimeBindings;
 }): INativeRunnerRuntime {
+  const createConsole = deps.native.createConsole ?? createWindowsNativeConsole;
   const nativeConsole =
     deps.platform === 'win32' && deps.processes
-      ? createWindowsNativeConsole({
+      ? createConsole({
           fs: deps.fs,
           snapshot: deps.native.snapshot,
           processes: deps.processes,
@@ -388,17 +396,7 @@ export function createNpmRunnerRuntime(
     { provide: NPM_RUNNER_FS, useFactory: createRunnerFs },
     {
       provide: NPM_RUNNER_PROCESS,
-      inject: [PROCESS_SNAPSHOT],
-      useFactory: (snapshot: IProcessSnapshot): IWindowsRunnerProcess | null =>
-        process.platform === 'win32'
-          ? createWindowsRunnerProcess({
-              snapshot,
-              systemRoot: process.env.SystemRoot,
-              now: Date.now,
-              sleep: (milliseconds) =>
-                new Promise((resolve) => setTimeout(resolve, milliseconds)),
-            })
-          : null,
+      useExisting: WINDOWS_RUNNER_PROCESS,
     },
     {
       provide: NPM_RUNNER_RUNTIME,
@@ -406,6 +404,7 @@ export function createNpmRunnerRuntime(
         NPM_RUNNER_FS,
         NPM_RUNNER_PROCESS,
         PROCESS_SNAPSHOT,
+        WINDOWS_NATIVE_CONSOLE_FACTORY,
         AppPathsService,
         ScannerService,
         DiskUsageService,
@@ -421,6 +420,7 @@ export function createNpmRunnerRuntime(
         fs: IRunnerFs,
         processes: IWindowsRunnerProcess | null,
         snapshot: IProcessSnapshot,
+        createNativeConsole: WindowsNativeConsoleFactory,
         appPaths: AppPathsService,
         scanner: ScannerService,
         disk: DiskUsageService,
@@ -433,7 +433,7 @@ export function createNpmRunnerRuntime(
         runtimeConfig?: RuntimeConfigService,
       ) => {
         const platform = process.platform === 'win32' ? 'win32' : 'posix';
-        const recoveryConsole = createWindowsNativeConsole({
+        const recoveryConsole = createNativeConsole({
           fs,
           snapshot,
           processes: processes ?? {
@@ -474,6 +474,7 @@ export function createNpmRunnerRuntime(
           native: {
             appInstallDir: appPaths.appInstallDir,
             snapshot,
+            createConsole: createNativeConsole,
             persist: (sessionSnapshot) => recovery.persist(sessionSnapshot),
           },
           recovery,
@@ -487,10 +488,7 @@ export class NpmRunnerModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
     // Before guards/pipes: errors and writes must also be uncacheable.
     consumer
-      .apply((_request: Request, response: Response, next: NextFunction) => {
-        response.setHeader('Cache-Control', 'no-store');
-        next();
-      })
+      .apply(noStoreMiddleware)
       .forRoutes({ path: 'npm-runs{/*path}', method: RequestMethod.ALL });
   }
 }

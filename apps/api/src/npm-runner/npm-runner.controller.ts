@@ -9,7 +9,6 @@ import {
   Query,
   Res,
 } from '@nestjs/common';
-import type { Type } from '@nestjs/common';
 import {
   ApiAcceptedResponse,
   ApiBadRequestResponse,
@@ -22,10 +21,10 @@ import {
   ApiServiceUnavailableResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
-  getSchemaPath,
 } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { plainToInstance } from 'class-transformer';
+import { envelope, errorEnvelope } from '@/common/swagger/api-envelope';
 import type { IApiResponse } from '@/common/interceptors/transform.interceptor';
 import { DangerousOperation } from '@/common/decorators/metadata';
 import { PollingEndpoint } from '@/common/decorators/throttle.decorator';
@@ -49,30 +48,6 @@ import type {
 } from '@/npm-runner/interfaces/npm-runner.types';
 import type { INpmRunnerController } from '@/npm-runner/interfaces/npm-runner.controller.interface';
 import { NpmRunnerService } from '@/npm-runner/npm-runner.service';
-
-const envelope = (entity: Type, statusCode: number) => ({
-  type: 'object' as const,
-  required: ['statusCode', 'message', 'code', 'data', 'timestamp', 'path'],
-  properties: {
-    statusCode: { type: 'integer' as const, example: statusCode },
-    message: { type: 'string' as const },
-    code: { type: 'string' as const, example: 'SUCCESS' },
-    data: { $ref: getSchemaPath(entity) },
-    timestamp: { type: 'string' as const, format: 'date-time' },
-    path: { type: 'string' as const },
-  },
-});
-const errorEnvelope = (statusCode: number, code: string) => ({
-  type: 'object' as const,
-  required: ['statusCode', 'message', 'code', 'timestamp', 'path'],
-  properties: {
-    statusCode: { type: 'integer' as const, example: statusCode },
-    message: { type: 'string' as const },
-    code: { type: 'string' as const, example: code },
-    timestamp: { type: 'string' as const, format: 'date-time' },
-    path: { type: 'string' as const },
-  },
-});
 
 @ApiTags('npm-runs')
 @ApiExtraModels(

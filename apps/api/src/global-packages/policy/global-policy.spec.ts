@@ -12,7 +12,7 @@ import {
   normalizeGlobalBins,
 } from '@/global-packages/policy/global-policy';
 import type { IGlobalProtectionInput } from '@/global-packages/interfaces/global-packages.runtime';
-import { parseRunnerPackageSpec } from '@/npm-runner/execution/runner-command';
+import { parseRunnerPackageSpec } from '@/core/toolchain/runner-spec.util';
 import { assessRisk } from '@/core/risk/risk';
 import * as sharedRisk from '@/core/risk/risk';
 import { validateConfirmation } from '@/core/risk/confirmation';

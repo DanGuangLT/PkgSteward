@@ -13,13 +13,13 @@ import { GLOBAL_REASON_CODES } from '@/global-packages/interfaces/global-package
 import type {
   IRunProcess,
   IRunProcessExit,
-} from '@/npm-runner/execution/runner-process';
+} from '@/core/toolchain/runner-process';
 import {
   AppException,
   ValidationException,
 } from '@/common/exceptions/app.exception';
-import { createRunLogStore } from '@/npm-runner/execution/runner-logs';
-import type { IRunLogStore } from '@/npm-runner/execution/runner-logs';
+import { createRunLogStore } from '@/core/toolchain/runner-logs';
+import type { IRunLogStore } from '@/core/toolchain/runner-logs';
 
 export interface IGlobalJobSeed {
   jobId: string;

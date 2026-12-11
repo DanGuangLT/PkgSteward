@@ -1,5 +1,6 @@
 import { win32 } from 'node:path';
-import type { IRunnerFs } from '@/npm-runner/interfaces/npm-runner.types';
+import { toWin32PathKey } from '@/common/utils/path.util';
+import type { IRunnerFs } from '@/core/toolchain/toolchain.types';
 import type { IPnpm10BinSlot } from '@/global-packages/interfaces/pnpm10-global.types';
 import type { IGlobalConfigIdentity } from '@/global-packages/interfaces/global-packages.runtime';
 import { isGlobalAbsolutePath } from '@/global-packages/execution/global-command';
@@ -11,7 +12,7 @@ import { readPnpm10File } from '@/global-packages/config/pnpm10-global-config';
 import {
   runnerIdentity,
   sameRunnerIdentity,
-} from '@/npm-runner/toolchain/runner-tool';
+} from '@/core/toolchain/runner-tool';
 // pnpm.cjs:102203-102430. Exact node/no-extra-args family, with path operands
 // substituted only from independently proven facts. No text is evaluated.
 const SHAPES = {
@@ -32,7 +33,7 @@ export interface IPnpm10ShimInput {
 }
 const safePath = (p: string): boolean =>
   isGlobalAbsolutePath(p) && !/[$%`!;&|<>^(){}\r\n"]/.test(p);
-const compare = (p: string): string => win32.resolve(p).toLowerCase();
+const compare = toWin32PathKey;
 
 export function provePnpm10Shim(input: IPnpm10ShimInput): boolean {
   if (

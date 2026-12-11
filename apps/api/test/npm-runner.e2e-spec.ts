@@ -50,8 +50,8 @@ import { NpmRunnerService } from '@/npm-runner/npm-runner.service';
 import type {
   IRunProcessCallbacks,
   IRunProcessExit,
-} from '@/npm-runner/execution/runner-process';
-import { resolveRunnerTool } from '@/npm-runner/toolchain/runner-tool';
+} from '@/core/toolchain/runner-process';
+import { resolveRunnerTool } from '@/core/toolchain/runner-tool';
 import {
   fsFixture,
   nodeFile,

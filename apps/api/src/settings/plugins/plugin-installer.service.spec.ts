@@ -49,7 +49,7 @@ import {
   PluginInstallerService,
 } from '@/settings/plugins/plugin-installer.service';
 import { PluginRegistryService } from '@/settings/plugins/plugin-registry.service';
-import { DEFAULT_PLUGINS_SETTINGS } from '@/settings/schema/settings.schema';
+import { DEFAULT_PLUGINS_SETTINGS } from '@/config/settings-schema';
 
 function makeSimpleZip(files: { name: string; content: Buffer }[]): Buffer {
   const locals: Buffer[] = [];

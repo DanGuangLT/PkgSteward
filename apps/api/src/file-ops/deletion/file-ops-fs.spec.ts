@@ -1,5 +1,5 @@
 import * as fs from 'node:fs/promises';
-import { PERMANENT_RM_OPTIONS } from '@/file-ops/deletion/file-deleter';
+import { PERMANENT_RM_OPTIONS } from '@/core/file-deletion/delete-target';
 import { createFileOpsFs } from '@/file-ops/deletion/file-ops-fs';
 
 jest.mock('node:fs/promises', () => ({

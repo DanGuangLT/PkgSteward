@@ -17,9 +17,8 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiTags,
-  getSchemaPath,
 } from '@nestjs/swagger';
-import type { Type } from '@nestjs/common';
+import { envelope, errorEnvelope } from '@/common/swagger/api-envelope';
 import { PollingEndpoint } from '@/common/decorators/throttle.decorator';
 import type { IApiResponse } from '@/common/interceptors/transform.interceptor';
 import { RefreshProjectDto } from '@/scanner/dto/refresh-project.dto';
@@ -34,33 +33,6 @@ import {
 } from '@/scanner/entities/scan.entity';
 import type { IScannerController } from '@/scanner/interfaces/scanner.controller.interface';
 import { ScannerService } from '@/scanner/scanner.service';
-
-const envelope = (entity: Type, statusCode: number, nullable = false) => ({
-  type: 'object' as const,
-  required: ['statusCode', 'message', 'code', 'data', 'timestamp', 'path'],
-  properties: {
-    statusCode: { type: 'integer' as const, example: statusCode },
-    message: { type: 'string' as const },
-    code: { type: 'string' as const, example: 'SUCCESS' },
-    data: nullable
-      ? { allOf: [{ $ref: getSchemaPath(entity) }], nullable: true }
-      : { $ref: getSchemaPath(entity) },
-    timestamp: { type: 'string' as const, format: 'date-time' },
-    path: { type: 'string' as const },
-  },
-});
-
-const errorEnvelope = (statusCode: number, code: string) => ({
-  type: 'object' as const,
-  required: ['statusCode', 'message', 'code', 'timestamp', 'path'],
-  properties: {
-    statusCode: { type: 'integer' as const, example: statusCode },
-    message: { type: 'string' as const },
-    code: { type: 'string' as const, example: code },
-    timestamp: { type: 'string' as const, format: 'date-time' },
-    path: { type: 'string' as const },
-  },
-});
 
 @ApiTags('scans')
 @ApiExtraModels(

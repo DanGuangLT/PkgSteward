@@ -6,7 +6,7 @@ import type { INativeChild } from './native-console-supervisor';
 import type {
   IWindowsNativeConsole,
   NativeIdentityResult,
-} from '../../platform/windows/windows-native-console';
+} from '@/platform/interfaces/native-console.interface';
 
 const identity = {
   jobId: '11111111-1111-4111-8111-111111111111',

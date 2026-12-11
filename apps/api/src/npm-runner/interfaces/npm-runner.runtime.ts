@@ -13,7 +13,7 @@ import type {
 import type {
   IRunProcess,
   IRunProcessCallbacks,
-} from '@/npm-runner/execution/runner-process';
+} from '@/core/toolchain/runner-process';
 import type {
   INativeInitCommand,
   INativeSessionIdentity,
@@ -25,8 +25,8 @@ import type {
 import type {
   INativeConsolePreflight,
   NativePreflightResult,
-} from '@/platform/windows/windows-native-console';
-import type { IWindowsRunnerProcess } from '@/platform/windows/windows-runner-process';
+} from '@/platform/interfaces/native-console.interface';
+import type { IWindowsRunnerProcess } from '@/platform/interfaces/runner-process.interface';
 
 export const NPM_RUNNER_RUNTIME = Symbol('NPM_RUNNER_RUNTIME');
 export const NPM_RUNNER_FS = Symbol('NPM_RUNNER_FS');

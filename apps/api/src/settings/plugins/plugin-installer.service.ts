@@ -34,6 +34,7 @@ import {
   toComparable,
   toPathPlatform,
 } from '@/common/utils/path.util';
+import { EXTERNAL_ENDPOINTS } from '@/config/external-endpoints';
 import { AppPathsService } from '@/core/app-paths/app-paths.service';
 import {
   isDataDirWriteError,
@@ -77,7 +78,7 @@ import {
   MAX_PLUGIN_UNCOMPRESSED_BYTES,
 } from '@/settings/plugins/safe-archive.util';
 import type { IExtractedArchiveFile } from '@/settings/plugins/safe-archive.util';
-import type { IPluginsSettings } from '@/settings/schema/settings.schema';
+import type { IPluginsSettings } from '@/config/settings-schema';
 
 const PREVIEW_TTL_MS = 10 * 60 * 1000;
 const MAX_STORED_PREVIEWS = 20;
@@ -1037,13 +1038,19 @@ export class PluginInstallerService implements OnModuleInit, OnModuleDestroy {
     pluginsSettings: IPluginsSettings,
     rawInput: string,
   ): Promise<{ downloadUrl: string; fallbackName: string }> {
-    const npmMatch =
-      /^(?:npm:|https?:\/\/(?:www\.)?npmjs\.com\/package\/)([^\s?#]+)$/i.exec(
-        rawInput,
-      );
+    const escapeRegExp = (value: string) =>
+      value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const npmHostPattern = EXTERNAL_ENDPOINTS.npmWebHosts
+      .map(escapeRegExp)
+      .join('|');
+    const npmRegex = new RegExp(
+      `^(?:npm:|https?:\\/\\/(?:${npmHostPattern})\\/package\\/)([^\\s?#]+)$`,
+      'i',
+    );
+    const npmMatch = npmRegex.exec(rawInput);
     if (npmMatch) {
       const pkgName = npmMatch[1].replace(/\/+$/, '');
-      const metaUrl = `https://registry.npmjs.org/${encodeURIComponent(pkgName).replace(/%2F/gi, '%2f')}/latest`;
+      const metaUrl = `${EXTERNAL_ENDPOINTS.npmRegistryOrigin}/${encodeURIComponent(pkgName).replace(/%2F/gi, '%2f')}/latest`;
       const { buffer } = await this.downloadRemoteBytes(
         metaUrl,
         pluginsSettings.trustedRegistries,
@@ -1070,13 +1077,14 @@ export class PluginInstallerService implements OnModuleInit, OnModuleDestroy {
       };
     }
 
-    const ghMatch =
-      /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(
-        rawInput,
-      );
+    const ghRegex = new RegExp(
+      `^${escapeRegExp(EXTERNAL_ENDPOINTS.githubOrigin)}\\/([A-Za-z0-9_.-]+)\\/([A-Za-z0-9_.-]+?)(?:\\.git)?\\/?$`,
+      'i',
+    );
+    const ghMatch = ghRegex.exec(rawInput);
     if (ghMatch) {
       const [, owner, repo] = ghMatch;
-      const mainZip = `https://codeload.github.com/${owner}/${repo}/zip/refs/heads/main`;
+      const mainZip = `${EXTERNAL_ENDPOINTS.githubCodeloadOrigin}/${owner}/${repo}/zip/refs/heads/main`;
       return { downloadUrl: mainZip, fallbackName: `${repo}.zip` };
     }
 
@@ -1202,7 +1210,8 @@ export class PluginInstallerService implements OnModuleInit, OnModuleDestroy {
       if (
         status === 404 &&
         !ghFallbackTried &&
-        validated.url.hostname.toLowerCase() === 'codeload.github.com' &&
+        validated.url.hostname.toLowerCase() ===
+          EXTERNAL_ENDPOINTS.githubCodeloadHost &&
         validated.url.pathname.endsWith('/zip/refs/heads/main')
       ) {
         ghFallbackTried = true;

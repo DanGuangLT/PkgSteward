@@ -33,6 +33,7 @@ import {
   readRawSettingsOverrides,
   STARTUP_CORRUPT_SETTINGS_BACKUP_KEY,
 } from '@/config/config-loader';
+import { EXTERNAL_ENDPOINTS } from '@/config/external-endpoints';
 import { AppMode, validateEnv } from '@/config/environment/env.validation';
 import { parseScanRootPaths } from '@/config/environment/scan-roots';
 import { AppPathsService } from '@/core/app-paths/app-paths.service';
@@ -82,14 +83,14 @@ import {
   migrateLegacyFlatSettings,
   parseStructuredSettingsOverrides,
   SETTINGS_SCHEMA_VERSION,
-} from '@/settings/schema/settings.schema';
+} from '@/config/settings-schema';
 import type {
   IRuntimeSettings,
   IServerSettings,
   ISettingsDocument,
   ISettingsOverrides,
   PrimitiveConfigValue,
-} from '@/settings/schema/settings.schema';
+} from '@/config/settings-schema';
 
 export const SETTINGS_PROCESS_ENV = Symbol('SETTINGS_PROCESS_ENV');
 const PREVIEW_TTL_MS = 10 * 60 * 1000;
@@ -995,7 +996,7 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
           globalPrefix: validated.GLOBAL_PREFIX ?? 'api',
           version: validated.VERSION ?? '1',
           listOriginCors:
-            validated.LIST_ORIGIN_CORS ?? 'http://localhost:24680',
+            validated.LIST_ORIGIN_CORS ?? EXTERNAL_ENDPOINTS.defaultCorsOrigin,
           exportSwaggerApiJson: validated.EXPORT_SWAGGER_API_JSON ?? true,
         },
       };

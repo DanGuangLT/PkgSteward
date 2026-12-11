@@ -3,11 +3,8 @@ import {
   RUN_FAILURE_CODES,
   RUN_STATUSES,
   RUN_WARNING_CODES,
-} from '@/npm-runner/interfaces/npm-runner.types';
-import type {
-  IRunLogPage,
-  RunStatus,
-} from '@/npm-runner/interfaces/npm-runner.types';
+} from '@/core/toolchain/toolchain.types';
+import type { IRunLogPage, RunStatus } from '@/core/toolchain/toolchain.types';
 
 export const GLOBAL_MANAGERS = ['npm', 'pnpm', 'yarn'] as const;
 export type GlobalManager = (typeof GLOBAL_MANAGERS)[number];

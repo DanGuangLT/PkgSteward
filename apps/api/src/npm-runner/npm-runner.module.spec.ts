@@ -3,7 +3,7 @@ import { win32 } from 'node:path';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
 import type { IProcessSnapshot } from '@/platform/interfaces/process-snapshot.interface';
-import type { IWindowsRunnerProcess } from '@/platform/windows/windows-runner-process';
+import type { IWindowsRunnerProcess } from '@/platform/interfaces/runner-process.interface';
 import { createNpmRunnerRuntime } from '@/npm-runner/npm-runner.module';
 import {
   fsFixture,

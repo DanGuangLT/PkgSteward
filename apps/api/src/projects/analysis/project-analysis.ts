@@ -1,4 +1,5 @@
 import * as semver from 'semver';
+import { isAllowedAdvisoryHost } from '@/config/external-endpoints';
 import type {
   IProjectAnalysisDeps,
   IRegistryPackageMetadata,
@@ -213,7 +214,7 @@ function advisoryUrl(value: unknown): string | null {
       !url.username &&
       !url.password &&
       !url.port &&
-      (url.hostname === 'github.com' || url.hostname === 'www.npmjs.com') &&
+      isAllowedAdvisoryHost(url.hostname) &&
       url.pathname.startsWith('/advisories/') &&
       url.pathname.length > '/advisories/'.length
       ? url.href

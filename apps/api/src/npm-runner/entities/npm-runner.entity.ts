@@ -13,8 +13,6 @@ import type {
   IRecoveryClearResult,
   IRunJob,
   IRunLatestHold,
-  IRunLogChunk,
-  IRunLogPage,
   IRunStart,
   IRunnerContext,
   IRunnerScript,
@@ -24,6 +22,12 @@ import type {
   IRunnerWorkspace,
   RunDependencyGroup,
 } from '@/npm-runner/interfaces/npm-runner.types';
+import {
+  RunLogChunkEntity,
+  RunLogPageEntity,
+} from '@/core/toolchain/runner-log.entity';
+
+export { RunLogChunkEntity, RunLogPageEntity };
 
 export class RunnerScriptEntity implements IRunnerScript {
   @ApiProperty() name!: string;
@@ -149,20 +153,4 @@ export class RunJobEntity extends RunStartEntity implements IRunJob {
   @ApiPropertyOptional({ type: () => RunRecoveryHoldEntity, nullable: true })
   @Type(() => RunRecoveryHoldEntity)
   recoveryHold?: RunRecoveryHoldEntity | null;
-}
-export class RunLogChunkEntity implements IRunLogChunk {
-  @ApiProperty({ minimum: 0 }) seq!: number;
-  @ApiProperty({ enum: ['stdout', 'stderr'] }) stream!: IRunLogChunk['stream'];
-  @ApiProperty() text!: string;
-}
-export class RunLogPageEntity implements IRunLogPage {
-  @ApiProperty({ format: 'uuid' }) jobId!: string;
-  @ApiProperty({ minimum: 0 }) firstCursor!: number;
-  @ApiProperty({ minimum: 0 }) nextCursor!: number;
-  @ApiProperty({ minimum: 0 }) endCursor!: number;
-  @ApiProperty() truncated!: boolean;
-  @ApiProperty({ minimum: 0 }) droppedBytes!: number;
-  @ApiProperty({ type: [RunLogChunkEntity] })
-  @Type(() => RunLogChunkEntity)
-  chunks!: RunLogChunkEntity[];
 }

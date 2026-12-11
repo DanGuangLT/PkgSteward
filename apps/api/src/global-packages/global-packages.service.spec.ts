@@ -4,7 +4,7 @@ import { parse, stringify } from 'yaml';
 import { AppException } from '@/common/exceptions/app.exception';
 import * as locationAdapter from '@/global-packages/discovery/global-location';
 import * as inventoryAdapter from '@/global-packages/discovery/global-inventory';
-import * as npmOverlayAdapter from '@/global-packages/discovery/npm-overlay';
+import * as npmOverlayAdapter from '@/global-packages/discovery/npm-overlay-facts';
 import { GlobalRegistry } from '@/global-packages/registry/global-registry';
 import { GlobalPackagesService } from '@/global-packages/global-packages.service';
 import { readPnpmGlobalConfig } from '@/global-packages/config/pnpm-global-config';

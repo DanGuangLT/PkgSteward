@@ -4,23 +4,23 @@ import {
   NotFoundException,
 } from '@/common/exceptions/app.exception';
 import { pathApi, toComparable } from '@/common/utils/path.util';
-import { readRunnerInput } from '@/npm-runner/toolchain/runner-input';
+import { readRunnerInput } from '@/core/toolchain/runner-input';
 import {
   readRunnerFile,
   runnerIdentity,
   sameRunnerIdentity,
-} from '@/npm-runner/toolchain/runner-tool';
+} from '@/core/toolchain/runner-tool';
 import type {
   IRunnerFs,
   IRunnerFileIdentity,
   IRunnerTool,
   IRunnerInput,
-} from '@/npm-runner/interfaces/npm-runner.types';
+} from '@/core/toolchain/toolchain.types';
 import {
   isProjectRecord,
   jsonDepthWithinLimit,
-} from '@/projects/locks/project-lock-common';
-import { isRunnerPath } from '@/npm-runner/dto/runner-path-query.dto';
+} from '@/common/utils/structured-data.util';
+import { isRunnerPath } from '@/core/toolchain/runner-spec.util';
 import {
   parsePmPin,
   getPmTargetReason,

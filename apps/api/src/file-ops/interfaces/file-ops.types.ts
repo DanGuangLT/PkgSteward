@@ -3,9 +3,18 @@ import type {
   IConfirmationInput,
   IRisk,
 } from '@/core/risk/interfaces/risk.types';
-import type { IFileDeleterDeps } from '@/file-ops/deletion/file-deleter';
-import type { RecycleFailureCode } from '@/platform/interfaces/recycle-bin.interface';
+import type {
+  DeleteErrorCode,
+  DeleteOutcome,
+  DeleteTargetKind,
+  DeleteTargetMethod,
+  IFileDeleterDeps,
+} from '@/core/file-deletion/delete-target';
 import type { IScanFs } from '@/scanner/interfaces/scanner.types';
+
+export type { DeleteErrorCode, DeleteOutcome, IFileDeleterDeps };
+export type FileOpsKind = DeleteTargetKind;
+export type FileOpsMethod = DeleteTargetMethod;
 
 export type GitStatusResult =
   | { state: 'clean' }
@@ -34,34 +43,8 @@ export interface IGitProbe {
   ): Promise<GitTrackedResult>;
 }
 
-export type FileOpsKind =
-  | 'project'
-  | 'node_modules'
-  | 'orphan_node_modules'
-  | 'build_cache'
-  | 'project_content';
-
 export type CleanupKind =
   'node_modules' | 'orphan_node_modules' | 'build_cache';
-
-export type FileOpsMethod = 'permanent' | 'recycle';
-
-export type DeleteErrorCode =
-  | 'FILE_IN_USE'
-  | 'ACCESS_DENIED'
-  | 'TARGET_GONE'
-  | 'PATH_TOO_LONG'
-  | 'DELETE_FAILED'
-  | RecycleFailureCode;
-
-export type DeleteOutcome =
-  | { method: FileOpsMethod; status: 'success' }
-  | {
-      method: FileOpsMethod;
-      status: 'failed';
-      errorCode: DeleteErrorCode;
-      mayBePartial: boolean;
-    };
 
 export type TargetFailureCode =
   | PathCheckFailureCode

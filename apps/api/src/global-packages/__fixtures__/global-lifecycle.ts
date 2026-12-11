@@ -17,9 +17,9 @@ import type {
   IRunProcess,
   IRunProcessCallbacks,
   IRunProcessExit,
-} from '@/npm-runner/execution/runner-process';
+} from '@/core/toolchain/runner-process';
 import type { IAuditRecord } from '@/core/audit-log/interfaces/audit-log.types';
-import { runnerIdentity } from '@/npm-runner/toolchain/runner-tool';
+import { runnerIdentity } from '@/core/toolchain/runner-tool';
 import { getGlobalRisk } from '@/global-packages/policy/global-policy';
 import { snapshotGlobalPreviewFacts } from '@/global-packages/policy/global-preview';
 import {

@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { execa } from 'execa';
 import { NotFoundException } from '@/common/exceptions/app.exception';
-import { readProjectInput } from '@/projects/input/project-input';
+import { readProjectInput } from '@/core/toolchain/project-input';
 import { buildProjectInventory } from '@/projects/analysis/project-inventory';
 import { ProjectsService } from '@/projects/projects.service';
 import type {
@@ -19,7 +19,7 @@ import type {
 } from '@/projects/interfaces/projects.types';
 
 jest.mock('execa', () => ({ execa: jest.fn() }));
-jest.mock('@/projects/input/project-input', () => ({
+jest.mock('@/core/toolchain/project-input', () => ({
   readProjectInput: jest.fn(),
 }));
 jest.mock('@/projects/analysis/project-inventory', () => ({

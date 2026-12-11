@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { valid as validVersion, validRange } from 'semver';
 import { isAlias, isMap, isScalar, isSeq, parseDocument } from 'yaml';
 import { AppException } from '@/common/exceptions/app.exception';
+import { toWin32PathKey } from '@/common/utils/path.util';
 import type {
   IGlobalInventoryDeps,
   IGlobalInventoryResult,
@@ -20,8 +21,8 @@ import type {
   IPnpm10DependencyFacts,
   IPnpm10GlobalProjectFacts,
 } from '@/global-packages/interfaces/pnpm10-global.types';
-import type { IRunnerFileIdentity } from '@/npm-runner/interfaces/npm-runner.types';
-import { runnerIdentity } from '@/npm-runner/toolchain/runner-tool';
+import type { IRunnerFileIdentity } from '@/core/toolchain/toolchain.types';
+import { runnerIdentity } from '@/core/toolchain/runner-tool';
 import {
   parsePnpm10Json,
   readPnpm10File,
@@ -54,7 +55,7 @@ const failed = (reason = 'INVENTORY_FAILED'): never => {
     { reason },
   );
 };
-const key = (p: string): string => win32.resolve(p).toLowerCase();
+const key = toWin32PathKey;
 const inside = (p: string, parent: string): boolean =>
   key(p).startsWith(`${key(parent)}\\`);
 const record = (v: unknown): v is Record<string, unknown> =>

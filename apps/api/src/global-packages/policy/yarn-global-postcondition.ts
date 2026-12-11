@@ -1,6 +1,7 @@
 import { win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { AppException } from '@/common/exceptions/app.exception';
+import { toWin32PathKey } from '@/common/utils/path.util';
 import type { IGlobalInventoryResult } from '@/global-packages/discovery/global-inventory';
 import type {
   IGlobalPreviewFacts,
@@ -21,7 +22,7 @@ import type {
   IYarnDependencyFacts,
 } from '@/global-packages/interfaces/yarn-global.types';
 
-const key = (path: string) => win32.resolve(path).toLowerCase();
+const key = toWin32PathKey;
 const bins = (value: IYarnDependencyFacts['bins']) =>
   [...value]
     .map(({ name, target }) => ({ name, target }))

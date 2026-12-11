@@ -7,7 +7,7 @@ import {
 import { planPinEdit } from '@/package-managers/pinning/pm-manifest';
 import { pmIoFixture } from '@/package-managers/__fixtures__/pm-io.fixture';
 import { key, root, tool } from '@/npm-runner/__fixtures__/runner-test.fixture';
-import type { IRunnerTool } from '@/npm-runner/interfaces/npm-runner.types';
+import type { IRunnerTool } from '@/core/toolchain/toolchain.types';
 import {
   AppException,
   ForbiddenException,

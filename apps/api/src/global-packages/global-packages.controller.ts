@@ -9,7 +9,6 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import type { Type } from '@nestjs/common';
 import {
   ApiAcceptedResponse,
   ApiBadRequestResponse,
@@ -22,9 +21,9 @@ import {
   ApiServiceUnavailableResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
-  getSchemaPath,
 } from '@nestjs/swagger';
 import { plainToInstance } from 'class-transformer';
+import { envelope } from '@/common/swagger/api-envelope';
 import type { IApiResponse } from '@/common/interceptors/transform.interceptor';
 import { DangerousOperation } from '@/common/decorators/metadata';
 import { PollingEndpoint } from '@/common/decorators/throttle.decorator';
@@ -54,21 +53,6 @@ import {
   GlobalOutdatedResultEntity,
   GlobalSnapshotEntity,
 } from '@/global-packages/entities/global-packages.entity';
-
-const envelope = (entity: Type, statusCode: number, nullable = false) => ({
-  type: 'object' as const,
-  required: ['statusCode', 'message', 'code', 'data', 'timestamp', 'path'],
-  properties: {
-    statusCode: { type: 'integer' as const, example: statusCode },
-    message: { type: 'string' as const },
-    code: { type: 'string' as const, example: 'SUCCESS' },
-    data: nullable
-      ? { allOf: [{ $ref: getSchemaPath(entity) }], nullable: true }
-      : { $ref: getSchemaPath(entity) },
-    timestamp: { type: 'string' as const, format: 'date-time' },
-    path: { type: 'string' as const },
-  },
-});
 
 @ApiTags('global-packages')
 @ApiExtraModels(

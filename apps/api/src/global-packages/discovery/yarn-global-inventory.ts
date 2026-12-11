@@ -2,6 +2,7 @@ import * as classicLock from '@yarnpkg/lockfile';
 import { win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { AppException } from '@/common/exceptions/app.exception';
+import { toWin32PathKey } from '@/common/utils/path.util';
 import {
   parsePnpm10Json,
   readPnpm10File,
@@ -42,21 +43,23 @@ import {
 import type {
   IRunnerFileIdentity,
   IRunnerFs,
-} from '@/npm-runner/interfaces/npm-runner.types';
+} from '@/core/toolchain/toolchain.types';
 import {
   runnerIdentity,
   sameRunnerIdentity,
-} from '@/npm-runner/toolchain/runner-tool';
+} from '@/core/toolchain/runner-tool';
 import {
   isProjectRecord,
+  yamlDepthWithinLimit,
+} from '@/common/utils/structured-data.util';
+import {
   PROJECT_LOCK_BYTES,
   PROJECT_LOCK_RECORDS,
   registrySourceName,
-  yamlDepthWithinLimit,
-} from '@/projects/locks/project-lock-common';
+} from '@/core/npm-registry/registry-spec.util';
 import * as semver from 'semver';
 
-const key = (path: string) => win32.resolve(path).toLowerCase();
+const key = toWin32PathKey;
 const inside = (path: string, parent: string): boolean =>
   key(path) === key(parent) || key(path).startsWith(`${key(parent)}\\`);
 const binStem = (name: string): string =>

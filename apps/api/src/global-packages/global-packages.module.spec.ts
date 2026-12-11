@@ -12,7 +12,7 @@ import {
 } from '@/global-packages/global-packages.module';
 import type { IGlobalRuntimeBindings } from '@/global-packages/global-packages.module';
 import * as globalCwdCleanup from '@/global-packages/discovery/global-cwd-cleanup';
-import * as runnerTools from '@/npm-runner/toolchain/runner-tool';
+import * as runnerTools from '@/core/toolchain/runner-tool';
 import { GlobalPackagesService } from '@/global-packages/global-packages.service';
 import { discoverGlobalLocation } from '@/global-packages/discovery/global-location';
 import type { IGlobalProbeOptions } from '@/global-packages/interfaces/global-packages.runtime';
@@ -30,8 +30,8 @@ import {
   testProcess,
   testRuntime,
 } from '@/global-packages/__fixtures__/global-lifecycle';
-import type { launchRun } from '@/npm-runner/execution/runner-process';
-import type { RunnerStopOutcome } from '@/platform/windows/windows-runner-process';
+import type { launchRun } from '@/core/toolchain/runner-process';
+import type { RunnerStopOutcome } from '@/platform/interfaces/runner-process.interface';
 
 function bindings() {
   const f = testRuntime();

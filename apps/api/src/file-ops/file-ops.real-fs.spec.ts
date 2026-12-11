@@ -11,8 +11,8 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createDiskFs } from '@/disk-usage/traversal/disk-usage-walker';
-import { deleteTarget } from '@/file-ops/deletion/file-deleter';
+import { createDiskFs } from '@/core/fs/disk-fs';
+import { deleteTarget } from '@/core/file-deletion/delete-target';
 import { createFileOpsFs } from '@/file-ops/deletion/file-ops-fs';
 import { measureTarget } from '@/file-ops/tree/file-ops-measure';
 import { createRecycleBin } from '@/platform/recycle/recycle-bin.factory';

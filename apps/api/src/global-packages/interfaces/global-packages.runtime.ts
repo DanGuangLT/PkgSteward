@@ -2,7 +2,7 @@ import type {
   IRunnerFileIdentity,
   IRunnerFs,
   IRunnerTool,
-} from '@/npm-runner/interfaces/npm-runner.types';
+} from '@/core/toolchain/toolchain.types';
 import type {
   GlobalAction,
   GlobalManager,
@@ -13,7 +13,7 @@ import type {
   IPnpm10GlobalConfig,
   IPnpm10GlobalInventoryFacts,
 } from '@/global-packages/interfaces/pnpm10-global.types';
-import type { IFileDeleterDeps } from '@/file-ops/deletion/file-deleter';
+import type { IFileDeleterDeps } from '@/core/file-deletion/delete-target';
 import type {
   IPnpmGlobalConfig,
   IPnpmGlobalGroupFacts,
@@ -27,7 +27,7 @@ import type {
 import type {
   IRunProcess,
   IRunProcessCallbacks,
-} from '@/npm-runner/execution/runner-process';
+} from '@/core/toolchain/runner-process';
 
 export type IGlobalTool = Omit<IRunnerTool, 'manager'> & {
   manager: GlobalManager;

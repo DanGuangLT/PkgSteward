@@ -8,7 +8,7 @@ import { riskIncreased } from '@/core/risk/risk';
 import {
   runnerIdentity,
   sameRunnerIdentity,
-} from '@/npm-runner/toolchain/runner-tool';
+} from '@/core/toolchain/runner-tool';
 import { toComparable } from '@/common/utils/path.util';
 import {
   assessPmPinChange,

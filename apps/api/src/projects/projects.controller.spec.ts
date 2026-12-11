@@ -42,7 +42,7 @@ import {
   ProjectScriptEntity,
 } from '@/projects/entities/project.entity';
 import { analyzeProject } from '@/projects/analysis/project-analysis';
-import { ProjectRegistry } from '@/projects/registry/project-registry';
+import { ProjectRegistry } from '@/core/npm-registry/project-registry';
 import {
   createProjectRegistry,
   createProjectsRuntime,

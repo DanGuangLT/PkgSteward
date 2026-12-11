@@ -10,7 +10,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, rm } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { win32 } from 'node:path';
-import type { NextFunction, Request, Response } from 'express';
+import { noStoreMiddleware } from '@/common/middleware/no-store.middleware';
+import { toWin32PathKey } from '@/common/utils/path.util';
 import {
   AppException,
   NotFoundException,
@@ -31,10 +32,10 @@ import { ProjectsService } from '@/projects/projects.service';
 import { ScannerModule } from '@/scanner/scanner.module';
 import { ScannerService } from '@/scanner/scanner.service';
 import { PlatformModule } from '@/platform/platform.module';
-import { PROCESS_SNAPSHOT } from '@/platform/interfaces/process-snapshot.interface';
-import type { IProcessSnapshot } from '@/platform/interfaces/process-snapshot.interface';
-import { createWindowsRunnerProcess } from '@/platform/windows/windows-runner-process';
-import type { IWindowsRunnerProcess } from '@/platform/windows/windows-runner-process';
+import {
+  WINDOWS_RUNNER_PROCESS,
+  type IWindowsRunnerProcess,
+} from '@/platform/interfaces/runner-process.interface';
 import type { GlobalManager } from '@/global-packages/interfaces/global-packages.types';
 import type {
   GlobalProbeSpawn,
@@ -56,19 +57,16 @@ import {
   removeOwnGlobalCwd,
   sweepStaleGlobalCwds,
 } from '@/global-packages/discovery/global-cwd-cleanup';
-import { createRunnerFs } from '@/npm-runner/toolchain/runner-input';
-import {
-  resolveRunnerTool,
-  runnerFailure,
-} from '@/npm-runner/toolchain/runner-tool';
+import { createRunnerFs } from '@/core/toolchain/runner-fs';
+import { resolveRunnerTool, runnerFailure } from '@/core/toolchain/runner-tool';
 import { resolveYarnGlobalTool } from '@/global-packages/execution/yarn-global-command';
 import {
   assertGlobalLauncher,
   isGlobalAbsolutePath,
   isPnpmGlobalVersion,
 } from '@/global-packages/execution/global-command';
-import { launchRun } from '@/npm-runner/execution/runner-process';
-import type { IRunProcess } from '@/npm-runner/execution/runner-process';
+import { launchRun } from '@/core/toolchain/runner-process';
+import type { IRunProcess } from '@/core/toolchain/runner-process';
 import { GlobalPackagesController } from '@/global-packages/global-packages.controller';
 import { GlobalPackagesService } from '@/global-packages/global-packages.service';
 
@@ -117,7 +115,7 @@ export function createGlobalPackagesRuntime(
   const retainedProbes = new Set<IRunProcess>();
   let unknownLaunch = false;
   let verification: Promise<boolean> | null = null;
-  const key = (path: string) => win32.resolve(path).toLowerCase();
+  const key = toWin32PathKey;
   const clock = {
     now: Date.now,
     setTimeout: (callback: () => void, milliseconds: number) =>
@@ -329,17 +327,7 @@ export function createGlobalPackagesRuntime(
     },
     {
       provide: GLOBAL_PACKAGES_PROCESS,
-      inject: [PROCESS_SNAPSHOT],
-      useFactory: (snapshot: IProcessSnapshot): IWindowsRunnerProcess | null =>
-        process.platform === 'win32'
-          ? createWindowsRunnerProcess({
-              snapshot,
-              systemRoot: process.env.SystemRoot,
-              now: Date.now,
-              sleep: (milliseconds) =>
-                new Promise((resolve) => setTimeout(resolve, milliseconds)),
-            })
-          : null,
+      useExisting: WINDOWS_RUNNER_PROCESS,
     },
     {
       provide: GLOBAL_PACKAGES_RUNTIME,
@@ -444,14 +432,9 @@ export class GlobalPackagesModule
   }
 
   configure(consumer: MiddlewareConsumer): void {
-    consumer
-      .apply((_request: Request, response: Response, next: NextFunction) => {
-        response.setHeader('Cache-Control', 'no-store');
-        next();
-      })
-      .forRoutes({
-        path: 'global-packages{/*path}',
-        method: RequestMethod.ALL,
-      });
+    consumer.apply(noStoreMiddleware).forRoutes({
+      path: 'global-packages{/*path}',
+      method: RequestMethod.ALL,
+    });
   }
 }
