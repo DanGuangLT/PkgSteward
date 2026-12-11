@@ -319,6 +319,7 @@ describe('M7 preview construction and server confirmation', () => {
     expect(pnpm10InstallPreview.sharedPackages?.length).toBeGreaterThan(0);
 
     for (const protectedPkg of [
+      'node',
       'npm',
       'corepack',
       '@pnpm/exe.win32-x64',

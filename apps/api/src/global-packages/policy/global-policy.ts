@@ -18,6 +18,7 @@ import type {
 import { parseRunnerPackageSpec } from '@/npm-runner/execution/runner-command';
 
 export const GLOBAL_PROTECTED_PACKAGES = [
+  'node',
   'npm',
   'corepack',
   'pnpm',

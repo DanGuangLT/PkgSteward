@@ -3030,7 +3030,7 @@ describe.each(TEST_NPM_VERSIONS)('M7 execute/preview (npm %s)', (v) => {
       'global-packages.install:result',
     ]);
 
-    for (const pkgName of ['npm', 'corepack', 'pkgsteward']) {
+    for (const pkgName of ['node', 'npm', 'corepack', 'pkgsteward']) {
       await expectGlobalReason(
         () =>
           f.service.preview(
