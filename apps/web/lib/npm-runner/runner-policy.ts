@@ -4,6 +4,7 @@ import { initialRunnerLogs } from "./runner-log-view.ts"
 import type {
   ConsoleShell,
   RunAction,
+  RunDependencyGroup,
   RunJob,
   RunLatestHold,
   RunLatestResult,
@@ -14,6 +15,11 @@ import type {
 import type { RunnerLogs } from "@/lib/npm-runner/runner-log-view"
 
 export const CONSOLE_SHELLS: readonly ConsoleShell[] = ["cmd", "powershell"]
+export const RUN_DEPENDENCY_GROUPS: readonly RunDependencyGroup[] = [
+  "dependencies",
+  "devDependencies",
+  "optionalDependencies",
+]
 
 export function normalizeConsoleShell(value: unknown): ConsoleShell {
   return value === "powershell" ? "powershell" : "cmd"
@@ -24,6 +30,8 @@ export function withoutConsoleShell(
 ): Omit<RunnerSelection, "consoleShell"> {
   const next: Omit<RunnerSelection, "consoleShell"> = { action: selection.action }
   if (selection.package !== undefined) next.package = selection.package
+  if (selection.packages !== undefined) next.packages = [...selection.packages]
+  if (selection.dependencyGroup !== undefined) next.dependencyGroup = selection.dependencyGroup
   if (selection.script !== undefined) next.script = selection.script
   return next
 }
@@ -52,7 +60,14 @@ export interface RunnerError {
   conflict?: RunnerConflict
   recoveryHold?: RunRecoveryHold
 }
-export interface RunnerSelection { action: RunAction; package?: string; script?: string; consoleShell?: ConsoleShell }
+export interface RunnerSelection {
+  action: RunAction
+  package?: string
+  packages?: string[]
+  dependencyGroup?: RunDependencyGroup
+  script?: string
+  consoleShell?: ConsoleShell
+}
 export interface RunnerState {
   phase: "idle" | "starting" | "tracking" | "lost"
   context: RunnerContext | null
@@ -125,13 +140,49 @@ function validPackage(value: string, versionAllowed: boolean): boolean {
   const safeExact = exact !== null && exact.slice(1, 4).every(part => Number(part) <= Number.MAX_SAFE_INTEGER)
   return version.length <= 128 && (safeExact || /^[a-z][a-z0-9-]{0,63}$/.test(version))
 }
+function validScriptName(name: string): boolean {
+  return (
+    name.trim() === name
+    && !name.includes("..")
+    && !name.endsWith("/")
+    && !name.endsWith(".")
+    && /^[A-Za-z0-9][A-Za-z0-9:._/-]{0,127}$/.test(name)
+  )
+}
+
 function selectionError(context: RunnerContext, selection: RunnerSelection): string | null {
   switch (selection.action) {
-    case "install_all": case "update_all": return null
-    case "install_one": case "update_one": case "uninstall_one":
-      return typeof selection.package === "string" && validPackage(selection.package, selection.action === "install_one") ? null : "INVALID_PACKAGE_SPEC"
+    case "install_all":
+    case "update_all":
+    case "audit_fix":
+      return null
+    case "ci":
+      return context.warnings.includes("NO_LOCKFILE") ? "NO_LOCKFILE" : null
+    case "install_one": {
+      if (selection.dependencyGroup !== undefined && !RUN_DEPENDENCY_GROUPS.includes(selection.dependencyGroup)) {
+        return "INVALID_PACKAGE_SPEC"
+      }
+      return typeof selection.package === "string" && validPackage(selection.package, true) ? null : "INVALID_PACKAGE_SPEC"
+    }
+    case "update_one":
+    case "upgrade_one":
+    case "uninstall_one":
+      return typeof selection.package === "string" && validPackage(selection.package, false) ? null : "INVALID_PACKAGE_SPEC"
+    case "update_many": {
+      if (!Array.isArray(selection.packages) || selection.packages.length < 1 || selection.packages.length > 50) {
+        return "INVALID_PACKAGE_SPEC"
+      }
+      const seen = new Set<string>()
+      for (const entry of selection.packages) {
+        if (typeof entry !== "string" || !validPackage(entry, false) || seen.has(entry)) {
+          return "INVALID_PACKAGE_SPEC"
+        }
+        seen.add(entry)
+      }
+      return null
+    }
     case "script": {
-      if (!selection.script || !/^[A-Za-z0-9][A-Za-z0-9:_-]{0,127}$/.test(selection.script)) return "SCRIPT_NAME_UNSUPPORTED"
+      if (!selection.script || !validScriptName(selection.script)) return "SCRIPT_NAME_UNSUPPORTED"
       const declared = context.scripts.find(script => script.name === selection.script)
       return !declared ? "SCRIPT_NOT_FOUND" : !declared.eligible || !declared.command.trim() ? "SCRIPT_NAME_UNSUPPORTED" : null
     }
@@ -164,7 +215,9 @@ export function buildRunRequest(
     inputHash: context.inputHash,
     requestId,
   }
-  if (["install_one", "update_one", "uninstall_one"].includes(selection.action)) input.package = selection.package
+  if (["install_one", "update_one", "upgrade_one", "uninstall_one"].includes(selection.action)) input.package = selection.package
+  if (selection.action === "install_one" && selection.dependencyGroup !== undefined) input.dependencyGroup = selection.dependencyGroup
+  if (selection.action === "update_many" && selection.packages) input.packages = [...selection.packages]
   if (selection.action === "script") input.script = selection.script
   return input
 }

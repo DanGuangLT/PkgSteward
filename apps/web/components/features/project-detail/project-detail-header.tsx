@@ -14,7 +14,9 @@ import {
 import { useFormatter, useTranslations } from "next-intl"
 
 import { DiskSize } from "@/components/features/disk-usage/disk-usage-items"
+import { DisabledTooltip } from "@/components/shared/disabled-tooltip"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { useDateFormat } from "@/hooks/use-date-format"
 import type { ProjectAnalysisJob, ProjectDetail } from "@/lib/api/types"
 import { projectAuditIsClean } from "@/lib/projects/project-detail-list"
@@ -25,6 +27,13 @@ interface ProjectDetailHeaderProps {
   job: ProjectAnalysisJob | null
   metrics: ProjectDetailMetrics
   renderWarning(code: string): React.ReactNode
+  analysisDisabledReason?: string | null
+  analysisBusy?: boolean
+  onStartAnalysis?: () => void
+  onInspectDependencies?: () => void
+  onInspectOutdated?: () => void
+  onInspectAdvisories?: () => void
+  onInspectScripts?: () => void
 }
 
 export function ProjectDetailHeader({
@@ -32,6 +41,13 @@ export function ProjectDetailHeader({
   job,
   metrics,
   renderWarning,
+  analysisDisabledReason = null,
+  analysisBusy = false,
+  onStartAnalysis,
+  onInspectDependencies,
+  onInspectOutdated,
+  onInspectAdvisories,
+  onInspectScripts,
 }: ProjectDetailHeaderProps) {
   const t = useTranslations("projectDetail")
   const format = useFormatter()
@@ -66,12 +82,28 @@ export function ProjectDetailHeader({
               {detail.requestPath}
             </p>
           </div>
-          <p className="shrink-0 text-caption text-muted-foreground">
-            {t("summary.readAt")}{" "}
-            <time dateTime={detail.readAt} className="font-medium text-foreground">
-              {formatTimestamp(detail.readAt)}
-            </time>
-          </p>
+          <div className="flex shrink-0 flex-col items-start gap-2 md:items-end">
+            <p className="text-caption text-muted-foreground">
+              {t("summary.readAt")}{" "}
+              <time dateTime={detail.readAt} className="font-medium text-foreground">
+                {formatTimestamp(detail.readAt)}
+              </time>
+            </p>
+            {onStartAnalysis ? (
+              <DisabledTooltip reason={analysisDisabledReason}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={job === null ? "default" : "secondary"}
+                  disabled={Boolean(analysisDisabledReason) || analysisBusy}
+                  className="h-auto min-h-9 whitespace-normal"
+                  onClick={onStartAnalysis}
+                >
+                  {t(analysisBusy ? "status.starting" : job === null ? "analysis.headerStart" : "analysis.headerRecheck")}
+                </Button>
+              </DisabledTooltip>
+            ) : null}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -82,9 +114,11 @@ export function ProjectDetailHeader({
             </Badge>
           ) : null}
           {detail.lockfile ? (
-            <Badge variant="success" className="font-mono">
+            <Badge variant="success" className="h-auto min-h-6 max-w-full py-1 font-mono leading-tight whitespace-normal [overflow-wrap:anywhere]">
               <LockIcon aria-hidden="true" />
-              {detail.lockfile}
+              {detail.lockfileScope === "workspace"
+                ? t("summary.workspaceLockfile", { lockfile: detail.lockfile })
+                : detail.lockfile}
             </Badge>
           ) : (
             <Badge variant="outline">
@@ -110,8 +144,12 @@ export function ProjectDetailHeader({
       </section>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="flex min-w-0 flex-col gap-1.5 rounded-md border border-border bg-card p-4">
-          <div className="flex items-center justify-between gap-2 text-caption text-muted-foreground">
+        <button
+          type="button"
+          onClick={onInspectDependencies}
+          className="flex min-w-0 cursor-pointer flex-col gap-1.5 rounded-md border border-border bg-card p-4 text-left transition-colors hover:border-foreground/30 focus-ring"
+        >
+          <div className="flex w-full items-center justify-between gap-2 text-caption text-muted-foreground">
             <span>{t("kpi.dependencies")}</span>
             <PackageIcon className="size-4 shrink-0" aria-hidden="true" />
           </div>
@@ -119,10 +157,21 @@ export function ProjectDetailHeader({
             {format.number(metrics.dependencyCount)}
           </p>
           <p className="text-caption text-muted-foreground">{t("kpi.declaredInManifest")}</p>
-        </div>
+        </button>
 
-        <div className="flex min-w-0 flex-col gap-1.5 rounded-md border border-border bg-card p-4">
-          <div className="flex items-center justify-between gap-2 text-caption text-muted-foreground">
+        <button
+          type="button"
+          onClick={() => {
+            if (metrics.outdatedCount === null) {
+              if (!analysisDisabledReason && !analysisBusy) onStartAnalysis?.()
+              else onInspectDependencies?.()
+              return
+            }
+            onInspectOutdated?.()
+          }}
+          className="flex min-w-0 cursor-pointer flex-col gap-1.5 rounded-md border border-border bg-card p-4 text-left transition-colors hover:border-foreground/30 focus-ring"
+        >
+          <div className="flex w-full items-center justify-between gap-2 text-caption text-muted-foreground">
             <span>{t("kpi.outdated")}</span>
             <ArrowUpCircleIcon className="size-4 shrink-0" aria-hidden="true" />
           </div>
@@ -131,15 +180,26 @@ export function ProjectDetailHeader({
           </p>
           <p className="text-caption text-muted-foreground">
             {metrics.outdatedCount === null
-              ? t("kpi.notChecked")
+              ? (!analysisDisabledReason && onStartAnalysis ? `${t("kpi.notChecked")} · ${t("kpi.checkNowHint")}` : t("kpi.notChecked"))
               : metrics.outdatedCount === 0
                 ? t("kpi.allUpToDate")
-                : t("kpi.updatesAvailable")}
+                : `${t("kpi.updatesAvailable")} · ${t("kpi.inspectHint")}`}
           </p>
-        </div>
+        </button>
 
-        <div className="flex min-w-0 flex-col gap-1.5 rounded-md border border-border bg-card p-4">
-          <div className="flex items-center justify-between gap-2 text-caption text-muted-foreground">
+        <button
+          type="button"
+          onClick={() => {
+            if (metrics.advisoryCount === null) {
+              if (!analysisDisabledReason && !analysisBusy) onStartAnalysis?.()
+              else onInspectAdvisories?.()
+              return
+            }
+            onInspectAdvisories?.()
+          }}
+          className="flex min-w-0 cursor-pointer flex-col gap-1.5 rounded-md border border-border bg-card p-4 text-left transition-colors hover:border-foreground/30 focus-ring"
+        >
+          <div className="flex w-full items-center justify-between gap-2 text-caption text-muted-foreground">
             <span>{t("kpi.advisories")}</span>
             {metrics.criticalOrHighAdvisoryCount > 0 ? (
               <ShieldAlertIcon className="size-4 shrink-0" aria-hidden="true" />
@@ -163,15 +223,19 @@ export function ProjectDetailHeader({
           </div>
           <p className="text-caption text-muted-foreground">
             {metrics.advisoryCount === null
-              ? t("kpi.notChecked")
+              ? (!analysisDisabledReason && onStartAnalysis ? `${t("kpi.notChecked")} · ${t("kpi.checkNowHint")}` : t("kpi.notChecked"))
               : auditClean
                 ? t("kpi.noAdvisories")
-                : t("kpi.findingsFromAudit")}
+                : `${t("kpi.findingsFromAudit")} · ${t("kpi.inspectHint")}`}
           </p>
-        </div>
+        </button>
 
-        <div className="flex min-w-0 flex-col gap-1.5 rounded-md border border-border bg-card p-4">
-          <div className="flex items-center justify-between gap-2 text-caption text-muted-foreground">
+        <button
+          type="button"
+          onClick={onInspectScripts}
+          className="flex min-w-0 cursor-pointer flex-col gap-1.5 rounded-md border border-border bg-card p-4 text-left transition-colors hover:border-foreground/30 focus-ring"
+        >
+          <div className="flex w-full items-center justify-between gap-2 text-caption text-muted-foreground">
             <span>{t("kpi.scripts")}</span>
             <TerminalIcon className="size-4 shrink-0" aria-hidden="true" />
           </div>
@@ -179,7 +243,7 @@ export function ProjectDetailHeader({
             {format.number(metrics.scriptCount)}
           </p>
           <p className="text-caption text-muted-foreground">{t("kpi.scriptsDeclared")}</p>
-        </div>
+        </button>
       </div>
     </div>
   )

@@ -1,28 +1,52 @@
 "use client"
 
 import { useId } from "react"
-import type { ReactNode } from "react"
-import { AlertTriangleIcon, PlayIcon } from "lucide-react"
+import type { ReactNode, RefObject } from "react"
+import { AlertTriangleIcon, PlayIcon, XIcon } from "lucide-react"
 import { useTranslations } from "next-intl"
 
 import { DisabledTooltip } from "@/components/shared/disabled-tooltip"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { shouldShowNpm12TrustNotice } from "@/lib/api/error-reason"
-import type { ConsoleShell, RunnerContext } from "@/lib/api/types"
-import { runnerUsesPackage } from "@/lib/npm-runner/runner-display"
-import { CONSOLE_SHELLS, normalizeConsoleShell, withoutConsoleShell, type RunnerSelection } from "@/lib/npm-runner/runner-policy"
+import type { ConsoleShell, RunDependencyGroup, RunnerContext } from "@/lib/api/types"
+import { runnerUsesDependencyGroup, runnerUsesPackage, runnerUsesPackages } from "@/lib/npm-runner/runner-display"
+import { CONSOLE_SHELLS, RUN_DEPENDENCY_GROUPS, normalizeConsoleShell, withoutConsoleShell, type RunnerSelection } from "@/lib/npm-runner/runner-policy"
 import type messages from "@/messages/vi.json"
 
-const actions = ["install_all", "install_one", "update_all", "update_one", "uninstall_one", "script"] as const
+const actions = [
+  "install_all",
+  "install_one",
+  "update_all",
+  "update_one",
+  "upgrade_one",
+  "update_many",
+  "uninstall_one",
+  "ci",
+  "audit_fix",
+  "script",
+] as const
 
-export function NpmRunnerForm({ context, selection, blockedReason, shellDisabled = false, onChange, onRun, children }: {
+export function NpmRunnerForm({
+  context,
+  selection,
+  blockedReason,
+  shellDisabled = false,
+  packageInputRef,
+  runButtonRef,
+  onChange,
+  onRun,
+  children,
+}: {
   context: RunnerContext | null
   selection: RunnerSelection
   blockedReason: string | null
   shellDisabled?: boolean
+  packageInputRef?: RefObject<HTMLInputElement | null>
+  runButtonRef?: RefObject<HTMLButtonElement | null>
   onChange(selection: RunnerSelection): void
   onRun(): void
   children: ReactNode
@@ -97,6 +121,7 @@ export function NpmRunnerForm({ context, selection, blockedReason, shellDisabled
           <div className="min-w-0 space-y-2 md:col-span-2 lg:col-span-1">
             <Label htmlFor={`${id}-package`}>{t("form.package")}</Label>
             <Input
+              ref={packageInputRef}
               id={`${id}-package`}
               value={selection.package ?? ""}
               autoComplete="off"
@@ -106,8 +131,77 @@ export function NpmRunnerForm({ context, selection, blockedReason, shellDisabled
               onChange={event => onChange({ ...withoutConsoleShell(selection), package: event.target.value })}
             />
             <p id={`${id}-package-hint`} className="text-caption text-muted-foreground">
-              {t(selection.action === "install_one" ? "form.packageHint" : "form.packageNameHint")}
+              {t(selection.action === "install_one"
+                ? "form.packageHint"
+                : selection.action === "upgrade_one"
+                  ? "form.upgradePackageHint"
+                  : "form.packageNameHint")}
             </p>
+          </div>
+        ) : null}
+
+        {runnerUsesDependencyGroup(selection.action) ? (
+          <div className="min-w-0 space-y-2">
+            <Label htmlFor={`${id}-dep-group`}>{t("form.dependencyGroup")}</Label>
+            <Select
+              value={selection.dependencyGroup ?? "dependencies"}
+              onValueChange={group => {
+                if ((RUN_DEPENDENCY_GROUPS as readonly string[]).includes(group)) {
+                  onChange({ ...withoutConsoleShell(selection), dependencyGroup: group as RunDependencyGroup })
+                }
+              }}
+            >
+              <SelectTrigger id={`${id}-dep-group`} className="w-full min-w-0">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper" className="max-w-(--radix-select-trigger-width)">
+                {RUN_DEPENDENCY_GROUPS.map(group => (
+                  <SelectItem key={group} value={group}>{t(`form.dependencyGroups.${group}`)}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        ) : null}
+
+        {runnerUsesPackages(selection.action) ? (
+          <div className="min-w-0 space-y-2 md:col-span-2 lg:col-span-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Label>{t("form.selectedPackages", { count: selection.packages?.length ?? 0 })}</Label>
+              {selection.packages?.length ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => onChange({ action: "update_many", packages: [] })}
+                >
+                  {t("form.clearSelectedPackages")}
+                </Button>
+              ) : null}
+            </div>
+            {selection.packages?.length ? (
+              <div className="flex flex-wrap gap-1.5 rounded-md border border-border bg-background p-3">
+                {selection.packages.map(pkg => (
+                  <Badge key={pkg} variant="secondary" className="gap-1 py-1 font-mono">
+                    {pkg}
+                    <button
+                      type="button"
+                      className="rounded-sm p-0.5 hover:text-foreground focus-ring"
+                      aria-label={t("form.removePackage", { name: pkg })}
+                      onClick={() => onChange({
+                        action: "update_many",
+                        packages: (selection.packages ?? []).filter(item => item !== pkg),
+                      })}
+                    >
+                      <XIcon className="size-3" aria-hidden="true" />
+                    </button>
+                  </Badge>
+                ))}
+              </div>
+            ) : (
+              <p className="rounded-md border border-border bg-background px-3 py-2 text-caption text-muted-foreground">
+                {t("form.noPackagesSelected")}
+              </p>
+            )}
           </div>
         ) : null}
 
@@ -164,10 +258,25 @@ export function NpmRunnerForm({ context, selection, blockedReason, shellDisabled
         </div>
       ) : null}
 
+      {selection.action === "audit_fix" ? (
+        <p className="rounded-md border border-warning/40 bg-warning-soft px-3.5 py-2.5 text-caption font-medium text-warning">
+          <AlertTriangleIcon aria-hidden="true" className="mr-1.5 inline size-4" />
+          {t("form.auditFixNotice")}
+        </p>
+      ) : null}
+
+      {selection.action === "ci" ? (
+        <p className="rounded-md border border-border bg-muted px-3.5 py-2.5 text-caption text-muted-foreground">
+          {t("form.ciNotice")}
+        </p>
+      ) : null}
+
       <div className="flex flex-wrap items-center gap-3">
         <DisabledTooltip reason={blockedMessage}>
           <Button
+            ref={runButtonRef}
             type="submit"
+            variant="secondary"
             disabled={blockedReason !== null}
             aria-describedby={`${id}-trust${blockedReason ? ` ${id}-blocked` : ""}`}
           >

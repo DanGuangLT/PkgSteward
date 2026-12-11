@@ -1,8 +1,9 @@
 "use client"
 
 import { useRouter } from "next/navigation"
-import { useCallback, useState, useTransition } from "react"
+import { useCallback, useRef, useState, useTransition } from "react"
 import { useTranslations } from "next-intl"
+import { toast } from "sonner"
 
 import { DiskUsagePanel } from "@/components/features/disk-usage/disk-usage-panel"
 import { FilesPanel } from "@/components/features/file-ops/files-panel"
@@ -14,6 +15,7 @@ import { useNavigationContinuity, useViewState } from "@/hooks/use-navigation-co
 import { useNpmRunner } from "@/hooks/use-npm-runner"
 import type { DiskUsageActiveJob, ProjectDetail, RunnerContext, ScannedProject } from "@/lib/api/types"
 import { runnerDisplay } from "@/lib/npm-runner/runner-display"
+import type { RunnerSelection } from "@/lib/npm-runner/runner-policy"
 import { resolveProjectDriftState } from "@/lib/projects/project-drift"
 import {
   PROJECT_DETAIL_TABS,
@@ -21,6 +23,8 @@ import {
   projectDetailTabCodec,
   type ProjectDetailTab,
 } from "@/lib/ui/navigation-targets"
+import { revealRegion } from "@/lib/ui/reveal-region"
+import type messages from "@/messages/vi.json"
 
 export function ProjectPageShell({
   path,
@@ -29,6 +33,7 @@ export function ProjectPageShell({
   context,
   contextError,
   scannedProject,
+  scannedProjects = [],
   activeDiskJob,
   scanFinishedAt = null,
   backHref = "/",
@@ -39,11 +44,13 @@ export function ProjectPageShell({
   context: RunnerContext | null
   contextError: string | null
   scannedProject: ScannedProject | null
+  scannedProjects?: readonly ScannedProject[]
   activeDiskJob: DiskUsageActiveJob | null
   scanFinishedAt?: string | null
   backHref?: string
 }) {
   const t = useTranslations("projectDetail")
+  const tRunner = useTranslations("npmRunner")
   const router = useRouter()
   const [, startTransition] = useTransition()
   const { flushScroll } = useNavigationContinuity()
@@ -53,9 +60,23 @@ export function ProjectPageShell({
     "overview",
   )
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<ProjectDetailTab>>(() => new Set(["overview"]))
+  const [actionSelection, setActionSelection] = useState<Omit<RunnerSelection, "consoleShell">>({ action: "install_all" })
+  const runnerSectionRef = useRef<HTMLElement>(null)
+  const runnerPackageInputRef = useRef<HTMLInputElement>(null)
+  const runnerRunButtonRef = useRef<HTMLButtonElement>(null)
   const onMutated = useCallback(() => { startTransition(() => router.refresh()) }, [router])
   const controller = useNpmRunner(context, path, onMutated)
-  const runner = <NpmRunnerPanel controller={controller} contextError={contextError} />
+  const runner = (
+    <NpmRunnerPanel
+      sectionRef={runnerSectionRef}
+      controller={controller}
+      contextError={contextError}
+      selection={actionSelection}
+      onSelectionChange={setActionSelection}
+      packageInputRef={runnerPackageInputRef}
+      runButtonRef={runnerRunButtonRef}
+    />
+  )
   const { busy } = runnerDisplay(controller.state, { action: "install_all" }, contextError)
   const driftState = resolveProjectDriftState({
     detailLoaded: Boolean(detail),
@@ -78,6 +99,29 @@ export function ProjectPageShell({
       return updated
     })
     setActiveTab(next)
+  }
+
+  function handleSelectRunnerAction(
+    next: Omit<RunnerSelection, "consoleShell">,
+    focusTarget: "run" | "package" = "run",
+  ) {
+    setActionSelection(next)
+    if (activeTab !== "overview") {
+      handleTabChange("overview")
+    }
+    const actionKey = `actions.${next.action}` as `actions.${keyof typeof messages.npmRunner.actions}`
+    const actionLabel = tRunner.has(actionKey) ? tRunner(actionKey) : next.action
+    toast.info(tRunner("form.handoffToast", { action: actionLabel }))
+    window.requestAnimationFrame(() => {
+      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      const targetEl =
+        focusTarget === "package"
+          ? runnerPackageInputRef.current
+          : runnerRunButtonRef.current && !runnerRunButtonRef.current.disabled
+            ? runnerRunButtonRef.current
+            : runnerSectionRef.current
+      revealRegion(targetEl ?? runnerSectionRef.current, { reducedMotion })
+    })
   }
 
   const driftBanner = (
@@ -108,6 +152,9 @@ export function ProjectPageShell({
             backHref={backHref}
             runnerBusy={busy}
             runner={runner}
+            runnerContext={controller.state.context}
+            onSelectRunnerAction={handleSelectRunnerAction}
+            onOpenDiskTab={() => handleTabChange("disk")}
             active={activeTab === "overview"}
           />
         ) : null}
@@ -132,6 +179,8 @@ export function ProjectPageShell({
               initialView={diskInitialView}
               hasExplicitPath
               hasExplicitView
+              scannedProjects={scannedProjects}
+              hasScan={scannedProjects.length > 0}
               activeJob={activeDiskJob}
               embedded
               active={activeTab === "disk"}

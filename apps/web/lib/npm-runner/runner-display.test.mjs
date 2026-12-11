@@ -1,7 +1,12 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { initialRunnerState } from "./runner-policy.ts"
-import { runnerDisplay, runnerUsesPackage } from "./runner-display.ts"
+import {
+  runnerDisplay,
+  runnerUsesDependencyGroup,
+  runnerUsesPackage,
+  runnerUsesPackages,
+} from "./runner-display.ts"
 
 // TEST fixtures — không phải yêu cầu nghiệp vụ.
 const context = { available: true, reason: null, scripts: [], requestPath: "D:/TEST", path: "D:/TEST" }
@@ -10,9 +15,13 @@ const state = () => initialRunnerState(context)
 const job = (changes = {}) => ({ status: "completed", gateHeld: false, exitCode: 0, failureCode: null,
   terminationVerified: true, auditWritten: true, refreshRequired: false, ...changes })
 
-test("package controls are limited to single-package actions", () => {
-  for (const action of ["install_one", "update_one", "uninstall_one"]) assert.equal(runnerUsesPackage(action), true)
-  for (const action of ["install_all", "update_all", "script"]) assert.equal(runnerUsesPackage(action), false)
+test("package, batch, and dependency-group controls match runner action shapes", () => {
+  for (const action of ["install_one", "update_one", "upgrade_one", "uninstall_one"]) assert.equal(runnerUsesPackage(action), true)
+  for (const action of ["install_all", "update_all", "update_many", "ci", "audit_fix", "script"]) assert.equal(runnerUsesPackage(action), false)
+  assert.equal(runnerUsesPackages("update_many"), true)
+  assert.equal(runnerUsesPackages("update_one"), false)
+  assert.equal(runnerUsesDependencyGroup("install_one"), true)
+  assert.equal(runnerUsesDependencyGroup("update_one"), false)
 })
 test("server context error replaces the missing-scan fallback only when context is absent", () => {
   assert.equal(runnerDisplay({ ...state(), context: null }, selection, "FORBIDDEN").blockedReason, "FORBIDDEN")

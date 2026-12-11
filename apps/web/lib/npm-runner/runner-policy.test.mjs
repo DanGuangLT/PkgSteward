@@ -120,8 +120,43 @@ test("runnerError promotes details.reason on generic 400/403/404/409 errors whil
 })
 
 test("withoutConsoleShell strips consoleShell so non-shell edits never overwrite per-project overrides", () => {
-  const full = { action: "script", script: "dev", package: "pkg", consoleShell: "cmd" }
+  const full = {
+    action: "script",
+    script: "dev",
+    package: "pkg",
+    packages: ["alpha"],
+    dependencyGroup: "devDependencies",
+    consoleShell: "cmd",
+  }
   const stripped = withoutConsoleShell(full)
-  assert.deepEqual(stripped, { action: "script", script: "dev", package: "pkg" })
+  assert.deepEqual(stripped, {
+    action: "script",
+    script: "dev",
+    package: "pkg",
+    packages: ["alpha"],
+    dependencyGroup: "devDependencies",
+  })
   assert.equal("consoleShell" in stripped, false)
+})
+
+test("supports P1 runner actions (upgrade_one, update_many, ci, audit_fix, dependencyGroup, dot/slash script names)", () => {
+  const withLock = { ...context, warnings: [], scripts: [...context.scripts, { name: "test.e2e", command: "echo ok", eligible: true }, { name: "build/web", command: "echo ok", eligible: true }] }
+  const installDev = buildRunRequest(withLock, { action: "install_one", package: "alpha", dependencyGroup: "devDependencies" }, requestId)
+  assert.equal(installDev.dependencyGroup, "devDependencies")
+
+  const upgrade = buildRunRequest(withLock, { action: "upgrade_one", package: "alpha" }, requestId)
+  assert.equal(upgrade.package, "alpha")
+  assert.throws(() => buildRunRequest(withLock, { action: "upgrade_one", package: "alpha@latest" }, requestId), { code: "INVALID_PACKAGE_SPEC" })
+
+  const batch = buildRunRequest(withLock, { action: "update_many", packages: ["alpha", "@scope/beta"] }, requestId)
+  assert.deepEqual(batch.packages, ["alpha", "@scope/beta"])
+  assert.throws(() => buildRunRequest(withLock, { action: "update_many", packages: [] }, requestId), { code: "INVALID_PACKAGE_SPEC" })
+  assert.throws(() => buildRunRequest(withLock, { action: "update_many", packages: ["alpha", "alpha"] }, requestId), { code: "INVALID_PACKAGE_SPEC" })
+
+  assert.equal(buildRunRequest(withLock, { action: "ci" }, requestId).action, "ci")
+  assert.throws(() => buildRunRequest(context, { action: "ci" }, requestId), { code: "NO_LOCKFILE" })
+  assert.equal(buildRunRequest(withLock, { action: "audit_fix" }, requestId).action, "audit_fix")
+
+  assert.equal(buildRunRequest(withLock, { action: "script", script: "test.e2e" }, requestId).script, "test.e2e")
+  assert.equal(buildRunRequest(withLock, { action: "script", script: "build/web" }, requestId).script, "build/web")
 })

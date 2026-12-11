@@ -290,11 +290,22 @@ export interface FileTreeLevel {
 }
 
 export type ProjectManager = "npm" | "pnpm" | "yarn" | "unknown" | "ambiguous"
-export type RunAction = "install_all" | "install_one" | "update_all" | "update_one" | "uninstall_one" | "script"
+export type RunDependencyGroup = "dependencies" | "devDependencies" | "optionalDependencies"
+export type RunAction =
+  | "install_all"
+  | "install_one"
+  | "update_all"
+  | "update_one"
+  | "upgrade_one"
+  | "update_many"
+  | "uninstall_one"
+  | "ci"
+  | "audit_fix"
+  | "script"
 export type RunStatus = "running" | "stopping" | "completed" | "failed" | "cancelled" | "timed_out" | "termination_failed"
 export type RunFailureCode =
   | "PROJECT_NOT_SCANNED" | "INPUT_CHANGED" | "WORKSPACE_LEAF" | "UNSUPPORTED_MANAGER"
-  | "LOCKFILE_MISMATCH" | "TOOL_NOT_FOUND" | "TOOL_LAYOUT_UNSUPPORTED" | "TOOL_VERSION_MISMATCH"
+  | "LOCKFILE_MISMATCH" | "NO_LOCKFILE" | "TOOL_NOT_FOUND" | "TOOL_LAYOUT_UNSUPPORTED" | "TOOL_VERSION_MISMATCH"
   | "CONFIG_UNSUPPORTED" | "SHRINKWRAP_UNSUPPORTED_NPM12" | "ANCESTOR_CONFIG_ERROR"
   | "PROJECT_DIR_MISSING" | "MANIFEST_MISSING" | "MANIFEST_INVALID_JSON" | "MANIFEST_UNREADABLE" | "PROJECT_SYMLINK_REPLACED"
   | "INVALID_PACKAGE_SPEC" | "SCRIPT_NOT_FOUND" | "SCRIPT_NAME_UNSUPPORTED"
@@ -335,6 +346,8 @@ export interface RunRequest {
   inputHash: string
   requestId: string
   package?: string
+  packages?: string[]
+  dependencyGroup?: RunDependencyGroup
   script?: string
   consoleShell?: ConsoleShell
 }
@@ -362,6 +375,8 @@ export interface RunJob extends RunStart {
   manager: ProjectManager
   version: string | null
   package: string | null
+  packages?: string[]
+  dependencyGroup?: RunDependencyGroup
   script: string | null
   phase: "preflight" | "executing" | "stopping" | "finalizing" | "done"
   startedAt: string
@@ -437,6 +452,7 @@ export interface ProjectDetail {
   manager: ProjectManager
   packageManager: string | null
   lockfile: string | null
+  lockfileScope?: "project" | "workspace"
   scanId: string
   inputHash: string
   readAt: string

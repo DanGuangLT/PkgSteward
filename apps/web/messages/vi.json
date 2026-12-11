@@ -138,12 +138,22 @@
       "install_one": "Cài một package",
       "update_all": "Cập nhật toàn bộ phụ thuộc",
       "update_one": "Cập nhật một package",
+      "upgrade_one": "Nâng một package lên mới nhất",
+      "update_many": "Cập nhật nhiều package đã chọn",
       "uninstall_one": "Gỡ một package",
+      "ci": "Cài sạch theo lockfile (ci / frozen)",
+      "audit_fix": "Tự động sửa lỗ hổng (audit fix)",
       "script": "Chạy script"
     },
     "form": {
       "action": "Thao tác",
       "package": "Package",
+      "dependencyGroup": "Nhóm khai báo",
+      "dependencyGroups": {
+        "dependencies": "dependencies (--save-prod)",
+        "devDependencies": "devDependencies (--save-dev)",
+        "optionalDependencies": "optionalDependencies (--save-optional)"
+      },
       "script": "Script đã khai báo",
       "chooseScript": "Chọn script",
       "scriptUnavailable": "Không hỗ trợ tên script này",
@@ -153,6 +163,14 @@
       "target": "Đường dẫn đích đã chuẩn hoá",
       "packageHint": "Tên package, có thể kèm phiên bản chính xác hoặc tag, ví dụ @scope/name@1.2.3 hoặc name@latest. Không nhận dải phiên bản, URL hay cờ lệnh.",
       "packageNameHint": "Chỉ nhập tên package, ví dụ @scope/name. Không kèm phiên bản hay cờ lệnh.",
+      "upgradePackageHint": "Chỉ nhập tên package (ứng dụng tự nâng lên @latest và giữ đúng nhóm khai báo, không đổi sang nhóm khác).",
+      "selectedPackages": "Các package sẽ cập nhật ({count})",
+      "clearSelectedPackages": "Xoá danh sách chọn",
+      "removePackage": "Bỏ chọn {name}",
+      "noPackagesSelected": "Chọn các package từ bảng Dependency bên dưới trước khi chạy cập nhật hàng loạt.",
+      "auditFixNotice": "Chạy audit fix an toàn (không dùng --force). Các nâng cấp major có thể cần tự kiểm tra lại.",
+      "ciNotice": "Yêu cầu dự án có lockfile khớp với package.json (npm ci / pnpm install --frozen-lockfile).",
+      "handoffToast": "Đã chuẩn bị thao tác «{action}» trong khung Chạy lệnh.",
       "quickScripts": "Chạy nhanh script:"
     },
     "trust": {
@@ -223,6 +241,7 @@
       "WORKSPACE_LEAF": "Thao tác package cần chạy tại thư mục gốc workspace. Tại dự án con chỉ hỗ trợ script.",
       "UNSUPPORTED_MANAGER": "Trình quản lý package này chưa được hỗ trợ. Chỉ hỗ trợ npm 10 bản ổn định, npm 11, npm 12 bản ổn định, pnpm 10 bản ổn định, pnpm 11 và pnpm 12 bản ổn định; chưa hỗ trợ Yarn.",
       "LOCKFILE_MISMATCH": "Lockfile và trình quản lý package không khớp.",
+      "NO_LOCKFILE": "Dự án chưa có lockfile nên không thể chạy cài sạch theo lockfile.",
       "TOOL_NOT_FOUND": "Không tìm thấy công cụ đã cài. Hãy thiết lập công cụ bên ngoài ứng dụng.",
       "TOOL_LAYOUT_UNSUPPORTED": "Không nhận diện được bản cài công cụ; không tự dùng Corepack hay tải công cụ.",
       "TOOL_VERSION_MISMATCH": "Phiên bản chính của công cụ đã cài chưa được hỗ trợ hoặc không phù hợp với dự án, hoặc Node.js của backend không đáp ứng yêu cầu của công cụ.",
@@ -518,12 +537,14 @@
       "filesUnavailableTitle": "Chưa duyệt được file dự án",
       "filesUnavailable": "Dự án này chưa có trong kết quả quét gần nhất. Hãy về danh sách dự án và quét lại trước khi duyệt file."
     },
-    "summary": { "title": "Thông tin từ máy này", "noLockfile": "Thiếu lockfile", "readAt": "Đọc lúc", "unknown": "Chưa xác định", "managerUnknown": "Chưa xác định", "managerAmbiguous": "Có nhiều loại lockfile" },
+    "summary": { "title": "Thông tin từ máy này", "noLockfile": "Thiếu lockfile", "workspaceLockfile": "Từ workspace gốc ({lockfile})", "readAt": "Đọc lúc", "unknown": "Chưa xác định", "managerUnknown": "Chưa xác định", "managerAmbiguous": "Có nhiều loại lockfile" },
     "kpi": {
       "dependencies": "Dependencies",
       "declaredInManifest": "Khai báo trong package.json",
       "outdated": "Cần cập nhật",
       "notChecked": "Chưa kiểm tra trực tuyến",
+      "checkNowHint": "Bấm để kiểm tra ngay",
+      "inspectHint": "Bấm để xem chi tiết",
       "allUpToDate": "Tất cả đều mới nhất",
       "updatesAvailable": "Có bản mới hơn trên registry",
       "advisories": "Cảnh báo lỗ hổng",
@@ -534,9 +555,42 @@
       "scripts": "Scripts",
       "scriptsDeclared": "Khai báo sẵn trong dự án"
     },
-    "dependencies": { "title": "Dependency", "count": "{count, plural, other {{formattedCount} dependency được hiển thị}}", "empty": "Không có dependency được khai báo.", "name": "Tên", "groups": "Nhóm", "spec": "Khai báo", "locked": "Phiên bản trong lockfile", "wanted": "Phiên bản phù hợp khai báo", "latest": "Phiên bản mới nhất", "unknown": "Chưa xác định", "outdated": "Có phiên bản mới hơn", "vulnerable": "Có cảnh báo lỗ hổng" },
-    "scripts": { "title": "Script", "empty": "Không có script được khai báo.", "readOnly": "Script chỉ được hiển thị dưới dạng văn bản, không được thực thi." },
+    "dependencies": {
+      "title": "Dependency",
+      "count": "{count, plural, other {{formattedCount} dependency được hiển thị}}",
+      "empty": "Không có dependency được khai báo.",
+      "name": "Tên",
+      "groups": "Nhóm",
+      "spec": "Khai báo",
+      "locked": "Phiên bản trong lockfile",
+      "wanted": "Phiên bản phù hợp khai báo",
+      "latest": "Phiên bản mới nhất",
+      "unknown": "Chưa xác định",
+      "outdated": "Có phiên bản mới hơn",
+      "vulnerable": "Có cảnh báo lỗ hổng",
+      "installPackage": "Cài thêm package",
+      "selectOutdated": "Chọn các gói cần cập nhật",
+      "selectedCount": "Đã chọn {count} package",
+      "updateSelected": "Cập nhật {count} gói đã chọn",
+      "clearSelection": "Bỏ chọn",
+      "selectRow": "Chọn {name}",
+      "actionsColumn": "Thao tác",
+      "actionUpdate": "Cập nhật",
+      "actionLatest": "Mới nhất",
+      "actionRemove": "Gỡ"
+    },
+    "scripts": {
+      "title": "Script",
+      "empty": "Không có script được khai báo.",
+      "readOnly": "Script được hiển thị an toàn; bạn có thể chọn chạy qua bảng Chạy lệnh hoặc sao chép nhanh lệnh CLI.",
+      "runInRunner": "Chọn chạy",
+      "copyCommand": "Sao chép lệnh",
+      "copiedToast": "Đã sao chép: {command}",
+      "copyFailed": "Không thể sao chép vào khay nhớ tạm."
+    },
     "analysis": {
+      "headerStart": "Kiểm tra cập nhật & lỗ hổng",
+      "headerRecheck": "Kiểm tra lại trực tuyến",
       "start": "Kiểm tra package", "publicRegistryNotice": "Khi kiểm tra, tên dependency và phiên bản được gửi tới npm registry công khai tại registry.npmjs.org.",
       "cancel": "Huỷ kiểm tra", "cancelling": "Đang yêu cầu huỷ…", "cancelUnknown": "Chưa xác nhận được việc huỷ. Kiểm tra trạng thái trước khi tiếp tục.", "startUnknown": "Chưa xác nhận được lần kiểm tra đã bắt đầu hay chưa. Bạn có thể chủ động gửi lại yêu cầu.",
       "refresh": "Đọc lại dữ liệu trên máy", "refreshing": "Đang đọc lại…", "retryPoll": "Kiểm tra lại trạng thái", "follow": "Xem dự án đang được kiểm tra", "otherProject": "Một dự án khác đang được kiểm tra.",
@@ -547,7 +601,7 @@
     "status": { "idle": "Chưa kiểm tra trực tuyến.", "starting": "Đang bắt đầu kiểm tra…", "running": "Đang kiểm tra…", "completed": "Kiểm tra đã kết thúc.", "cancelled": "Đã huỷ kiểm tra.", "timed_out": "Lần kiểm tra đã hết thời gian.", "failed": "Kiểm tra thất bại.", "lost": "Không còn tìm thấy lần kiểm tra này. Kết quả trước được giữ lại và chưa được xác minh." },
     "phases": { "reading": "Đọc dữ liệu", "outdated": "Kiểm tra phiên bản", "audit": "Kiểm tra lỗ hổng", "validating": "Xác minh dữ liệu đầu vào", "done": "Đã kết thúc" },
     "sections": { "pending": "Đang chờ", "running": "Đang kiểm tra", "complete": "Đã kiểm tra đầy đủ", "partial": "Kết quả một phần", "unavailable": "Không có kết quả kiểm tra" },
-    "audit": { "checkedVersions": "{count, plural, other {Đã kiểm tra {formattedCount} phiên bản}}", "title": "Cảnh báo lỗ hổng", "empty": "Không có cảnh báo được trả về. Chỉ kết quả đầy đủ và còn được xác minh mới cho phép kết luận không tìm thấy lỗ hổng.", "count": "{count, plural, other {{formattedCount} cảnh báo được hiển thị}}", "severity": "Mức độ", "affectedVersions": "Phiên bản bị ảnh hưởng", "range": "Dải phiên bản bị ảnh hưởng", "direct": "Được khai báo trực tiếp ở gốc", "transitive": "Không được khai báo trực tiếp ở gốc", "lockfileCoverage": "Kiểm tra mọi mục package từ npm registry trong lockfile đã chọn, kể cả workspace hoặc importer khác. Trạng thái trực tiếp chỉ dựa vào khai báo ở gốc.", "notInstalledState": "Kết quả mô tả phiên bản trong lockfile, không mô tả những gì đang được cài trong node_modules.", "severities": { "critical": "Nghiêm trọng nhất", "high": "Cao", "moderate": "Trung bình", "low": "Thấp", "info": "Thông tin", "unknown": "Chưa xác định" } },
+    "audit": { "checkedVersions": "{count, plural, other {Đã kiểm tra {formattedCount} phiên bản}}", "title": "Cảnh báo lỗ hổng", "empty": "Không có cảnh báo được trả về. Chỉ kết quả đầy đủ và còn được xác minh mới cho phép kết luận không tìm thấy lỗ hổng.", "count": "{count, plural, other {{formattedCount} cảnh báo được hiển thị}}", "severity": "Mức độ", "affectedVersions": "Phiên bản bị ảnh hưởng", "range": "Dải phiên bản bị ảnh hưởng", "direct": "Được khai báo trực tiếp ở gốc", "transitive": "Không được khai báo trực tiếp ở gốc", "lockfileCoverage": "Kiểm tra mọi mục package từ npm registry trong lockfile đã chọn, kể cả workspace hoặc importer khác. Trạng thái trực tiếp chỉ dựa vào khai báo ở gốc.", "notInstalledState": "Kết quả mô tả phiên bản trong lockfile, không mô tả những gì đang được cài trong node_modules.", "checkNowCta": "Kiểm tra cập nhật & lỗ hổng ngay", "auditFixCta": "Tự động sửa (audit fix)", "prepareAuditFix": "Chuẩn bị audit fix", "fixUpdate": "Cập nhật gói", "fixLatest": "Lên mới nhất", "viewDependency": "Xem trong Dependency", "severities": { "critical": "Nghiêm trọng nhất", "high": "Cao", "moderate": "Trung bình", "low": "Thấp", "info": "Thông tin", "unknown": "Chưa xác định" } },
     "diskUsage": { "title": "Dung lượng node_modules tham khảo", "unknown": "Chưa có số đo được lưu. Giá trị này không phải 0.", "cached": "Số đo đã lưu", "empty": "Số đo đã lưu: thư mục trống (0 byte).", "measuredAt": "Đo lúc", "view": "Xem dung lượng" },
     "errors": {
       "INPUT_CHANGED": "Dữ liệu đầu vào hoặc lần quét đã thay đổi. Đọc lại dữ liệu trước khi kiểm tra lại.", "PROJECT_NOT_SCANNED": "Dự án không có trong lần quét gần nhất. Về danh sách để quét lại.", "PROJECT_DIR_MISSING": "Thư mục dự án không còn tồn tại trên đĩa. Về danh sách để quét lại.", "MANIFEST_MISSING": "Thiếu tệp package.json trong thư mục dự án này.", "MANIFEST_INVALID_JSON": "package.json chứa cú pháp JSON không hợp lệ nên không thể phân tích.", "MANIFEST_UNREADABLE": "Không đọc được package.json do hạn chế quyền truy cập hoặc lỗi đọc tệp.", "PROJECT_SYMLINK_REPLACED": "Thư mục dự án này đã bị thay bằng liên kết tượng trưng hoặc junction nên việc kiểm tra bị chặn để bảo đảm an toàn.", "SHRINKWRAP_UNSUPPORTED_NPM12": "Dự án npm 12 có npm-shrinkwrap.json (kể cả khi có package-lock.json) chưa được hỗ trợ.", "ANCESTOR_CONFIG_ERROR": "Không đọc hoặc xác minh an toàn được cấu hình ở thư mục cha (.npmrc hoặc cấu hình workspace).", "DEV_ENGINES_NOT_MANAGED": "package.json có khai báo devEngines; ứng dụng không quản lý trường này.", "DEV_ENGINES_UNSUPPORTED": "Khai báo devEngines trong package.json chưa được hỗ trợ tại đây.", "WORKSPACE_CONFIG_UNSUPPORTED": "Cấu hình workspace của dự án không hợp lệ hoặc chưa được hỗ trợ.", "CANCELLED": "Lần kiểm tra đã bị huỷ.", "TIMED_OUT": "Đã hết thời gian kiểm tra được cấu hình.",
@@ -1722,7 +1776,10 @@
     "alreadyCancelled": "Đã gửi yêu cầu huỷ cho tác vụ này rồi.",
     "autoPolling": "Trạng thái tác vụ đang tự động cập nhật liên tục.",
     "noMatchingVersions": "Không có phiên bản phù hợp bộ lọc hiện tại. Hãy nới bộ lọc hoặc tải lại danh sách.",
-    "shellLockedWhileRunning": "Đang có lệnh chạy nên tạm khoá đổi terminal. Chờ lệnh kết thúc rồi chọn lại."
+    "shellLockedWhileRunning": "Đang có lệnh chạy nên tạm khoá đổi terminal. Chờ lệnh kết thúc rồi chọn lại.",
+    "maxBatchPackages": "Mỗi lượt chỉ hỗ trợ cập nhật tối đa 50 package cùng lúc.",
+    "scriptIneligible": "Tên script này chứa ký tự chưa được runner hỗ trợ chạy trực tiếp.",
+    "upgradePeerOnly": "Chỉ khai báo trong peerDependencies nên không tự nâng lên @latest."
   },
   "settings": {
     "title": "Cài đặt",
