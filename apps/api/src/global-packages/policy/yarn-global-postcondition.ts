@@ -12,7 +12,10 @@ import type {
   IGlobalPreviewRequest,
 } from '@/global-packages/interfaces/global-packages.types';
 import { assessPnpmGlobalRegistryPolicy } from '@/global-packages/config/pnpm-global-config';
-import { assertGlobalPackageMutable } from '@/global-packages/policy/global-policy';
+import {
+  assertGlobalPackageMutable,
+  isGlobalWriteAction,
+} from '@/global-packages/policy/global-policy';
 import type {
   IYarnBinSlot,
   IYarnDependencyFacts,
@@ -72,8 +75,12 @@ export function assertYarnGlobalMutable(input: {
   if (inventory.packages.some((row) => row.status === 'invalid'))
     throw fail('INVENTORY_FAILED');
   const deps = facts.project.dependencies.filter((d) => d.name === packageName);
-  if (deps.length !== 1) throw fail('INVENTORY_FAILED');
-  if (deps[0].linked) throw fail('LINKED_PACKAGE', 403);
+  if (action === 'install') {
+    if (deps.length > 0) throw fail('ALREADY_INSTALLED');
+  } else {
+    if (deps.length !== 1) throw fail('INVENTORY_FAILED');
+    if (deps[0].linked) throw fail('LINKED_PACKAGE', 403);
+  }
   const protectedPaths = [
     ...location.protectedPaths,
     win32.dirname(location.tool.file),
@@ -93,7 +100,7 @@ export function assertYarnGlobalMutable(input: {
       });
     }
     if (
-      action === 'change' &&
+      isGlobalWriteAction(action) &&
       !assessPnpmGlobalRegistryPolicy({
         packageName: dependency.name,
         action,
@@ -123,9 +130,12 @@ export function verifyYarnGlobalPostcondition(
     return false;
   const old = previous.project.dependencies;
   const next = current.project.dependencies;
+  const added = next.filter((d) => !old.some((p) => p.name === d.name));
   if (
     new Set(next.map((d) => d.name)).size !== next.length ||
-    next.some((d) => !old.some((p) => p.name === d.name))
+    (request.action === 'install'
+      ? added.length !== 1 || added[0].name !== request.package
+      : added.length > 0)
   )
     return false;
   if (
@@ -136,7 +146,7 @@ export function verifyYarnGlobalPostcondition(
   )
     return false;
   const targets = old.filter((d) => d.name === request.package);
-  if (targets.length !== 1) return false;
+  if (targets.length !== (request.action === 'install' ? 0 : 1)) return false;
   for (const neighbour of old.filter((d) => d.name !== request.package)) {
     const changed = next.filter((d) => d.name === neighbour.name);
     if (
@@ -155,7 +165,7 @@ export function verifyYarnGlobalPostcondition(
       current.binSlots.some((s) => s.owner === request.package)
     )
       return false;
-  } else if (request.action === 'change') {
+  } else if (request.action === 'change' || request.action === 'install') {
     const exact = before.target;
     const installed = after.facts.filter((d) => d.name === request.package);
     if (
@@ -198,7 +208,7 @@ export function verifyYarnGlobalPostcondition(
     target[0]?.bins.map((b) => b.name.toLowerCase()) ?? [],
   );
   const retired = new Set(
-    targets[0].bins
+    (targets[0]?.bins ?? [])
       .filter((b) => !remaining.has(b.name.toLowerCase()))
       .map((b) => b.name.toLowerCase()),
   );

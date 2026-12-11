@@ -16,6 +16,7 @@ import { captureGlobalEnvironment } from '@/global-packages/config/global-config
 import {
   isGlobalPackageName,
   isGlobalTargetVersion,
+  isGlobalWriteAction,
 } from '@/global-packages/policy/global-policy';
 import type { GlobalReasonCode } from '@/global-packages/interfaces/global-packages.types';
 import { buildRunnerEnvironment } from '@/npm-runner/toolchain/runner-environment';
@@ -274,15 +275,16 @@ export function buildGlobalCommand(
 ): IGlobalCommand {
   const { location, action, packageName, exactVersion } = input;
   const { tool, manager, cwd } = location;
+  const isWrite = isGlobalWriteAction(action);
   assertLauncher(manager, tool, cwd);
   if (
     !isGlobalPackageName(packageName) ||
-    (action === 'change'
+    (isWrite
       ? !isGlobalExactVersion(exactVersion)
       : action !== 'remove' || exactVersion !== null)
   )
     return fail('INVALID_PACKAGE_SPEC');
-  if (action === 'change' && !input.publicRegistry)
+  if (isWrite && !input.publicRegistry)
     return fail('REGISTRY_CONFIG_UNSUPPORTED');
   if (manager === 'yarn') {
     if (!location.yarn) return fail('CONFIG_UNSUPPORTED');
@@ -354,8 +356,9 @@ function buildPnpmGlobalCommand(input: IGlobalMutationInput): IGlobalCommand {
   const { location, action, packageName, exactVersion } = input;
   const config = location.pnpm;
   if (!config) return fail('CONFIG_UNSUPPORTED');
+  const isWrite = isGlobalWriteAction(action);
   if (
-    action === 'change' &&
+    isWrite &&
     (config.policy.changeUnsupported || config.policy.unknownRouting)
   )
     return fail('REGISTRY_CONFIG_UNSUPPORTED');
@@ -364,11 +367,13 @@ function buildPnpmGlobalCommand(input: IGlobalMutationInput): IGlobalCommand {
     config.globalDir,
     config.globalRoot,
     config.binDir,
-    config.storeDir,
     config.cacheDir,
     config.stateDir,
     config.configDir,
     config.authFile,
+    ...(action !== 'install' || config.storeDir !== null
+      ? [config.storeDir]
+      : []),
   ];
   if (paths.some((path) => !path || !isGlobalAbsolutePath(path)))
     return fail('LOCATION_AMBIGUOUS');
@@ -376,23 +381,27 @@ function buildPnpmGlobalCommand(input: IGlobalMutationInput): IGlobalCommand {
     [location.globalDir, config.globalDir],
     [location.globalRoot, config.globalRoot],
     [location.binDir, config.binDir],
-    [location.storeDir, config.storeDir],
     [location.cacheDir, config.cacheDir],
     [location.userConfig, config.authFile],
   ]) {
     if (!actual || !pinned || comparable(actual) !== comparable(pinned))
       return fail('LOCATION_AMBIGUOUS');
   }
+  if (
+    (action !== 'install' || config.storeDir !== null) &&
+    (!location.storeDir ||
+      !config.storeDir ||
+      comparable(location.storeDir) !== comparable(config.storeDir))
+  )
+    return fail('LOCATION_AMBIGUOUS');
   const isPnpm12 = semver.parse(location.tool.version)?.major === 12;
-  const target =
-    action === 'change' ? `${packageName}@${exactVersion}` : packageName;
+  const target = isWrite ? `${packageName}@${exactVersion}` : packageName;
   const args = isPnpm12
     ? [
         '--dir',
         location.cwd,
         '--pm-on-fail=warn',
-        '--store-dir',
-        config.storeDir!,
+        ...(config.storeDir ? ['--store-dir', config.storeDir] : []),
         '--state-dir',
         config.stateDir,
         '--npmrc-auth-file',
@@ -401,9 +410,9 @@ function buildPnpmGlobalCommand(input: IGlobalMutationInput): IGlobalCommand {
         `--config.global-bin-dir=${config.binDir}`,
         `--config.cache-dir=${config.cacheDir}`,
         `--config.config-dir=${config.configDir}`,
-        action === 'change' ? 'add' : 'remove',
+        isWrite ? 'add' : 'remove',
         '--global',
-        ...(action === 'change' ? ['--registry', PUBLIC_REGISTRY] : []),
+        ...(isWrite ? ['--registry', PUBLIC_REGISTRY] : []),
         '--reporter=append-only',
         '--',
         target,
@@ -413,14 +422,13 @@ function buildPnpmGlobalCommand(input: IGlobalMutationInput): IGlobalCommand {
         '--dir',
         location.cwd,
         '--pm-on-fail=warn',
-        action === 'change' ? 'add' : 'remove',
+        isWrite ? 'add' : 'remove',
         '--global',
         '--global-dir',
         config.globalDir,
-        ...(action === 'change' ? ['--global-bin-dir', config.binDir] : []),
-        '--store-dir',
-        config.storeDir!,
-        ...(action === 'change' ? ['--registry', PUBLIC_REGISTRY] : []),
+        ...(isWrite ? ['--global-bin-dir', config.binDir] : []),
+        ...(config.storeDir ? ['--store-dir', config.storeDir] : []),
+        ...(isWrite ? ['--registry', PUBLIC_REGISTRY] : []),
         '--reporter=append-only',
         '--',
         target,

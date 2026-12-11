@@ -21,10 +21,13 @@ import {
 } from '@/common/exceptions/app.exception';
 import { assertGlobalConfigUnchanged } from '@/global-packages/config/global-config';
 import {
+  assertGlobalRepairAction,
+  assessGlobalInstallWarnings,
   assessGlobalVersionChange,
   getGlobalRisk,
   globalConfirmText,
-  assertGlobalRepairAction,
+  isGlobalProtectedPackageName,
+  isGlobalWriteAction,
 } from '@/global-packages/policy/global-policy';
 import {
   assertNpmOverlayMutable,
@@ -488,16 +491,24 @@ export function createGlobalPreview(
 ): IGlobalPreview {
   const { current, target, location } = facts;
   assertGlobalRepairAction(request.manager, request.action, request.package);
+  const isInstall = request.action === 'install';
+  const isWrite = isGlobalWriteAction(request.action);
+  if (isInstall && isGlobalProtectedPackageName(request.package))
+    return refuse('PROTECTED_PACKAGE');
   const npm = facts.npm;
   // npm itself must always carry npm facts, and only npm itself may (G1-2).
   const npmSelf = request.manager === 'npm' && request.package === 'npm';
-  if (Boolean(npm) !== npmSelf || (!npm && !current))
+  if (
+    Boolean(npm) !== npmSelf ||
+    (!npm && !isInstall && !current) ||
+    (isInstall && current)
+  )
     return refuse('PREVIEW_CHANGED');
-  const packageName = npm ? 'npm' : current?.name;
+  const packageName = npm ? 'npm' : (current?.name ?? request.package);
   if (
     request.package !== packageName ||
     request.manager !== location.manager ||
-    (request.action === 'change'
+    (isWrite
       ? !target ||
         target.name !== packageName ||
         target.requestedVersion !== request.targetVersion
@@ -509,7 +520,7 @@ export function createGlobalPreview(
     : null;
   const currentVersion = npm
     ? npmTerminalVersion(npm, classification!.state)
-    : current!.version;
+    : (current?.version ?? null);
   if (npm && target) assertNpmTarget(target, npm.nodeVersion, currentVersion);
   const terminalAfter = npm ? (target?.version ?? npm.bundledVersion) : null;
   const before = sortBins((npm ? npm.overlay?.package : current)?.bins ?? []);
@@ -534,7 +545,9 @@ export function createGlobalPreview(
   const warnings = npm
     ? npmSelfWarnings(request.action, currentVersion, terminalAfter!)
     : target
-      ? assessGlobalVersionChange(current!.version, target.version)
+      ? isInstall
+        ? assessGlobalInstallWarnings(target.version)
+        : assessGlobalVersionChange(current!.version, target.version)
       : [];
   const sharedPackages =
     location.pnpm10 && facts.pnpm10Inventory

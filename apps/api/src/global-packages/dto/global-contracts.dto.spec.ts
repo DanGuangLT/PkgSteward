@@ -171,12 +171,35 @@ describe('global preview DTO discriminants', () => {
       [],
     );
   });
-  it.each([null, 1, 'install', 'update', 'REMOVE'])(
-    'rejects action %p',
-    (action) => {
-      expect(errors(GlobalPreviewDto, { ...base, action })).not.toEqual([]);
-    },
-  );
+  it('accepts install with exact version or dist-tag and rejects missing/invalid install target', () => {
+    expect(
+      errors(GlobalPreviewDto, {
+        ...base,
+        action: 'install',
+        targetVersion: '1.2.3',
+      }),
+    ).toEqual([]);
+    expect(
+      errors(GlobalPreviewDto, {
+        ...base,
+        action: 'install',
+        targetVersion: 'latest',
+      }),
+    ).toEqual([]);
+    expect(
+      errors(GlobalPreviewDto, { ...base, action: 'install' }),
+    ).not.toEqual([]);
+    expect(
+      errors(GlobalPreviewDto, {
+        ...base,
+        action: 'install',
+        targetVersion: '^1.2.3',
+      }),
+    ).not.toEqual([]);
+  });
+  it.each([null, 1, 'update', 'REMOVE'])('rejects action %p', (action) => {
+    expect(errors(GlobalPreviewDto, { ...base, action })).not.toEqual([]);
+  });
   it.each([
     { confirm: true },
     { acknowledgedRisks: [] },

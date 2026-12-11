@@ -242,6 +242,116 @@ describe('M7 preview construction and server confirmation', () => {
     expect(preview.warningCodes).toContain('MAJOR_VERSION_CHANGE');
   });
 
+  it('builds an install preview with currentVersion null, added bins, exact confirmText, prerelease warning, and protected guards', async () => {
+    const template = testFacts(true);
+    const facts: IGlobalPreviewFacts = {
+      ...template,
+      current: null,
+      target: {
+        ...template.target!,
+        version: '3.0.0-rc.1',
+        requestedVersion: 'next',
+        bins: [{ name: 'test-tool', target: 'dist/tool.js' }],
+      },
+      binOwners: [],
+    };
+    const preview = createGlobalPreview(
+      TEST_PREVIEW_ID,
+      testRequest({ action: 'install', targetVersion: 'next' }),
+      facts,
+      testClock().now(),
+    );
+    expect(preview).toMatchObject({
+      action: 'install',
+      package: 'test-tool',
+      currentVersion: null,
+      requestedVersion: 'next',
+      targetVersion: '3.0.0-rc.1',
+      confirmText: 'INSTALL GLOBAL npm test-tool@3.0.0-rc.1',
+      bins: {
+        before: [],
+        after: [{ name: 'test-tool', target: 'dist/tool.js' }],
+        added: [{ name: 'test-tool', target: 'dist/tool.js' }],
+        removed: [],
+        replaced: [],
+      },
+    });
+    expect(preview.warningCodes).toEqual(
+      expect.arrayContaining([
+        'PRERELEASE_VERSION',
+        'GLOBAL_CODE_EXECUTION',
+        'GLOBAL_CONSUMERS_UNKNOWN',
+        'PROCESS_ESCAPE_RESIDUAL',
+      ]),
+    );
+
+    const h10 = await pnpm10InventoryFixture(7);
+    const inv10 = await readPnpm10GlobalInventory(h10.location, h10.deps);
+    const pnpm10InstallPreview = createGlobalPreview(
+      TEST_PREVIEW_ID,
+      testRequest({
+        manager: 'pnpm',
+        package: 'semver',
+        action: 'install',
+        targetVersion: '7.6.3',
+      }),
+      {
+        location: h10.location,
+        current: null,
+        target: {
+          name: 'semver',
+          version: '7.6.3',
+          requestedVersion: '7.6.3',
+          integrity: 'sha512-test',
+          bins: [{ name: 'semver', target: 'bin/semver.js' }],
+          manifestHash: 'h',
+          engines: null,
+          deprecated: false,
+        },
+        binOwners: inv10.binOwners,
+        pnpm10Inventory: inv10.pnpm10Inventory,
+      },
+      testClock().now(),
+    );
+    expect(pnpm10InstallPreview.warningCodes).toContain(
+      'PNPM_SHARED_GLOBAL_PROJECT',
+    );
+    expect(pnpm10InstallPreview.sharedPackages?.length).toBeGreaterThan(0);
+
+    for (const protectedPkg of [
+      'npm',
+      'corepack',
+      '@pnpm/exe.win32-x64',
+      'pkgsteward',
+    ]) {
+      await expectGlobalReason(
+        () =>
+          createGlobalPreview(
+            TEST_PREVIEW_ID,
+            testRequest({
+              package: protectedPkg,
+              action: 'install',
+              targetVersion: '1.0.0',
+            }),
+            facts,
+            testClock().now(),
+          ),
+        'PROTECTED_PACKAGE',
+      );
+    }
+
+    await expectGlobalReason(
+      () =>
+        createGlobalPreview(
+          TEST_PREVIEW_ID,
+          testRequest({ action: 'install', targetVersion: 'latest' }),
+          testFacts(true),
+          testClock().now(),
+        ),
+      'PREVIEW_CHANGED',
+    );
+  });
+
   it('accepts exact server text and a superset of acknowledged risk codes', () => {
     expect(() =>
       validateGlobalConfirmation(

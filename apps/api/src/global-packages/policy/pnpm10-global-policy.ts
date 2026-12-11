@@ -3,7 +3,10 @@ import type { IGlobalInventoryResult } from '@/global-packages/discovery/global-
 import type { GlobalAction } from '@/global-packages/interfaces/global-packages.types';
 import { AppException } from '@/common/exceptions/app.exception';
 import { win32 } from 'node:path';
-import { assertGlobalPackageMutable } from '@/global-packages/policy/global-policy';
+import {
+  assertGlobalPackageMutable,
+  isGlobalWriteAction,
+} from '@/global-packages/policy/global-policy';
 import { assessPnpmGlobalRegistryPolicy } from '@/global-packages/config/pnpm-global-config';
 export interface IPnpm10MutationPolicyInput {
   location: IGlobalResolvedLocation;
@@ -28,13 +31,15 @@ export function assertPnpm10GlobalMutable(
   if (
     !config ||
     !facts ||
-    !facts.project.storeDir ||
+    (facts.project.dependencies.length > 0 && !facts.project.storeDir) ||
     inventory.packages.some((r) => r.status === 'invalid') ||
     inventory.packages.length !== facts.project.dependencies.length
   )
     return fail('INVENTORY_FAILED');
   const target = inventory.packages.filter((r) => r.name === packageName);
-  if (target.length !== 1 || target[0].status !== 'manageable')
+  if (action === 'install') {
+    if (target.length > 0) return fail('ALREADY_INSTALLED');
+  } else if (target.length !== 1 || target[0].status !== 'manageable')
     return fail(target[0]?.reason ?? 'INVENTORY_FAILED');
   if (!inventory.ownershipComplete || !facts.ownershipComplete)
     return fail('BIN_CONFLICT');
@@ -59,7 +64,7 @@ export function assertPnpm10GlobalMutable(
       });
     }
     if (
-      action === 'change' &&
+      isGlobalWriteAction(action) &&
       !assessPnpmGlobalRegistryPolicy({
         packageName: dependency.name,
         action,

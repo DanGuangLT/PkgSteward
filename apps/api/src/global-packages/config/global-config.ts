@@ -227,7 +227,8 @@ export function assessGlobalRegistryPolicy(
         summary.defaultRegistry === 'custom' ||
         (scope !== null && summary.scopedRegistries.includes(scope)),
     );
-  const refused = input.action === 'change' && unsupported;
+  const refused =
+    (input.action === 'change' || input.action === 'install') && unsupported;
   return {
     changeAllowed: !unsupported,
     reason: refused ? 'REGISTRY_CONFIG_UNSUPPORTED' : null,

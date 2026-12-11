@@ -76,7 +76,11 @@ import {
   GLOBAL_CONFIG_FILE_LIMIT,
   GLOBAL_CONFIG_TOTAL_LIMIT,
 } from '@/global-packages/config/global-config';
-import { assertGlobalPackageMutable } from '@/global-packages/policy/global-policy';
+import {
+  assertGlobalPackageMutable,
+  isGlobalProtectedPackageName,
+  isGlobalWriteAction,
+} from '@/global-packages/policy/global-policy';
 import { buildGlobalCommand } from '@/global-packages/execution/global-command';
 import {
   readRunnerFile,
@@ -85,7 +89,6 @@ import {
 } from '@/npm-runner/toolchain/runner-tool';
 import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
 import type { IAuditRecord } from '@/core/audit-log/interfaces/audit-log.types';
 
 interface IActiveGlobal {
@@ -532,9 +535,11 @@ export class GlobalPackagesService
     if (
       kind === 'preview' &&
       'manager' in request &&
-      request.manager === 'pnpm' &&
       'package' in request &&
-      request.package === 'npm'
+      ((request.manager === 'pnpm' && request.package === 'npm') ||
+        ('action' in request &&
+          request.action === 'install' &&
+          isGlobalProtectedPackageName(request.package)))
     )
       throw fail('PROTECTED_PACKAGE', 403);
     const fingerprint = canonical({ kind, ...request });
@@ -765,7 +770,7 @@ export class GlobalPackagesService
     request: IGlobalPreviewRequest,
     location: IGlobalResolvedLocation,
     inventory: IGlobalInventoryResult,
-    current: IGlobalPackageFacts,
+    current: IGlobalPackageFacts | null,
   ): void {
     if (location.manager === 'yarn') {
       assertYarnGlobalMutable({
@@ -787,14 +792,29 @@ export class GlobalPackagesService
       location.storeDir = inventory.pnpm10Inventory!.project.storeDir;
       return;
     }
-    const group = current.pnpmGroup;
-    if (!group || !location.pnpm || !inventory.pnpmInventory)
+    if (!location.pnpm || !inventory.pnpmInventory)
       throw fail('INVENTORY_FAILED');
     if (
       !inventory.ownershipComplete ||
       !inventory.pnpmInventory.ownershipComplete
     )
       throw fail('BIN_CONFLICT');
+    if (request.action === 'install') {
+      if (inventory.packages.some((r) => r.name === request.package))
+        throw fail('ALREADY_INSTALLED');
+      if (inventory.packages.some((r) => r.status === 'invalid'))
+        throw fail('INVENTORY_FAILED');
+      if (inventory.pnpmInventory.unreferencedDirectories.length)
+        throw fail('INVENTORY_FAILED');
+      const groupStore = inventory.pnpmInventory.groups[0]?.storeDir ?? null;
+      if (location.storeDir === null && groupStore) {
+        location.storeDir = groupStore;
+        location.pnpm = { ...location.pnpm, storeDir: groupStore };
+      }
+      return;
+    }
+    const group = current?.pnpmGroup;
+    if (!group) throw fail('INVENTORY_FAILED');
     if (
       inventory.packages.filter((row) => row.name === request.package)
         .length !== 1 ||
@@ -1081,6 +1101,11 @@ export class GlobalPackagesService
       }
     }
     assertGlobalLocationsDistinct(locations);
+    if (
+      request.action === 'install' &&
+      isGlobalProtectedPackageName(request.package)
+    )
+      throw fail('PROTECTED_PACKAGE', 403);
     if (npmSelf(request))
       return await this.readNpmFacts(
         request,
@@ -1099,28 +1124,30 @@ export class GlobalPackagesService
     let row = inventory.packages.find(
       (entry) => entry.name === request.package,
     );
-    let current = inventory.facts.find(
-      (entry) => entry.name === request.package,
-    );
-    if (!row || !current) throw fail(row?.reason ?? 'INVENTORY_FAILED');
-    if (row.status !== 'manageable')
-      throw fail(row.reason ?? 'PROTECTED_PACKAGE', 403);
-    this.assertInventoryMutable(request, location, inventory, current);
+    let current: IGlobalPackageFacts | null =
+      inventory.facts.find((entry) => entry.name === request.package) ?? null;
+    if (request.action === 'install') {
+      if (row || current)
+        throw fail(finalCheck ? 'PREVIEW_CHANGED' : 'ALREADY_INSTALLED');
+      this.assertInventoryMutable(request, location, inventory, null);
+    } else {
+      if (!row || !current) throw fail(row?.reason ?? 'INVENTORY_FAILED');
+      if (row.status !== 'manageable')
+        throw fail(row.reason ?? 'PROTECTED_PACKAGE', 403);
+      this.assertInventoryMutable(request, location, inventory, current);
+    }
     const policy = await this.registryInput(location, request, activity.signal);
     activity.checkpoint();
-    if (
-      request.action === 'change' &&
-      !this.registryDecision(location, policy).changeAllowed
-    )
+    const isWrite = isGlobalWriteAction(request.action);
+    if (isWrite && !this.registryDecision(location, policy).changeAllowed)
       throw fail('REGISTRY_CONFIG_UNSUPPORTED');
-    const target =
-      request.action === 'change'
-        ? await this.registry.getTarget(
-            { ...policy, manager: request.manager },
-            request.targetVersion!,
-            activity.signal,
-          )
-        : null;
+    const target = isWrite
+      ? await this.registry.getTarget(
+          { ...policy, manager: request.manager },
+          request.targetVersion!,
+          activity.signal,
+        )
+      : null;
     activity.checkpoint();
     if (finalCheck) {
       await this.registryInput(location, request, activity.signal);
@@ -1133,22 +1160,30 @@ export class GlobalPackagesService
       });
       activity.checkpoint();
       row = inventory.packages.find((entry) => entry.name === request.package);
-      current = inventory.facts.find((entry) => entry.name === request.package);
-      if (!row || !current || row.status !== 'manageable')
-        throw fail('PREVIEW_CHANGED');
-      this.assertInventoryMutable(request, location, inventory, current);
+      current =
+        inventory.facts.find((entry) => entry.name === request.package) ?? null;
+      if (request.action === 'install') {
+        if (row || current) throw fail('PREVIEW_CHANGED');
+        this.assertInventoryMutable(request, location, inventory, null);
+      } else {
+        if (!row || !current || row.status !== 'manageable')
+          throw fail('PREVIEW_CHANGED');
+        this.assertInventoryMutable(request, location, inventory, current);
+      }
     }
     assertGlobalPackageMutable({
       packageName: request.package,
-      packageRoot: current.packageRoot,
+      packageRoot: current
+        ? current.packageRoot
+        : win32.join(location.globalRoot, ...request.package.split('/')),
       linked: false,
-      currentBins: current.bins,
+      currentBins: current?.bins ?? [],
       targetBins: target?.bins ?? [],
       binOwners: inventory.binOwners,
       ownershipComplete: inventory.ownershipComplete,
       protectedPaths: location.protectedPaths,
-      pnpmGroup: current.pnpmGroup,
-      groupPackages: current.pnpmGroup
+      pnpmGroup: current?.pnpmGroup,
+      groupPackages: current?.pnpmGroup
         ? inventory.facts.filter(
             (entry) =>
               entry.pnpmGroup?.installDir.toLowerCase() ===
@@ -1181,6 +1216,7 @@ export class GlobalPackagesService
       if (
         [
           'PROTECTED_PACKAGE',
+          'ALREADY_INSTALLED',
           'BIN_CONFLICT',
           'LINKED_PACKAGE',
           'REGISTRY_CONFIG_UNSUPPORTED',
@@ -1494,6 +1530,21 @@ export class GlobalPackagesService
             );
             const bins = (value: readonly { name: string; target: string }[]) =>
               [...value].sort((a, b) => a.name.localeCompare(b.name));
+            const sameBins = (
+              left: readonly { name: string; target: string }[],
+              right: readonly { name: string; target: string }[],
+            ): boolean => {
+              const a = bins(left);
+              const b = bins(right);
+              return (
+                a.length === b.length &&
+                a.every(
+                  (item, index) =>
+                    item.name === b[index]?.name &&
+                    item.target === b[index]?.target,
+                )
+              );
+            };
             active.postcondition =
               request.action === 'remove'
                 ? !row && !facts
@@ -1509,14 +1560,8 @@ export class GlobalPackagesService
                   row.status === 'manageable' &&
                   row.version === active.facts?.target?.version &&
                   facts.version === active.facts?.target?.version &&
-                  isDeepStrictEqual(
-                    bins(row.bins),
-                    bins(active.facts?.target?.bins ?? []),
-                  ) &&
-                  isDeepStrictEqual(
-                    bins(facts.bins),
-                    bins(active.facts?.target?.bins ?? []),
-                  );
+                  sameBins(row.bins, active.facts?.target?.bins ?? []) &&
+                  sameBins(facts.bins, active.facts?.target?.bins ?? []);
             active.refreshed = true;
           }
         }

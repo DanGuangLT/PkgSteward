@@ -11,7 +11,10 @@ import {
   isGlobalAbsolutePath,
   isGlobalExactVersion,
 } from '@/global-packages/execution/global-command';
-import { isGlobalPackageName } from '@/global-packages/policy/global-policy';
+import {
+  isGlobalPackageName,
+  isGlobalWriteAction,
+} from '@/global-packages/policy/global-policy';
 
 const fail = (reason: string): never => {
   throw new AppException(409, 'pnpm 10 command refused', 'CONFLICT', {
@@ -108,25 +111,32 @@ export function buildPnpm10GlobalCommand(
   const { location, action, packageName, exactVersion } = input;
   const config = location.pnpm10;
   if (!config) return fail('CONFIG_UNSUPPORTED');
+  const isWrite = isGlobalWriteAction(action);
   if (
     !isGlobalPackageName(packageName) ||
-    (action === 'change'
+    (isWrite
       ? !isGlobalExactVersion(exactVersion)
       : action !== 'remove' || exactVersion !== null)
   )
     return fail('INVALID_PACKAGE_SPEC');
   if (
-    action === 'change' &&
+    isWrite &&
     (!input.publicRegistry ||
       config.policy.changeUnsupported ||
       config.policy.unknownRouting)
   )
     return fail('REGISTRY_CONFIG_UNSUPPORTED');
-  const store = input.pnpm10Inventory?.project.storeDir;
+  const store = input.pnpm10Inventory?.project.storeDir ?? config.storeDir;
+  const allowMissingStore =
+    action === 'install' &&
+    store === null &&
+    (input.pnpm10Inventory?.project.dependencies.length ?? 0) === 0;
   if (
-    !store ||
-    !input.pnpm10Inventory?.project.storeIdentity ||
-    !isGlobalAbsolutePath(store)
+    !allowMissingStore &&
+    (!store ||
+      (input.pnpm10Inventory?.project.storeDir &&
+        !input.pnpm10Inventory.project.storeIdentity) ||
+      !isGlobalAbsolutePath(store))
   )
     return fail('INVENTORY_FAILED');
   for (const [actual, pinned] of [
@@ -139,19 +149,16 @@ export function buildPnpm10GlobalCommand(
     if (!actual || !pinned || key(actual) !== key(pinned))
       return fail('LOCATION_AMBIGUOUS');
   return command({ ...input, tool: location.tool, cwd: location.cwd }, config, [
-    action === 'change' ? 'add' : 'remove',
+    isWrite ? 'add' : 'remove',
     '--global',
     '--global-dir',
     config.globalDir,
-    ...(action === 'change' ? ['--global-bin-dir', config.binDir] : []),
-    '--store-dir',
-    store,
-    ...(action === 'change'
-      ? ['--registry', 'https://registry.npmjs.org']
-      : []),
+    ...(isWrite ? ['--global-bin-dir', config.binDir] : []),
+    ...(store ? ['--store-dir', store] : []),
+    ...(isWrite ? ['--registry', 'https://registry.npmjs.org'] : []),
     '--reporter=append-only',
     '--',
-    action === 'change' ? `${packageName}@${exactVersion}` : packageName,
+    isWrite ? `${packageName}@${exactVersion}` : packageName,
   ]);
 }
 export function buildPnpm10GlobalQuery(

@@ -1075,4 +1075,156 @@ describe('pnpm 12 native command boundary', () => {
       'INVALID_PACKAGE_SPEC',
     );
   });
+
+  it('builds install commands for npm, pnpm 11/12 (including empty storeDir), and yarn, and refuses invalid install inputs', async () => {
+    const npmCmd = buildGlobalCommand(
+      input('npm', {
+        action: 'install',
+        packageName: 'typescript',
+        exactVersion: '5.8.3',
+      }),
+    );
+    expect(npmCmd.args).toEqual([
+      `${P.npm}\\bin\\npm-cli.js`,
+      ...common('npm'),
+      'install',
+      '--global',
+      '--',
+      'typescript@5.8.3',
+    ]);
+
+    const pnpm11EmptyLoc = pnpmLocation();
+    pnpm11EmptyLoc.storeDir = null;
+    pnpm11EmptyLoc.pnpm = { ...pnpm11EmptyLoc.pnpm!, storeDir: null };
+    const pnpm11EmptyCmd = buildGlobalCommand(
+      input('pnpm', {
+        location: pnpm11EmptyLoc,
+        action: 'install',
+        packageName: 'typescript',
+        exactVersion: '5.8.3',
+      }),
+    );
+    expect(pnpm11EmptyCmd.args).not.toContain('--store-dir');
+    expect(pnpm11EmptyCmd.args.slice(-5)).toEqual([
+      '--registry',
+      'https://registry.npmjs.org',
+      '--reporter=append-only',
+      '--',
+      'typescript@5.8.3',
+    ]);
+
+    const pnpm12EmptyLoc = pnpm12Location();
+    pnpm12EmptyLoc.storeDir = null;
+    pnpm12EmptyLoc.pnpm = { ...pnpm12EmptyLoc.pnpm!, storeDir: null };
+    const pnpm12EmptyCmd = buildGlobalCommand(
+      input('pnpm', {
+        location: pnpm12EmptyLoc,
+        action: 'install',
+        packageName: 'typescript',
+        exactVersion: '5.8.3',
+        environment: { PATH: Q.bin },
+      }),
+    );
+    expect(pnpm12EmptyCmd.file).toBe(PNPM12_EXE);
+    expect(pnpm12EmptyCmd.args).not.toContain('--store-dir');
+    expect(pnpm12EmptyCmd.args).toContain('add');
+    expect(pnpm12EmptyCmd.args).toContain('typescript@5.8.3');
+
+    const yarnPkg = 'D:\\TEST\\AppData\\npm\\node_modules\\yarn';
+    const yarnCfg = {
+      prefixDir: 'D:\\TEST\\YarnPrefix',
+      globalDir: 'D:\\TEST\\YarnData\\global',
+      globalRoot: 'D:\\TEST\\YarnData\\global\\node_modules',
+      binDir: 'D:\\TEST\\YarnPrefix\\bin',
+      cacheDir: 'D:\\TEST\\YarnCache',
+      mutexFile: 'D:\\TEST\\data\\cache\\yarn-global.mutex',
+      userYarnrc: 'D:\\TEST\\profile\\.yarnrc',
+      globalYarnrc: 'D:\\TEST\\YarnPrefix\\etc\\yarnrc',
+      userNpmrc: 'D:\\TEST\\profile\\.npmrc',
+      globalNpmrc: 'D:\\TEST\\YarnPrefix\\etc\\npmrc',
+      binOnPath: true,
+      explicitPrefix: false,
+      originalPath: ['D:\\TEST\\YarnPrefix\\bin', 'C:\\Program Files\\nodejs'],
+      selectors: { PREFIX: 'D:\\TEST\\YarnPrefix' },
+      configIdentities: [],
+      missingConfigPaths: [],
+      directoryIdentities: [],
+      missingDirectoryPaths: [],
+      policy: {
+        defaultRegistry: 'public' as const,
+        scopedRegistries: [],
+        unknownRouting: false,
+        publicAuthPresent: false,
+        changeUnsupported: false,
+      },
+    };
+    const yarnCmd = buildGlobalCommand(
+      input('yarn', {
+        location: {
+          manager: 'yarn',
+          tool: {
+            manager: 'yarn',
+            version: '1.22.22',
+            file: P.node,
+            entry: `${yarnPkg}\\bin\\yarn.js`,
+            packageDir: yarnPkg,
+            identities: [],
+          },
+          prefix: yarnCfg.prefixDir,
+          globalDir: yarnCfg.globalDir,
+          globalRoot: yarnCfg.globalRoot,
+          binDir: yarnCfg.binDir,
+          cacheDir: yarnCfg.cacheDir,
+          storeDir: null,
+          userConfig: yarnCfg.userYarnrc,
+          globalConfig: yarnCfg.globalYarnrc,
+          configIdentities: [],
+          yarn: yarnCfg,
+          cwd: P.cwd,
+          protectedPaths: [yarnPkg, P.node, P.app, P.source, P.data],
+        },
+        action: 'install',
+        packageName: 'typescript',
+        exactVersion: '5.8.3',
+        environment: { PATH: yarnCfg.binDir },
+      }),
+    );
+    expect(yarnCmd.args.slice(1, 3)).toEqual(['global', 'add']);
+    expect(yarnCmd.args.slice(-3)).toEqual([
+      'https://registry.npmjs.org',
+      '--',
+      'typescript@5.8.3',
+    ]);
+
+    await expectGlobalReason(
+      () =>
+        buildGlobalCommand(
+          input('npm', {
+            action: 'install',
+            publicRegistry: false,
+          }),
+        ),
+      'REGISTRY_CONFIG_UNSUPPORTED',
+    );
+    await expectGlobalReason(
+      () =>
+        buildGlobalCommand(
+          input('npm', {
+            action: 'install',
+            exactVersion: 'latest',
+          }),
+        ),
+      'INVALID_PACKAGE_SPEC',
+    );
+    await expectGlobalReason(
+      () =>
+        buildGlobalCommand(
+          input('npm', {
+            action: 'install',
+            exactVersion: null,
+          }),
+        ),
+      'INVALID_PACKAGE_SPEC',
+    );
+  });
 });
