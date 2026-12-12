@@ -1,7 +1,7 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { IPluginManifest } from '@/settings/plugins/interfaces/plugin.types';
-import { PLUGIN_API_VERSION } from '@/settings/plugins/interfaces/plugin.types';
+import type { IPluginManifest } from '@/core/plugins/plugin-catalog.types';
+import { PLUGIN_API_VERSION } from '@/core/plugins/plugin-catalog.types';
 
 export const DEFAULT_WALLPAPER_PLUGIN_ID = 'wallpaper-engine';
 

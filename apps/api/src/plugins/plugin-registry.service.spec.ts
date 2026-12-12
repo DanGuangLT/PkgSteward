@@ -7,7 +7,7 @@ import {
   PLUGIN_MANIFEST_FILE_NAME,
   PluginRegistryService,
   type IPluginRegistryFs,
-} from '@/settings/plugins/plugin-registry.service';
+} from '@/plugins/plugin-registry.service';
 import { DEFAULT_PLUGINS_SETTINGS } from '@/config/settings-schema';
 
 describe('PluginRegistryService', () => {
@@ -69,6 +69,7 @@ describe('PluginRegistryService', () => {
         Promise.resolve([
           { name: 'installed-folder', isDirectory: () => true } as never,
         ]),
+      createReadStream: jest.fn(),
       readFile: () =>
         Promise.resolve(
           JSON.stringify({
@@ -149,6 +150,7 @@ describe('PluginRegistryService', () => {
         Promise.resolve([
           { name: 'sample-plugin', isDirectory: () => true } as never,
         ]),
+      createReadStream: jest.fn(),
       readFile,
     });
 
@@ -263,6 +265,7 @@ describe('PluginRegistryService', () => {
         Promise.resolve(
           p.endsWith('evil') ? join(tmpdir(), 'outside-target') : pluginsDir,
         ),
+      createReadStream: jest.fn(),
       readFile: () => Promise.resolve(''),
     });
     const escapeCatalog = await escapeService.discover({
@@ -287,6 +290,7 @@ describe('PluginRegistryService', () => {
           size: 0,
         }),
       realpath: () => Promise.resolve('C:\\Windows\\System32\\plugins'),
+      createReadStream: jest.fn(),
       readFile: () => Promise.resolve(''),
     });
     findDenyReason
@@ -321,6 +325,7 @@ describe('PluginRegistryService', () => {
           size: 128,
         }),
       realpath: (p) => Promise.resolve(p),
+      createReadStream: jest.fn(),
       readFile: () => Promise.resolve(bigRaw),
     });
 

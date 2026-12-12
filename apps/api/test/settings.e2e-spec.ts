@@ -22,16 +22,18 @@ import { AppPathsService } from '@/core/app-paths/app-paths.service';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
 import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
 import { DRIVE_DETECTOR } from '@/platform/interfaces/drive-detector.interface';
+import type { IPluginsCatalog } from '@/core/plugins/plugin-catalog.types';
 import type {
   IPluginInstallPreviewResponse,
   IPluginSandboxDocumentResponse,
   IPluginUninstallPreviewResponse,
+} from '@/plugins/interfaces/plugins.types';
+import { PLUGIN_MANIFEST_FILE_NAME } from '@/plugins/plugin-registry.service';
+import type {
   ISettingsExportResponse,
   ISettingsPreviewResponse,
   ISettingsSnapshot,
 } from '@/settings/interfaces/settings.types';
-import type { IPluginsCatalog } from '@/settings/plugins/interfaces/plugin.types';
-import { PLUGIN_MANIFEST_FILE_NAME } from '@/settings/plugins/plugin-registry.service';
 import { createTestAppPaths } from './create-test-app-paths';
 
 function buildStoredZip(entries: { name: string; content: Buffer }[]): Buffer {

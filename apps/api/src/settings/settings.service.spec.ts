@@ -10,7 +10,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { Readable } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ISettingsFs } from '@/settings/storage/settings-fs';
@@ -26,10 +25,9 @@ import type { AuditLogService } from '@/core/audit-log/audit-log.service';
 import { DomainEventsService } from '@/core/events/domain-events.service';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import type { PathGuardService } from '@/core/path-guard/path-guard.service';
+import { PluginCatalogRegistry } from '@/core/plugins/plugin-catalog.registry';
 import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
 import type { IDriveDetector } from '@/platform/interfaces/drive-detector.interface';
-import { PluginInstallerService } from '@/settings/plugins/plugin-installer.service';
-import { PluginRegistryService } from '@/settings/plugins/plugin-registry.service';
 import { SettingsService } from '@/settings/settings.service';
 
 describe('SettingsService', () => {
@@ -102,16 +100,7 @@ describe('SettingsService', () => {
     events.on('settings.scan-scope-changed', () => {
       projects.invalidateAllAfterMutation();
     });
-    const pluginRegistry = new PluginRegistryService(
-      appPaths,
-      pathGuard as unknown as PathGuardService,
-    );
-    const pluginInstaller = new PluginInstallerService(
-      pluginRegistry,
-      pathGuard as unknown as PathGuardService,
-      auditLog as unknown as AuditLogService,
-      gate,
-    );
+    const catalogRegistry = new PluginCatalogRegistry();
     const driveDetector: IDriveDetector = {
       listFixedDrives: jest.fn(() => Promise.resolve(['C:\\', 'D:\\'])),
     };
@@ -123,8 +112,7 @@ describe('SettingsService', () => {
       auditLog as unknown as AuditLogService,
       gate,
       events,
-      pluginRegistry,
-      pluginInstaller,
+      catalogRegistry,
       driveDetector,
       env,
       undefined,
@@ -142,8 +130,7 @@ describe('SettingsService', () => {
       scanner,
       diskUsage,
       projects,
-      pluginRegistry,
-      pluginInstaller,
+      catalogRegistry,
       driveDetector,
     };
   };
@@ -395,44 +382,25 @@ describe('SettingsService', () => {
     ).rejects.toThrow(ValidationException);
   });
 
-  it('includes availableDrives in snapshot and supports uninstalling/restoring preinstalled wallpaper plugin', async () => {
+  it('returns an empty fallback plugin catalog when no provider is registered and emits settings.plugins-reset on plugins reset', async () => {
     const f = createFixture();
-    await f.service.initializePreinstalledPlugins();
     const initial = await f.service.getSnapshot();
     expect(initial.availableDrives).toEqual(['C:\\', 'D:\\']);
-    expect(
-      initial.plugins.discovered.some((p) => p.id === 'wallpaper-engine'),
-    ).toBe(true);
-    expect(initial.plugins.preinstalledAvailable).toBe(false);
+    expect(initial.plugins.discovered).toEqual([]);
+    expect(initial.plugins.extensionPoints).toEqual([]);
+    expect(initial.plugins.pluginsDir).toBe(f.appPaths.pluginsDir);
 
-    const uninstallPreview =
-      await f.service.previewPluginUninstall('wallpaper-engine');
-    expect(uninstallPreview.preinstalled).toBe(true);
+    const resetEvents: unknown[] = [];
+    f.events.on('settings.plugins-reset', (payload) => {
+      resetEvents.push(payload);
+    });
 
-    const afterUninstall = await f.service.executePluginUninstall({
-      previewId: uninstallPreview.previewId,
+    const resetPreview = await f.service.previewReset('plugins');
+    await f.service.executePreviewedAction('reset', {
+      previewId: resetPreview.previewId,
       confirm: true,
     });
-    expect(
-      afterUninstall.plugins.discovered.some(
-        (p) => p.id === 'wallpaper-engine',
-      ),
-    ).toBe(false);
-    expect(afterUninstall.plugins.preinstalledAvailable).toBe(true);
-    expect(afterUninstall.document.plugins.removedPreinstalled).toContain(
-      'wallpaper-engine',
-    );
-
-    // Calling initializePreinstalledPlugins again respects removedPreinstalled
-    await f.service.initializePreinstalledPlugins();
-    const stillRemoved = await f.service.getPluginsCatalog();
-    expect(stillRemoved.discovered).toHaveLength(0);
-
-    const restored = await f.service.restoreDefaultPlugins();
-    expect(
-      restored.plugins.discovered.some((p) => p.id === 'wallpaper-engine'),
-    ).toBe(true);
-    expect(restored.plugins.preinstalledAvailable).toBe(false);
+    expect(resetEvents).toHaveLength(1);
   });
 
   it('caches availableDrives across preference updates, refreshes on getSnapshot, deduplicates concurrent probes, and recovers after probe failure', async () => {
@@ -505,44 +473,25 @@ describe('SettingsService', () => {
     }
   });
 
-  it('enforces MutationGate, reader exclusion, and intent+result audit logs on updatePreferences, restoreDefaultPlugins, and uploadWallpaperMedia', async () => {
+  it('enforces MutationGate, reader exclusion, and intent+result audit logs on updatePreferences', async () => {
     const f = createFixture();
-    const validPng = Buffer.from([
-      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-    ]);
 
-    // 1. Busy MutationGate blocks all three with 409 CONFLICT
+    // 1. Busy MutationGate blocks with 409 CONFLICT
     const token = f.gate.tryEnter()!;
     await expect(
       f.service.updatePreferences({ appearance: { fontScale: 105 } }),
     ).rejects.toThrow(ConflictException);
-    await expect(f.service.restoreDefaultPlugins()).rejects.toThrow(
-      ConflictException,
-    );
-    await expect(
-      f.service.uploadWallpaperMedia('bg.png', validPng),
-    ).rejects.toThrow(ConflictException);
     f.gate.leave(token);
 
-    // 2. Active reader leases block all three and always release the gate
+    // 2. Active reader leases block and always release the gate
     const readLease = f.gate.enterRead();
     await expect(
       f.service.updatePreferences({ appearance: { fontScale: 105 } }),
     ).rejects.toThrow(ConflictException);
     expect(f.gate.isBusy()).toBe(false);
-
-    await expect(f.service.restoreDefaultPlugins()).rejects.toThrow(
-      ConflictException,
-    );
-    expect(f.gate.isBusy()).toBe(false);
-
-    await expect(
-      f.service.uploadWallpaperMedia('bg.png', validPng),
-    ).rejects.toThrow(ConflictException);
-    expect(f.gate.isBusy()).toBe(false);
     f.gate.leaveRead(readLease);
 
-    // 3. Success paths emit intent + completed result audit records
+    // 3. Success path emits intent + completed result audit records
     f.auditLog.append.mockClear();
     await f.service.updatePreferences({ appearance: { fontScale: 105 } });
     expect(f.auditLog.append).toHaveBeenCalledTimes(2);
@@ -556,46 +505,6 @@ describe('SettingsService', () => {
       phase: 'result',
       result: 'completed',
     });
-
-    f.auditLog.append.mockClear();
-    await f.service.restoreDefaultPlugins();
-    expect(f.auditLog.append).toHaveBeenCalledTimes(2);
-    expect(f.auditLog.append.mock.calls[0][0]).toMatchObject({
-      operation: 'plugins.restore-defaults',
-      phase: 'intent',
-    });
-    expect(f.auditLog.append.mock.calls[1][0]).toMatchObject({
-      operation: 'plugins.restore-defaults',
-      phase: 'result',
-      result: 'completed',
-    });
-
-    f.auditLog.append.mockClear();
-    await f.service.uploadWallpaperMedia('bg.png', validPng);
-    expect(f.auditLog.append).toHaveBeenCalledTimes(2);
-    expect(f.auditLog.append.mock.calls[0][0]).toMatchObject({
-      operation: 'plugins.wallpaper-media',
-      phase: 'intent',
-    });
-    expect(f.auditLog.append.mock.calls[1][0]).toMatchObject({
-      operation: 'plugins.wallpaper-media',
-      phase: 'result',
-      result: 'completed',
-    });
-
-    // 4. Failure inside uploadWallpaperMedia records failed result and releases gate
-    f.auditLog.append.mockClear();
-    await expect(
-      f.service.uploadWallpaperMedia('spoof.png', Buffer.from('not-a-png')),
-    ).rejects.toThrow(ValidationException);
-    expect(f.gate.isBusy()).toBe(false);
-    expect(f.auditLog.append).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        operation: 'plugins.wallpaper-media',
-        phase: 'result',
-        result: 'failed',
-      }),
-    );
   });
 
   it('surfaces startup/runtime corrupt settings backup path and clears it after writing clean settings', async () => {
@@ -635,8 +544,7 @@ describe('SettingsService', () => {
       fHealthy.auditLog as unknown as AuditLogService,
       fHealthy.gate,
       fHealthy.events,
-      fHealthy.pluginRegistry,
-      fHealthy.pluginInstaller,
+      fHealthy.catalogRegistry,
       fHealthy.driveDetector,
       {},
       new ConfigService({
@@ -662,8 +570,7 @@ describe('SettingsService', () => {
       f.auditLog as unknown as AuditLogService,
       f.gate,
       f.events,
-      f.pluginRegistry,
-      f.pluginInstaller,
+      f.catalogRegistry,
       f.driveDetector,
       {},
       new ConfigService({
@@ -683,16 +590,18 @@ describe('SettingsService', () => {
     const writeEntered = new Promise<void>((resolve) => {
       enteredWrite = resolve;
     });
-    const serviceAny = f.service as unknown as {
-      writeOverridesAtomic: (overrides: unknown) => Promise<void>;
-    };
+    const storeAny = (
+      f.service as unknown as {
+        store: { writeOverridesAtomic: (overrides: unknown) => Promise<void> };
+      }
+    ).store;
     const writeSpy = jest
-      .spyOn(serviceAny, 'writeOverridesAtomic')
+      .spyOn(storeAny, 'writeOverridesAtomic')
       .mockImplementationOnce(async (overrides) => {
         enteredWrite();
         await writeGate;
         writeSpy.mockRestore();
-        return serviceAny.writeOverridesAtomic(overrides);
+        return storeAny.writeOverridesAtomic(overrides);
       });
 
     const updatePromise = f.service.updatePreferences({
@@ -814,8 +723,7 @@ describe('SettingsService', () => {
     );
   });
 
-  it('uses an injected SETTINGS_FS port for settings reads and plugin asset streaming', async () => {
-    const fakeStream = Readable.from([Buffer.from('fake-png-bytes')]);
+  it('uses an injected SETTINGS_FS port for settings reads and writes', async () => {
     const readFileMock = jest.fn<
       ReturnType<ISettingsFs['readFile']>,
       Parameters<ISettingsFs['readFile']>
@@ -827,10 +735,6 @@ describe('SettingsService', () => {
         }),
       ),
     );
-    const createReadStreamMock = jest.fn<
-      ReturnType<ISettingsFs['createReadStream']>,
-      Parameters<ISettingsFs['createReadStream']>
-    >(() => fakeStream);
     const customFs: ISettingsFs = {
       readFile: readFileMock,
       writeFile: jest.fn(() => Promise.resolve()),
@@ -839,25 +743,13 @@ describe('SettingsService', () => {
       unlink: jest.fn(() => Promise.resolve()),
       lstat: jest.fn(() => Promise.resolve({ isSymbolicLink: () => false })),
       realpath: jest.fn((target) => Promise.resolve(target)),
-      createReadStream: createReadStreamMock,
     };
     const f = createFixture({}, customFs);
-    const resolveAssetSpy = jest
-      .spyOn(f.pluginRegistry, 'resolveSafeAssetPath')
-      .mockResolvedValue({
-        absolutePath: join(root, 'data', 'plugins', 'demo', 'bg.png'),
-        contentType: 'image/png',
-      });
 
-    const asset = await f.service.getPluginAsset('demo', 'bg.png');
-    expect(asset.contentType).toBe('image/png');
-    expect(asset.stream).toBe(fakeStream);
+    const snap = await f.service.getSnapshot();
+    expect(snap.document.plugins.enabled).toBe(true);
     expect(readFileMock).toHaveBeenCalledWith(
       join(root, 'data', 'settings.json'),
     );
-    expect(createReadStreamMock).toHaveBeenCalledWith(
-      join(root, 'data', 'plugins', 'demo', 'bg.png'),
-    );
-    expect(resolveAssetSpy).toHaveBeenCalled();
   });
 });

@@ -41,13 +41,13 @@ import type { AuditLogService } from '@/core/audit-log/audit-log.service';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import type { PathGuardService } from '@/core/path-guard/path-guard.service';
 import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
-import { PLUGIN_API_VERSION } from '@/settings/plugins/interfaces/plugin.types';
+import { PLUGIN_API_VERSION } from '@/core/plugins/plugin-catalog.types';
 import {
   hasMatchingMediaMagic,
   isForbiddenIpAddress,
   PluginInstallerService,
-} from '@/settings/plugins/plugin-installer.service';
-import { PluginRegistryService } from '@/settings/plugins/plugin-registry.service';
+} from '@/plugins/plugin-installer.service';
+import { PluginRegistryService } from '@/plugins/plugin-registry.service';
 import { DEFAULT_PLUGINS_SETTINGS } from '@/config/settings-schema';
 
 function makeSimpleZip(files: { name: string; content: Buffer }[]): Buffer {

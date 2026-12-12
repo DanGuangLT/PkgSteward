@@ -1,7 +1,8 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import type { Dirent, Stats } from 'node:fs';
+import { createReadStream, type Dirent, type Stats } from 'node:fs';
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
+import type { Readable } from 'node:stream';
 import {
   NotFoundException,
   ValidationException,
@@ -11,6 +12,7 @@ import {
   toComparable,
   toPathPlatform,
 } from '@/common/utils/path.util';
+import type { IPluginsSettings } from '@/config/settings-schema';
 import { AppPathsService } from '@/core/app-paths/app-paths.service';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
 import {
@@ -20,25 +22,23 @@ import {
   PLUGIN_CAPABILITIES,
   PLUGIN_ID_REGEX,
   PLUGIN_MANIFEST_FILENAMES,
-} from '@/settings/plugins/interfaces/plugin.types';
-import type {
-  IDiscoveredPlugin,
-  IInvalidPluginManifest,
-  IPluginExtensionPoint,
-  IPluginManifest,
-  IPluginOrigin,
-  IPluginsCatalog,
-  PluginManifestFormat,
-} from '@/settings/plugins/interfaces/plugin.types';
+  type IDiscoveredPlugin,
+  type IInvalidPluginManifest,
+  type IPluginCatalogProvider,
+  type IPluginExtensionPoint,
+  type IPluginManifest,
+  type IPluginOrigin,
+  type IPluginsCatalog,
+  type PluginManifestFormat,
+} from '@/core/plugins/plugin-catalog.types';
 import {
   normalizeStandardPluginManifest,
   sanitizeRelativeAssetRef,
-} from '@/settings/plugins/plugin-manifest.validator';
+} from '@/plugins/plugin-manifest.validator';
 import {
   DEFAULT_WALLPAPER_PLUGIN_ID,
   WALLPAPER_INSTALL_MARKER_FILE,
-} from '@/settings/plugins/preinstalled-wallpaper';
-import type { IPluginsSettings } from '@/config/settings-schema';
+} from '@/plugins/preinstalled-wallpaper';
 
 export const PLUGIN_MANIFEST_FILE_NAME = 'pkgsteward.plugin.json';
 export const PLUGIN_REGISTRY_FS = Symbol('PLUGIN_REGISTRY_FS');
@@ -53,6 +53,7 @@ export interface IPluginRegistryFs {
   ): Promise<Pick<Stats, 'isDirectory' | 'isFile' | 'isSymbolicLink' | 'size'>>;
   realpath(targetPath: string): Promise<string>;
   readFile(filePath: string): Promise<string>;
+  createReadStream(filePath: string): Readable;
 }
 
 export const createDefaultPluginRegistryFs = (): IPluginRegistryFs => ({
@@ -60,6 +61,7 @@ export const createDefaultPluginRegistryFs = (): IPluginRegistryFs => ({
   lstat: (targetPath) => lstat(targetPath),
   realpath: (targetPath) => realpath(targetPath),
   readFile: (filePath) => readFile(filePath, 'utf8'),
+  createReadStream: (filePath) => createReadStream(filePath),
 });
 
 const EXTENSION_POINTS: readonly IPluginExtensionPoint[] =
@@ -101,7 +103,7 @@ const SANDBOX_CSP = [
 ].join('; ');
 
 @Injectable()
-export class PluginRegistryService {
+export class PluginRegistryService implements IPluginCatalogProvider {
   private readonly platform = toPathPlatform();
 
   constructor(

@@ -2,7 +2,7 @@ import {
   PLUGIN_API_VERSION,
   PLUGIN_CAPABILITIES,
   PLUGIN_ID_REGEX,
-} from '@/settings/plugins/interfaces/plugin.types';
+} from '@/core/plugins/plugin-catalog.types';
 import type {
   IPluginEntryPoint,
   IPluginManifest,
@@ -10,7 +10,7 @@ import type {
   PluginCapability,
   PluginEntryKind,
   PluginManifestFormat,
-} from '@/settings/plugins/interfaces/plugin.types';
+} from '@/core/plugins/plugin-catalog.types';
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MANIFEST_KEYS = new Set([
