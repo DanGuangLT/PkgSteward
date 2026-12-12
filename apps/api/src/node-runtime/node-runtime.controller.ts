@@ -9,6 +9,7 @@ import {
   ApiTags,
   ApiTooManyRequestsResponse,
 } from '@nestjs/swagger';
+import { plainToInstance } from 'class-transformer';
 import { envelope, errorEnvelope } from '@/common/swagger/api-envelope';
 import type { IApiResponse } from '@/common/interceptors/transform.interceptor';
 import {
@@ -24,11 +25,6 @@ import {
   ProjectNodeRequirementEntity,
   ProjectNodeRuntimeDetailEntity,
 } from '@/node-runtime/entities/node-runtime.entity';
-import type { INodeRuntimeController } from '@/node-runtime/interfaces/node-runtime.controller.interface';
-import type {
-  INodeRuntimeOverview,
-  IProjectNodeRuntimeDetail,
-} from '@/node-runtime/interfaces/node-runtime.types';
 import { NodeRuntimeService } from '@/node-runtime/node-runtime.service';
 
 @ApiTags('Node Runtime')
@@ -42,7 +38,7 @@ import { NodeRuntimeService } from '@/node-runtime/node-runtime.service';
   ProjectNodeRuntimeDetailEntity,
 )
 @Controller('node-runtime')
-export class NodeRuntimeController implements INodeRuntimeController {
+export class NodeRuntimeController {
   constructor(private readonly nodeRuntimeService: NodeRuntimeService) {}
 
   @Get()
@@ -56,14 +52,14 @@ export class NodeRuntimeController implements INodeRuntimeController {
   @ApiTooManyRequestsResponse({ schema: errorEnvelope(429, 'RATE_LIMITED') })
   async getOverview(
     @Query() query: GetNodeRuntimeOverviewQueryDto,
-  ): Promise<IApiResponse<INodeRuntimeOverview>> {
+  ): Promise<IApiResponse<NodeRuntimeOverviewEntity>> {
     const data = await this.nodeRuntimeService.getOverview(
       query.refresh === true,
     );
     return {
       statusCode: 200,
       message: 'Node runtime overview retrieved successfully',
-      data,
+      data: plainToInstance(NodeRuntimeOverviewEntity, data),
     };
   }
 
@@ -80,12 +76,12 @@ export class NodeRuntimeController implements INodeRuntimeController {
   @ApiTooManyRequestsResponse({ schema: errorEnvelope(429, 'RATE_LIMITED') })
   async getProjectDetail(
     @Query() query: GetProjectNodeRuntimeQueryDto,
-  ): Promise<IApiResponse<IProjectNodeRuntimeDetail>> {
+  ): Promise<IApiResponse<ProjectNodeRuntimeDetailEntity>> {
     const data = await this.nodeRuntimeService.getProjectDetail(query.path);
     return {
       statusCode: 200,
       message: 'Project Node runtime compatibility retrieved successfully',
-      data,
+      data: plainToInstance(ProjectNodeRuntimeDetailEntity, data),
     };
   }
 }

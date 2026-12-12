@@ -46,7 +46,6 @@ import type {
   IRecoveryClearResult,
   RunLatestResult,
 } from '@/npm-runner/interfaces/npm-runner.types';
-import type { INpmRunnerController } from '@/npm-runner/interfaces/npm-runner.controller.interface';
 import { NpmRunnerService } from '@/npm-runner/npm-runner.service';
 
 @ApiTags('npm-runs')
@@ -91,7 +90,7 @@ import { NpmRunnerService } from '@/npm-runner/npm-runner.service';
   schema: errorEnvelope(503, 'SERVICE_UNAVAILABLE'),
 })
 @Controller('npm-runs')
-export class NpmRunnerController implements INpmRunnerController {
+export class NpmRunnerController {
   constructor(private readonly service: NpmRunnerService) {}
 
   @Get('context')

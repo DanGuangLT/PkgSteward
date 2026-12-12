@@ -34,7 +34,6 @@ import {
   ProjectAnalysisStartEntity,
   ProjectDetailEntity,
 } from '@/projects/entities/project.entity';
-import type { IProjectsController } from '@/projects/interfaces/projects.controller.interface';
 import { ProjectsService } from '@/projects/projects.service';
 
 const requestErrors = (): MethodDecorator =>
@@ -98,7 +97,7 @@ const inputErrors = (): MethodDecorator =>
   ProjectAnalysisJobEntity,
 )
 @Controller('projects')
-export class ProjectsController implements IProjectsController {
+export class ProjectsController {
   constructor(private readonly projects: ProjectsService) {}
 
   @Get()

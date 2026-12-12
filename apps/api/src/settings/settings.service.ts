@@ -7,15 +7,12 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomUUID } from 'node:crypto';
+import type { Readable } from 'node:stream';
 import {
-  lstat,
-  mkdir,
-  readFile,
-  realpath,
-  rename,
-  unlink,
-  writeFile,
-} from 'node:fs/promises';
+  createSettingsFs,
+  SETTINGS_FS,
+  type ISettingsFs,
+} from '@/settings/storage/settings-fs';
 import { basename, dirname, join } from 'node:path';
 import {
   ConflictException,
@@ -66,7 +63,6 @@ import {
   DEFAULT_WALLPAPER_PLUGIN_ID,
   ensurePreinstalledWallpaperPlugin,
 } from '@/settings/plugins/preinstalled-wallpaper';
-import type { ISettingsService } from '@/settings/interfaces/settings.service.interface';
 import type {
   IPluginInstallPreviewResponse,
   IPluginSandboxDocumentResponse,
@@ -139,7 +135,7 @@ const hasNonBlankEnv = (
 ): boolean => typeof env[key] === 'string' && env[key].trim() !== '';
 
 @Injectable()
-export class SettingsService implements ISettingsService, OnModuleDestroy {
+export class SettingsService implements OnModuleDestroy {
   private readonly logger = new Logger(SettingsService.name);
   private readonly platform = toPathPlatform();
   private readonly previews = new Map<string, IStoredPreview>();
@@ -165,6 +161,9 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
     private readonly injectedEnv?: Readonly<Record<string, string | undefined>>,
     @Optional()
     private readonly configService?: ConfigService,
+    @Optional()
+    @Inject(SETTINGS_FS)
+    private readonly fs: ISettingsFs = createSettingsFs(),
   ) {
     const startupCorruptBackup =
       this.configService?.get<unknown>(STARTUP_CORRUPT_SETTINGS_BACKUP_KEY) ??
@@ -516,16 +515,20 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
   async getPluginAsset(
     pluginId: string,
     relativePath: string,
-  ): Promise<{ absolutePath: string; contentType: string }> {
+  ): Promise<{ stream: Readable; contentType: string }> {
     const { document } = await this.readCurrentState();
     if (!document.plugins.enabled) {
       throw new ValidationException('Plugin subsystem is disabled');
     }
-    return this.pluginRegistry.resolveSafeAssetPath(
+    const resolved = await this.pluginRegistry.resolveSafeAssetPath(
       document.plugins,
       pluginId,
       relativePath,
     );
+    return {
+      stream: this.fs.createReadStream(resolved.absolutePath),
+      contentType: resolved.contentType,
+    };
   }
 
   async getPluginSandboxDocument(
@@ -901,7 +904,7 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
     let rawOverrides: ISettingsOverrides | null = null;
     let content: string | null = null;
     try {
-      content = await readFile(this.appPaths.settingsFilePath, 'utf8');
+      content = await this.fs.readFile(this.appPaths.settingsFilePath);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         throw error;
@@ -921,7 +924,7 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
           `settings.json.corrupt.${Date.now()}.bak`,
         );
         try {
-          await rename(this.appPaths.settingsFilePath, backupPath);
+          await this.fs.rename(this.appPaths.settingsFilePath, backupPath);
           this.corruptBackupPath = backupPath;
           this.logger.warn(
             `Quarantined corrupt settings file ${this.appPaths.settingsFilePath} to ${backupPath}`,
@@ -1212,7 +1215,7 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
     }
 
     try {
-      const stat = await lstat(directory);
+      const stat = await this.fs.lstat(directory);
       if (stat.isSymbolicLink()) {
         throw new ValidationException(
           'plugins.directory cannot be a symbolic link or junction',
@@ -1232,7 +1235,7 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
     const suffix: string[] = [];
     while (true) {
       try {
-        const realProbe = await realpath(probe);
+        const realProbe = await this.fs.realpath(probe);
         const candidate =
           suffix.length > 0 ? join(realProbe, ...suffix.reverse()) : realProbe;
         if ((await this.pathGuard.findDenyReason(candidate)) !== null) {
@@ -1557,15 +1560,15 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
     const serialized = `${JSON.stringify(overrides, null, 2)}\n`;
     const tempPath = `${filePath}.${randomUUID()}.tmp`;
     try {
-      await mkdir(dirname(filePath), { recursive: true });
+      await this.fs.mkdir(dirname(filePath));
       // Validate round-trip before rename so corrupt JSON never replaces settings.json
       const verifyParsed = parseStructuredSettingsOverrides(
         JSON.parse(serialized),
         { platform: this.platform },
       );
       void verifyParsed;
-      await writeFile(tempPath, serialized, 'utf8');
-      await rename(tempPath, filePath);
+      await this.fs.writeFile(tempPath, serialized);
+      await this.fs.rename(tempPath, filePath);
       this.corruptBackupPath = null;
     } catch (error) {
       if (isDataDirWriteError(error)) {
@@ -1574,7 +1577,7 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
       throw error;
     } finally {
       try {
-        await unlink(tempPath);
+        await this.fs.unlink(tempPath);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
           this.logger.warn(

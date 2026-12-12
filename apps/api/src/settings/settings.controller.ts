@@ -11,7 +11,6 @@ import {
   StreamableFile,
   UseGuards,
 } from '@nestjs/common';
-import { createReadStream } from 'node:fs';
 import { basename } from 'node:path';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
@@ -27,7 +26,6 @@ import {
   UpdatePreferencesDto,
 } from '@/settings/dto/settings.dto';
 import { RejectPrototypePollutionGuard } from '@/settings/guards/reject-prototype-pollution.guard';
-import type { ISettingsController } from '@/settings/interfaces/settings.controller.interface';
 import type {
   IPluginInstallPreviewResponse,
   IPluginSandboxDocumentResponse,
@@ -116,7 +114,7 @@ const decodeStrictBase64 = (
 @ApiTags('settings')
 @UseGuards(RejectPrototypePollutionGuard)
 @Controller('settings')
-export class SettingsController implements ISettingsController {
+export class SettingsController {
   constructor(private readonly settingsService: SettingsService) {}
 
   @Get()
@@ -511,6 +509,6 @@ export class SettingsController implements ISettingsController {
         "default-src 'none'; sandbox",
       );
     }
-    return new StreamableFile(createReadStream(asset.absolutePath));
+    return new StreamableFile(asset.stream);
   }
 }

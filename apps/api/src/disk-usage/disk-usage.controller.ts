@@ -31,7 +31,6 @@ import {
   DiskUsageJobEntity,
   DiskUsageStartEntity,
 } from '@/disk-usage/entities/disk-usage.entity';
-import type { IDiskUsageController } from '@/disk-usage/interfaces/disk-usage.controller.interface';
 import { DiskUsageService } from '@/disk-usage/disk-usage.service';
 
 @ApiTags('disk-usage')
@@ -41,7 +40,7 @@ import { DiskUsageService } from '@/disk-usage/disk-usage.service';
   DiskUsageActiveJobEntity,
 )
 @Controller('disk-usage')
-export class DiskUsageController implements IDiskUsageController {
+export class DiskUsageController {
   constructor(private readonly diskUsage: DiskUsageService) {}
 
   @Post()

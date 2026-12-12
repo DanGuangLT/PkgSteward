@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { Dirent, Stats } from 'node:fs';
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
@@ -41,6 +41,7 @@ import {
 import type { IPluginsSettings } from '@/config/settings-schema';
 
 export const PLUGIN_MANIFEST_FILE_NAME = 'pkgsteward.plugin.json';
+export const PLUGIN_REGISTRY_FS = Symbol('PLUGIN_REGISTRY_FS');
 
 const MAX_SANDBOX_HTML_BYTES = 2 * 1024 * 1024;
 const MAX_SANDBOX_TOTAL_INLINED_BYTES = 5 * 1024 * 1024;
@@ -54,12 +55,12 @@ export interface IPluginRegistryFs {
   readFile(filePath: string): Promise<string>;
 }
 
-const defaultFs: IPluginRegistryFs = {
+export const createDefaultPluginRegistryFs = (): IPluginRegistryFs => ({
   readdir: (dirPath) => readdir(dirPath, { withFileTypes: true }),
   lstat: (targetPath) => lstat(targetPath),
   realpath: (targetPath) => realpath(targetPath),
   readFile: (filePath) => readFile(filePath, 'utf8'),
-};
+});
 
 const EXTENSION_POINTS: readonly IPluginExtensionPoint[] =
   PLUGIN_CAPABILITIES.map((capability) => ({
@@ -102,16 +103,14 @@ const SANDBOX_CSP = [
 @Injectable()
 export class PluginRegistryService {
   private readonly platform = toPathPlatform();
-  private fsAdapter: IPluginRegistryFs = defaultFs;
 
   constructor(
     private readonly appPaths: AppPathsService,
     private readonly pathGuard: PathGuardService,
+    @Optional()
+    @Inject(PLUGIN_REGISTRY_FS)
+    private readonly fsAdapter: IPluginRegistryFs = createDefaultPluginRegistryFs(),
   ) {}
-
-  setFsAdapterForTest(adapter: IPluginRegistryFs): void {
-    this.fsAdapter = adapter;
-  }
 
   resolvePluginsDir(settings: IPluginsSettings): string {
     return settings.directory ?? this.appPaths.pluginsDir;

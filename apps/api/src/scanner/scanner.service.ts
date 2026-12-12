@@ -3,15 +3,6 @@ import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import type { Dirent } from 'node:fs';
-import * as fs from 'node:fs/promises';
-import { plainToInstance } from 'class-transformer';
-import {
-  RefreshProjectResultEntity,
-  ScanJobEntity,
-  ScanResultEntity,
-  ScanStartEntity,
-  ScanVerifyResultEntity,
-} from '@/scanner/entities/scan.entity';
 import {
   AppException,
   ForbiddenException,
@@ -38,7 +29,6 @@ import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service'
 import { DomainEventsService } from '@/core/events/domain-events.service';
 import { DRIVE_DETECTOR } from '@/platform/interfaces/drive-detector.interface';
 import type { IDriveDetector } from '@/platform/interfaces/drive-detector.interface';
-import type { IScannerService } from '@/scanner/interfaces/scanner.service.interface';
 import type {
   IDirectoryMetadata,
   IRefreshProjectResult,
@@ -58,6 +48,7 @@ import type {
   ScanWalker,
 } from '@/scanner/interfaces/scanner.types';
 import { SCAN_CONCURRENCY, SCAN_WALKER } from '@/scanner/discovery/scan-walker';
+import { createScanFs, SCAN_FS } from '@/scanner/discovery/scan-fs';
 import { inspectScanDirectory } from '@/scanner/discovery/project-metadata';
 import { makeScanCacheKey, ScannerCache } from '@/scanner/cache/scanner-cache';
 import { DiskUsageService } from '@/disk-usage/disk-usage.service';
@@ -111,17 +102,8 @@ const sameProjectMetadata = (
   a.nodeModules.exists === b.nodeModules.exists &&
   a.nodeModules.path === b.nodeModules.path;
 
-const scanFs: IScanFs = {
-  readdir: (directory) => fs.readdir(directory, { withFileTypes: true }),
-  lstat: (file) => fs.lstat(file),
-  realpath: (file) => fs.realpath(file),
-  readFile: (file, signal) => fs.readFile(file, { encoding: 'utf8', signal }),
-};
-
 @Injectable()
-export class ScannerService
-  implements IScannerService, OnModuleInit, OnModuleDestroy
-{
+export class ScannerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ScannerService.name);
   private readonly platform = toPathPlatform();
   private readonly unsubscribers: (() => void)[] = [];
@@ -139,6 +121,9 @@ export class ScannerService
     private readonly gate: MutationGateService,
     @Optional() private readonly runtimeConfig?: RuntimeConfigService,
     @Optional() private readonly events?: DomainEventsService,
+    @Optional()
+    @Inject(SCAN_FS)
+    private readonly scanFs: IScanFs = createScanFs(),
   ) {
     if (this.events) {
       this.unsubscribers.push(
@@ -186,10 +171,10 @@ export class ScannerService
   startScan(): IScanStart {
     this.gate.assertIdle();
     if (this.current?.job.status === 'running') {
-      return plainToInstance(ScanStartEntity, {
+      return {
         scanId: this.current.job.scanId,
         status: 'running',
-      });
+      };
     }
     const active: IActiveScan = {
       ...this.configuration(),
@@ -238,10 +223,10 @@ export class ScannerService
       }
       throw error;
     }
-    return plainToInstance(ScanStartEntity, {
+    return {
       scanId: active.job.scanId,
       status: active.job.status,
-    });
+    };
   }
 
   hasRunningScan(): boolean {
@@ -254,16 +239,13 @@ export class ScannerService
   }
 
   getScan(scanId: string): IScanJob {
-    return plainToInstance(
-      ScanJobEntity,
-      structuredClone(this.requireScan(scanId).job),
-    );
+    return structuredClone(this.requireScan(scanId).job);
   }
 
   cancelScan(scanId: string): IScanJob {
     const active = this.requireScan(scanId);
     this.finish(active, 'cancelled');
-    return plainToInstance(ScanJobEntity, structuredClone(active.job));
+    return structuredClone(active.job);
   }
 
   getLatest(): IScanResult {
@@ -290,11 +272,11 @@ export class ScannerService
         sizeMeasuredAt: size?.measuredAt ?? null,
       };
     });
-    return plainToInstance(ScanResultEntity, {
+    return {
       ...latest,
       projects,
       orphanNodeModules,
-    });
+    };
   }
 
   private enqueueRefresh<T>(task: () => Promise<T>): Promise<T> {
@@ -318,7 +300,7 @@ export class ScannerService
       const directory = latest.projects[index].path;
       let entries: Dirent[] | null;
       try {
-        entries = await scanFs.readdir(directory);
+        entries = await this.scanFs.readdir(directory);
       } catch (error) {
         // Lệnh chạy có thể xoá cả thư mục dự án: bỏ mục đó, không giữ cổng mãi.
         const code = (error as NodeJS.ErrnoException).code;
@@ -328,7 +310,7 @@ export class ScannerService
       const { project } = entries
         ? await inspectScanDirectory(directory, entries, {
             platform: this.platform,
-            fs: scanFs,
+            fs: this.scanFs,
             signal: new AbortController().signal,
           })
         : { project: null };
@@ -382,18 +364,18 @@ export class ScannerService
             : -1;
           if (lexicalIndex !== -1) {
             try {
-              await scanFs.lstat(resolved);
+              await this.scanFs.lstat(resolved);
             } catch (statError) {
               const code = errorCode(statError);
               if (code && INACCESSIBLE_CODES.has(code)) {
                 const entry = currentLatest.projects[lexicalIndex];
-                return plainToInstance(RefreshProjectResultEntity, {
+                return {
                   path: entry.path,
                   status: 'inaccessible',
                   driftReason: 'inaccessible',
                   project: this.overlayProject(entry),
                   scanId: currentLatest.scanId,
-                });
+                };
               }
             }
           }
@@ -462,23 +444,22 @@ export class ScannerService
         });
         this.latest = result;
         this.events?.emitSync('scanner.project-drifted', { path: target.path });
-        return plainToInstance(RefreshProjectResultEntity, {
+        return {
           path: target.path,
           status: 'removed',
           driftReason,
           project: null,
           scanId: latest.scanId,
-        });
+        };
       };
 
-      const inaccessibleResult = (): IRefreshProjectResult =>
-        plainToInstance(RefreshProjectResultEntity, {
-          path: entry.path,
-          status: 'inaccessible',
-          driftReason: 'inaccessible',
-          project: this.overlayProject(entry),
-          scanId: latestBefore.scanId,
-        });
+      const inaccessibleResult = (): IRefreshProjectResult => ({
+        path: entry.path,
+        status: 'inaccessible',
+        driftReason: 'inaccessible',
+        project: this.overlayProject(entry),
+        scanId: latestBefore.scanId,
+      });
 
       const probe = await this.probeDirectoryAndManifest(
         check,
@@ -493,7 +474,7 @@ export class ScannerService
       const { realDir, pkgStats } = probe;
       let entries: Dirent[];
       try {
-        entries = await scanFs.readdir(realDir);
+        entries = await this.scanFs.readdir(realDir);
       } catch (error) {
         const code = errorCode(error);
         if (code && MISSING_CODES.has(code))
@@ -507,10 +488,10 @@ export class ScannerService
       let manifestContent: string | null = null;
       let manifestBadPayload = pkgOversizedByStat;
       const boundedFs: IScanFs = {
-        ...scanFs,
+        ...this.scanFs,
         readFile: async (file, signal) => {
           if (pkgOversizedByStat) return '{}';
-          const content = await scanFs.readFile(file, signal);
+          const content = await this.scanFs.readFile(file, signal);
           manifestContent = content;
           if (
             Buffer.byteLength(content, 'utf8') > MAX_MANIFEST_BYTES ||
@@ -604,13 +585,13 @@ export class ScannerService
         }
       }
 
-      return plainToInstance(RefreshProjectResultEntity, {
+      return {
         path: updated.path,
         status: changed ? 'updated' : 'unchanged',
         driftReason,
         project: this.overlayProject(updated),
         scanId: latestAfter.scanId,
-      });
+      };
     });
   }
 
@@ -619,12 +600,12 @@ export class ScannerService
     const latest = this.latest;
     const projects = [...latest.projects];
     if (projects.length === 0) {
-      return plainToInstance(ScanVerifyResultEntity, {
+      return {
         scanId: latest.scanId,
         verifiedAt: new Date().toISOString(),
         checkedCount: 0,
         drifted: [],
-      });
+      };
     }
 
     let batchChecks: PathCheckResult[] | null = null;
@@ -675,12 +656,12 @@ export class ScannerService
       }
     }
 
-    return plainToInstance(ScanVerifyResultEntity, {
+    return {
       scanId: latest.scanId,
       verifiedAt: new Date().toISOString(),
       checkedCount: projects.length,
       drifted,
-    });
+    };
   }
 
   private requireSameLatestScan(baseScanId: string): IStoredScanResult {
@@ -715,7 +696,7 @@ export class ScannerService
         return { ok: false, driftReason: 'missing_dir' };
       }
       try {
-        const dirStats = await scanFs.lstat(targetPath);
+        const dirStats = await this.scanFs.lstat(targetPath);
         if (dirStats.isSymbolicLink() || !dirStats.isDirectory()) {
           return { ok: false, driftReason: 'changed_type' };
         }
@@ -737,7 +718,7 @@ export class ScannerService
     }
 
     try {
-      const dirStats = await scanFs.lstat(targetPath);
+      const dirStats = await this.scanFs.lstat(targetPath);
       if (dirStats.isSymbolicLink() || !dirStats.isDirectory()) {
         return { ok: false, driftReason: 'changed_type' };
       }
@@ -756,7 +737,7 @@ export class ScannerService
     const manifestPath = api.join(realDir, 'package.json');
     let pkgStats: Awaited<ReturnType<IScanFs['lstat']>>;
     try {
-      pkgStats = await scanFs.lstat(manifestPath);
+      pkgStats = await this.scanFs.lstat(manifestPath);
     } catch (error) {
       const code = errorCode(error);
       if (code && MISSING_CODES.has(code)) {
@@ -789,7 +770,7 @@ export class ScannerService
           !(error instanceof AppException)
         ) {
           try {
-            await scanFs.lstat(project.path);
+            await this.scanFs.lstat(project.path);
             return 'inaccessible';
           } catch (statError) {
             const code = errorCode(statError);
@@ -819,7 +800,7 @@ export class ScannerService
     const manifestPath = api.join(probe.realDir, 'package.json');
     let content: string;
     try {
-      content = await scanFs.readFile(
+      content = await this.scanFs.readFile(
         manifestPath,
         new AbortController().signal,
       );
@@ -945,7 +926,7 @@ export class ScannerService
       active.controller.signal,
       {
         platform: this.platform,
-        fs: scanFs,
+        fs: this.scanFs,
         isInsideProtectedTree: (directory) =>
           Promise.resolve(isProtected(directory)),
         onProgress: (progress) => {

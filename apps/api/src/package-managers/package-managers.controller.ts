@@ -4,7 +4,6 @@ import {
   Get,
   Header,
   HttpCode,
-  Inject,
   Param,
   Post,
   Query,
@@ -38,8 +37,6 @@ import {
   PmJobStartEntity,
 } from '@/package-managers/entities/pm.entity';
 import { PackageManagersService } from '@/package-managers/package-managers.service';
-import type { IPackageManagersService } from '@/package-managers/interfaces/package-managers.service.interface';
-import type { IPackageManagersController } from '@/package-managers/interfaces/package-managers.controller.interface';
 import type {
   IPmContext,
   IPmJob,
@@ -62,11 +59,8 @@ import type {
   description: 'SERVICE_UNAVAILABLE: public registry or IO unavailable',
 })
 @Controller('package-managers')
-export class PackageManagersController implements IPackageManagersController {
-  constructor(
-    @Inject(PackageManagersService)
-    private readonly service: IPackageManagersService,
-  ) {}
+export class PackageManagersController {
+  constructor(private readonly service: PackageManagersService) {}
 
   @Get('project')
   @Header('Cache-Control', 'no-store')

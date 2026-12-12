@@ -1,4 +1,5 @@
 import {
+  Inject,
   Injectable,
   Logger,
   Optional,
@@ -85,9 +86,16 @@ const MAX_STORED_PREVIEWS = 20;
 const MAX_REMOTE_REDIRECTS = 5;
 const REMOTE_FETCH_TIMEOUT_MS = 20_000;
 
+export const PLUGIN_INSTALLER_DNS_LOOKUP = Symbol(
+  'PLUGIN_INSTALLER_DNS_LOOKUP',
+);
+
 export type DnsLookupFn = (
   hostname: string,
 ) => Promise<ReadonlyArray<{ address: string }>>;
+
+export const defaultPluginDnsLookup: DnsLookupFn = (host) =>
+  nodeDnsLookup(host, { all: true });
 type RemoteDestination =
   | { kind: 'loopback'; hostname: 'localhost' | '127.0.0.1' | '::1' }
   | { kind: 'https'; address: string };
@@ -340,8 +348,6 @@ export class PluginInstallerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PluginInstallerService.name);
   private readonly platform = toPathPlatform();
   private readonly previews = new Map<string, IStoredPluginPreview>();
-  private lookupImpl: DnsLookupFn = (host) =>
-    nodeDnsLookup(host, { all: true });
 
   constructor(
     private readonly registry: PluginRegistryService,
@@ -350,6 +356,9 @@ export class PluginInstallerService implements OnModuleInit, OnModuleDestroy {
     private readonly gate: MutationGateService,
     @Optional() private readonly appPaths?: AppPathsService,
     @Optional() private readonly runtimeConfig?: RuntimeConfigService,
+    @Optional()
+    @Inject(PLUGIN_INSTALLER_DNS_LOOKUP)
+    private readonly lookupImpl: DnsLookupFn = defaultPluginDnsLookup,
   ) {}
 
   private currentEndpoints(): IExternalEndpoints {
@@ -440,10 +449,6 @@ export class PluginInstallerService implements OnModuleInit, OnModuleDestroy {
         'Cannot modify plugins while a scan, disk measurement, file preview, or project analysis is running',
       );
     }
-  }
-
-  setNetworkAdaptersForTest(adapters: { lookup?: DnsLookupFn }): void {
-    if (adapters.lookup) this.lookupImpl = adapters.lookup;
   }
 
   async ensurePreinstalled(pluginsSettings: IPluginsSettings): Promise<void> {

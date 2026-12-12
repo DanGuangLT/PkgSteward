@@ -273,6 +273,7 @@ function fixture(
     depth?: number;
     timeout?: number;
     detector?: IDriveDetector;
+    scanFs?: IScanFs;
   } = {},
 ) {
   const settings: Record<string, unknown> = {
@@ -351,6 +352,7 @@ function fixture(
     gate,
     undefined,
     events,
+    options.scanFs,
   );
   return {
     service,
@@ -1245,13 +1247,14 @@ describe('ScannerService', () => {
     await tick();
     jest.advanceTimersByTime(900001);
     await tick();
-    expect(f.service.getScan(scan.scanId)).toEqual(
+    const running = f.service.getScan(scan.scanId);
+    expect(running).toEqual(
       expect.objectContaining({
         status: 'running',
         partial: false,
-        finishedAt: undefined,
       }),
     );
+    expect(running.finishedAt).toBeUndefined();
     expect(f.walks[0].signal.aborted).toBe(false);
     expect(() => f.service.getLatest()).toThrow(NotFoundException);
     const value = snapshot();
@@ -2471,5 +2474,101 @@ describe('ScannerService reader leases and domain events', () => {
       { path: projectDir },
     );
     expect(afterDestroy.handlerCount).toBe(0);
+  });
+
+  it('uses an injected SCAN_FS port for verifyLatestScan and refreshProject without real node:fs calls', async () => {
+    const projectDir = pathApi(toPathPlatform()).join(root, 'injected-app');
+    const manifestPath = pathApi(toPathPlatform()).join(
+      projectDir,
+      'package.json',
+    );
+    const readdirSpy = jest.spyOn(fs, 'readdir');
+    const lstatSpy = jest.spyOn(fs, 'lstat');
+    const readFileSpy = jest.spyOn(fs, 'readFile');
+    const readFile = jest.fn<
+      ReturnType<IScanFs['readFile']>,
+      Parameters<IScanFs['readFile']>
+    >((target) => {
+      if (target === manifestPath) {
+        return Promise.resolve(
+          JSON.stringify({ name: 'injected-renamed', version: '1.0.0' }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected read ${target}`));
+    });
+    const injectedScanFs: IScanFs = {
+      readdir: jest.fn(() =>
+        Promise.resolve([
+          {
+            name: 'package.json',
+            isFile: () => true,
+            isDirectory: () => false,
+            isSymbolicLink: () => false,
+          } as unknown as Dirent,
+        ]),
+      ),
+      lstat: jest.fn(() =>
+        Promise.resolve({
+          mtimeMs: 2000,
+          size: 42,
+          isFile: () => true,
+          isDirectory: () => true,
+          isSymbolicLink: () => false,
+        } satisfies Awaited<ReturnType<IScanFs['lstat']>>),
+      ),
+      realpath: jest.fn((target) => Promise.resolve(target)),
+      readFile,
+    };
+
+    const custom = fixture({ scanFs: injectedScanFs });
+    custom.load.mockResolvedValue({
+      schemaVersion: 1,
+      key: makeScanCacheKey(
+        { kind: 'paths', paths: [root] },
+        0,
+        toPathPlatform(),
+      ),
+      result: {
+        scanId: '11111111-1111-4111-8111-111111111111',
+        status: 'completed',
+        partial: false,
+        roots: [root],
+        maxDepth: 0,
+        startedAt: '2026-12-12T00:00:00.000Z',
+        finishedAt: '2026-12-12T00:01:00.000Z',
+        skippedCount: 0,
+        projects: [
+          {
+            path: projectDir,
+            name: 'original-app',
+            packageManager: 'npm',
+            hasLockfile: false,
+            lastActivityAt: '2026-12-12T00:00:00.000Z',
+            nodeModules: {
+              path: pathApi(toPathPlatform()).join(projectDir, 'node_modules'),
+              exists: false,
+              sizeBytes: null,
+              sizeMeasuredAt: null,
+            },
+          },
+        ],
+        orphanNodeModules: [],
+      },
+    });
+    await custom.service.onModuleInit();
+
+    const verified = await custom.service.verifyLatestScan();
+    expect(verified.drifted).toEqual([]);
+    await custom.service.refreshProject(projectDir);
+    expect(custom.service.getLatest().projects[0]?.name).toBe(
+      'injected-renamed',
+    );
+    expect(readdirSpy).not.toHaveBeenCalled();
+    expect(lstatSpy).not.toHaveBeenCalled();
+    expect(readFileSpy).not.toHaveBeenCalled();
+    expect(readFile).toHaveBeenCalledWith(
+      manifestPath,
+      expect.any(AbortSignal),
+    );
   });
 });

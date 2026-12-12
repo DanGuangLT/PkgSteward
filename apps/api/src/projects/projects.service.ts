@@ -12,7 +12,6 @@ import {
   toComparable,
 } from '@/common/utils/path.util';
 import type { IProjectsRuntime } from '@/projects/interfaces/projects.runtime';
-import type { IProjectsService } from '@/projects/interfaces/projects.service.interface';
 import type {
   AnalysisStatus,
   IProjectAnalysisJob,
@@ -53,7 +52,7 @@ interface IActiveAnalysis {
 }
 
 @Injectable()
-export class ProjectsService implements IProjectsService, OnModuleDestroy {
+export class ProjectsService implements OnModuleDestroy {
   private readonly logger = new Logger(ProjectsService.name);
   private readonly unsubscribers: (() => void)[] = [];
   private current?: IActiveAnalysis;

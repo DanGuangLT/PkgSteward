@@ -11,10 +11,19 @@ import { DomainEventsModule } from '@/core/events/domain-events.module';
 import { MutationGateModule } from '@/core/mutation-gate/mutation-gate.module';
 import { PathGuardModule } from '@/core/path-guard/path-guard.module';
 import { RejectPrototypePollutionGuard } from '@/settings/guards/reject-prototype-pollution.guard';
-import { PluginInstallerService } from '@/settings/plugins/plugin-installer.service';
-import { PluginRegistryService } from '@/settings/plugins/plugin-registry.service';
+import {
+  defaultPluginDnsLookup,
+  PLUGIN_INSTALLER_DNS_LOOKUP,
+  PluginInstallerService,
+} from '@/settings/plugins/plugin-installer.service';
+import {
+  createDefaultPluginRegistryFs,
+  PLUGIN_REGISTRY_FS,
+  PluginRegistryService,
+} from '@/settings/plugins/plugin-registry.service';
 import { SettingsController } from '@/settings/settings.controller';
 import { SettingsService } from '@/settings/settings.service';
+import { createSettingsFs, SETTINGS_FS } from '@/settings/storage/settings-fs';
 
 @Module({
   imports: [
@@ -27,6 +36,15 @@ import { SettingsService } from '@/settings/settings.service';
   controllers: [SettingsController],
   providers: [
     RejectPrototypePollutionGuard,
+    { provide: SETTINGS_FS, useFactory: createSettingsFs },
+    {
+      provide: PLUGIN_REGISTRY_FS,
+      useFactory: createDefaultPluginRegistryFs,
+    },
+    {
+      provide: PLUGIN_INSTALLER_DNS_LOOKUP,
+      useValue: defaultPluginDnsLookup,
+    },
     PluginRegistryService,
     PluginInstallerService,
     SettingsService,

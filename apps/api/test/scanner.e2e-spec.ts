@@ -37,7 +37,7 @@ import type {
 } from '@/scanner/interfaces/scanner.types';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
 import { SCAN_WALKER } from '@/scanner/discovery/scan-walker';
-import { ScannerService } from '@/scanner/scanner.service';
+import { ScannerController } from '@/scanner/scanner.controller';
 import { DiskUsageService } from '@/disk-usage/disk-usage.service';
 import { DISK_WALKER } from '@/disk-usage/traversal/disk-usage-walker';
 import type { DiskWalker } from '@/disk-usage/interfaces/disk-usage.types';
@@ -284,10 +284,12 @@ describe('Scanner HTTP flow and cache (e2e)', () => {
     ]) {
       expect(new Date(value).toISOString()).toBe(value);
     }
-    const service = app.get(ScannerService);
-    expect(service.getLatest()).toBeInstanceOf(ScanResultEntity);
-    expect(service.getScan(result.scanId)).toBeInstanceOf(ScanJobEntity);
-    const next = service.startScan();
+    const controller = app.get(ScannerController);
+    expect(controller.getLatest().data).toBeInstanceOf(ScanResultEntity);
+    expect(controller.getScan({ scanId: result.scanId }).data).toBeInstanceOf(
+      ScanJobEntity,
+    );
+    const next = controller.startScan().data!;
     expect(next).toBeInstanceOf(ScanStartEntity);
     expect((await poll(app, next.scanId)).status).toBe('completed');
   });

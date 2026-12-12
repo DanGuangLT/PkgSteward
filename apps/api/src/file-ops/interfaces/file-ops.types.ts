@@ -34,6 +34,8 @@ export type GitTrackedResult =
       reason: 'git_missing' | 'timeout' | 'cancelled' | 'failed';
     };
 
+export const GIT_PROBE = Symbol('GIT_PROBE');
+
 export interface IGitProbe {
   status(projectRoot: string, signal?: AbortSignal): Promise<GitStatusResult>;
   trackedNames(

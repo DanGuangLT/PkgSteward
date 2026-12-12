@@ -1,4 +1,6 @@
-import type { Request } from 'express';
+import { StreamableFile } from '@nestjs/common';
+import type { Request, Response } from 'express';
+import { Readable } from 'node:stream';
 import { ValidationException } from '@/common/exceptions/app.exception';
 import {
   MAX_PLUGIN_BINARY_UPLOAD_BYTES,
@@ -18,12 +20,14 @@ describe('SettingsController binary upload guard', () => {
   let settingsService: {
     previewPluginInstallFromFile: jest.Mock;
     uploadWallpaperMedia: jest.Mock;
+    getPluginAsset: jest.Mock;
   };
 
   beforeEach(() => {
     settingsService = {
       previewPluginInstallFromFile: jest.fn().mockResolvedValue({}),
       uploadWallpaperMedia: jest.fn().mockResolvedValue({}),
+      getPluginAsset: jest.fn(),
     };
     controller = new SettingsController(
       settingsService as unknown as SettingsService,
@@ -82,5 +86,56 @@ describe('SettingsController binary upload guard', () => {
       'wall paper.png',
       imageBytes,
     );
+  });
+
+  it('streams plugin assets returned by SettingsService with security headers', async () => {
+    const headers: Record<string, string> = {};
+    const response = {
+      setHeader: (name: string, value: string) => {
+        headers[name] = value;
+      },
+    } as unknown as Response;
+
+    const svgStream = Readable.from(['<svg/>']);
+    settingsService.getPluginAsset.mockResolvedValueOnce({
+      stream: svgStream,
+      contentType: 'image/svg+xml',
+    });
+
+    const svgFile = await controller.getPluginAsset(
+      'sample-plugin',
+      ['icons', 'badge.svg'],
+      response,
+    );
+    expect(settingsService.getPluginAsset).toHaveBeenCalledWith(
+      'sample-plugin',
+      'icons/badge.svg',
+    );
+    expect(svgFile).toBeInstanceOf(StreamableFile);
+    expect(svgFile.getStream()).toBe(svgStream);
+    expect(headers).toEqual({
+      'Content-Type': 'image/svg+xml',
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+    });
+
+    const pngHeaders: Record<string, string> = {};
+    const pngStream = Readable.from([Buffer.from([0x89, 0x50])]);
+    settingsService.getPluginAsset.mockResolvedValueOnce({
+      stream: pngStream,
+      contentType: 'image/png',
+    });
+    const pngFile = await controller.getPluginAsset('sample-plugin', 'bg.png', {
+      setHeader: (name: string, value: string) => {
+        pngHeaders[name] = value;
+      },
+    } as unknown as Response);
+    expect(pngFile.getStream()).toBe(pngStream);
+    expect(pngHeaders).toEqual({
+      'Content-Type': 'image/png',
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
+    });
   });
 });

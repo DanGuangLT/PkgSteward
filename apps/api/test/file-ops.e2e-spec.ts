@@ -23,8 +23,7 @@ import { loadAppConfig } from '@/config/config-loader';
 import { configureApp } from '@/config/configure-app';
 import { AppPathsService } from '@/core/app-paths/app-paths.service';
 import { createFileOpsFs } from '@/file-ops/deletion/file-ops-fs';
-import { GitProbe } from '@/file-ops/git/git-probe';
-import { FILE_OPS_FS } from '@/file-ops/interfaces/file-ops.types';
+import { FILE_OPS_FS, GIT_PROBE } from '@/file-ops/interfaces/file-ops.types';
 import type {
   IFileOpsOperation,
   IFileOpsPreview,
@@ -139,7 +138,7 @@ describe('FileOps HTTP flow (e2e)', () => {
       .useValue({ recycle })
       .overrideProvider(PROCESS_SNAPSHOT)
       .useValue({ capture })
-      .overrideProvider(GitProbe)
+      .overrideProvider(GIT_PROBE)
       .useValue(git)
       .compile();
     app = module.createNestApplication<INestApplication<Server>>();

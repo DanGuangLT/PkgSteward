@@ -14,7 +14,6 @@ import { POLLING_ENDPOINT_KEY } from '@/common/decorators/throttle.decorator';
 import { THROTTLER_NAMES } from '@/core/throttler-config.module';
 import { GlobalPackagesController } from '@/global-packages/global-packages.controller';
 import { GlobalPackagesService } from '@/global-packages/global-packages.service';
-import type { IGlobalPackagesService } from '@/global-packages/interfaces/global-packages.service.interface';
 import type {
   IGlobalActivityRequest,
   IGlobalExecuteRequest,
@@ -87,7 +86,22 @@ const routes = [
 ] as const;
 
 describe('GlobalPackagesController HTTP contract', () => {
-  let service: jest.Mocked<IGlobalPackagesService>;
+  let service: jest.Mocked<
+    Pick<
+      GlobalPackagesService,
+      | 'getSnapshot'
+      | 'inventory'
+      | 'versions'
+      | 'outdated'
+      | 'preview'
+      | 'execute'
+      | 'waitForPreflight'
+      | 'getLatest'
+      | 'getJob'
+      | 'getLogs'
+      | 'cancel'
+    >
+  >;
   let controller: GlobalPackagesController;
   let waitForPreflight: jest.Mock<Promise<void>, [string]>;
   beforeEach(() => {
@@ -155,7 +169,9 @@ describe('GlobalPackagesController HTTP contract', () => {
         Promise.resolve(job()),
       ),
     };
-    controller = new GlobalPackagesController(service);
+    controller = new GlobalPackagesController(
+      service as unknown as GlobalPackagesService,
+    );
   });
 
   it('delegates all inputs exactly and wraps starts/reads/cancel with typed entities', async () => {

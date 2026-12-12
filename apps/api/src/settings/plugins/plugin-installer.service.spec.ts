@@ -121,14 +121,33 @@ describe('PluginInstallerService', () => {
   let installer: PluginInstallerService;
   let registry: PluginRegistryService;
   let auditLog: { append: jest.Mock };
+  let appPaths: AppPathsService;
+  let pathGuard: PathGuardService;
+  const createdInstallers: PluginInstallerService[] = [];
+
+  const createInstaller = (
+    lookup?: (host: string) => Promise<ReadonlyArray<{ address: string }>>,
+  ): PluginInstallerService => {
+    const instance = new PluginInstallerService(
+      registry,
+      pathGuard,
+      auditLog as unknown as AuditLogService,
+      new MutationGateService(),
+      appPaths,
+      undefined,
+      lookup,
+    );
+    createdInstallers.push(instance);
+    return instance;
+  };
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'pkgsteward-installer-'));
     pluginsDir = join(root, 'plugins');
     cacheDir = join(root, 'cache');
     mkdirSync(pluginsDir, { recursive: true });
-    const appPaths = { pluginsDir, cacheDir } as AppPathsService;
-    const pathGuard = {
+    appPaths = { pluginsDir, cacheDir } as AppPathsService;
+    pathGuard = {
       isInsideProtectedTree: jest.fn(() => Promise.resolve(false)),
       findDenyReason: jest.fn(() => Promise.resolve(null)),
     } as unknown as PathGuardService;
@@ -144,7 +163,10 @@ describe('PluginInstallerService', () => {
   });
 
   afterEach(async () => {
-    await installer.onModuleDestroy();
+    await Promise.all([
+      installer.onModuleDestroy(),
+      ...createdInstallers.splice(0).map((item) => item.onModuleDestroy()),
+    ]);
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -193,11 +215,11 @@ describe('PluginInstallerService', () => {
     expect(isForbiddenIpAddress('93.184.216.34')).toBe(false);
     expect(isForbiddenIpAddress('2606:4700:4700::1111')).toBe(false);
 
-    installer.setNetworkAdaptersForTest({
-      lookup: jest.fn(() => Promise.resolve([{ address: '192.168.1.50' }])),
-    });
+    const ssrfInstaller = createInstaller(
+      jest.fn(() => Promise.resolve([{ address: '192.168.1.50' }])),
+    );
     await expect(
-      installer.previewInstallFromUrl(
+      ssrfInstaller.previewInstallFromUrl(
         { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
         'https://internal.evil.example/plugin.zip',
       ),
@@ -213,7 +235,7 @@ describe('PluginInstallerService', () => {
     async (host, hostname) => {
       const origin = `http://${host}:8123`;
       const lookup = jest.fn(() => Promise.reject(new Error('unexpected DNS')));
-      installer.setNetworkAdaptersForTest({ lookup });
+      const localInstaller = createInstaller(lookup);
       const fetchMock = jest
         .spyOn(globalThis, 'fetch')
         .mockRejectedValue(new Error('unexpected full-URL fetch'));
@@ -222,7 +244,7 @@ describe('PluginInstallerService', () => {
       });
       try {
         await expect(
-          installer.previewInstallFromUrl(
+          localInstaller.previewInstallFromUrl(
             { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [origin] },
             `${origin}/sample.zip?rev=1`,
           ),
@@ -299,11 +321,11 @@ describe('PluginInstallerService', () => {
       throw new Error('stop before connecting');
     });
     try {
-      installer.setNetworkAdaptersForTest({
-        lookup: () => Promise.resolve([{ address: '93.184.216.34' }]),
-      });
+      const pinnedInstaller = createInstaller(() =>
+        Promise.resolve([{ address: '93.184.216.34' }]),
+      );
       await expect(
-        installer.previewInstallFromUrl(
+        pinnedInstaller.previewInstallFromUrl(
           DEFAULT_PLUGINS_SETTINGS,
           'https://plugins.example:8443/sample.zip?rev=1',
         ),
@@ -332,11 +354,11 @@ describe('PluginInstallerService', () => {
       throw new Error('unexpected download');
     });
     try {
-      installer.setNetworkAdaptersForTest({
-        lookup: () => Promise.resolve([{ address: ' 93.184.216.34 ' }]),
-      });
+      const invalidLookupInstaller = createInstaller(() =>
+        Promise.resolve([{ address: ' 93.184.216.34 ' }]),
+      );
       await expect(
-        installer.previewInstallFromUrl(
+        invalidLookupInstaller.previewInstallFromUrl(
           DEFAULT_PLUGINS_SETTINGS,
           'https://plugins.example/sample.zip',
         ),
@@ -353,7 +375,7 @@ describe('PluginInstallerService', () => {
         { address: host === 'plugins.example' ? '93.184.216.34' : '8.8.8.8' },
       ]),
     );
-    installer.setNetworkAdaptersForTest({ lookup });
+    const redirectInstaller = createInstaller(lookup);
 
     const request = jest
       .spyOn(https, 'request')
@@ -378,7 +400,7 @@ describe('PluginInstallerService', () => {
       });
     try {
       await expect(
-        installer.previewInstallFromUrl(
+        redirectInstaller.previewInstallFromUrl(
           DEFAULT_PLUGINS_SETTINGS,
           'https://plugins.example/sample.zip',
         ),
@@ -490,9 +512,9 @@ describe('PluginInstallerService', () => {
         }),
       ),
     );
-    installer.setNetworkAdaptersForTest({
-      lookup: () => Promise.resolve([{ address: '104.16.25.34' }]),
-    });
+    const npmInstaller = createInstaller(() =>
+      Promise.resolve([{ address: '104.16.25.34' }]),
+    );
     const request = jest
       .spyOn(https, 'request')
       .mockImplementation((...args: unknown[]) => {
@@ -523,7 +545,7 @@ describe('PluginInstallerService', () => {
         }) as ReturnType<typeof https.request>;
       });
     try {
-      const preview = await installer.previewInstallFromUrl(
+      const preview = await npmInstaller.previewInstallFromUrl(
         { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
         'npm:demo-community-plugin',
       );
@@ -935,9 +957,9 @@ describe('PluginInstallerService', () => {
   });
 
   it('rejects invalid JSON metadata from npm registry with ValidationException', async () => {
-    installer.setNetworkAdaptersForTest({
-      lookup: () => Promise.resolve([{ address: '93.184.216.34' }]),
-    });
+    const badJsonInstaller = createInstaller(() =>
+      Promise.resolve([{ address: '93.184.216.34' }]),
+    );
     const request = jest
       .spyOn(https, 'request')
       .mockImplementation((...args: unknown[]) => {
@@ -959,7 +981,7 @@ describe('PluginInstallerService', () => {
       });
     try {
       await expect(
-        installer.previewInstallFromUrl(
+        badJsonInstaller.previewInstallFromUrl(
           { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
           'npm:broken-pkg',
         ),
@@ -1292,24 +1314,24 @@ describe('PluginInstallerService', () => {
   });
 
   it('hot-reloads GitHub and codeload origins dynamically from RuntimeConfigService on previewInstallFromUrl', async () => {
-    const appPaths = { pluginsDir, cacheDir } as AppPathsService;
-    const pathGuard = {
+    const localAppPaths = { pluginsDir, cacheDir } as AppPathsService;
+    const localPathGuard = {
       isInsideProtectedTree: jest.fn(() => Promise.resolve(false)),
       findDenyReason: jest.fn(() => Promise.resolve(null)),
     } as unknown as PathGuardService;
     const runtimeConfig = new RuntimeConfigService(new ConfigService({}));
-    const liveInstaller = new PluginInstallerService(
-      registry,
-      pathGuard,
-      auditLog as unknown as AuditLogService,
-      new MutationGateService(),
-      appPaths,
-      runtimeConfig,
-    );
     const lookup = jest.fn(() =>
       Promise.resolve([{ address: '93.184.216.34' }]),
     );
-    liveInstaller.setNetworkAdaptersForTest({ lookup });
+    const liveInstaller = new PluginInstallerService(
+      registry,
+      localPathGuard,
+      auditLog as unknown as AuditLogService,
+      new MutationGateService(),
+      localAppPaths,
+      runtimeConfig,
+      lookup,
+    );
 
     const fetchMock = jest
       .spyOn(globalThis, 'fetch')
