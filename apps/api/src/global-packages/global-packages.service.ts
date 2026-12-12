@@ -9,7 +9,6 @@ import {
   type IExternalEndpoints,
 } from '@/config/external-endpoints';
 import type { IGlobalServiceRuntime } from '@/global-packages/interfaces/global-packages.runtime';
-import type { IGlobalPackagesService } from '@/global-packages/interfaces/global-packages.service.interface';
 import type {
   GlobalJobKind,
   GlobalManager,
@@ -197,9 +196,7 @@ function pickLatestVersion(versions: {
 }
 
 @Injectable()
-export class GlobalPackagesService
-  implements IGlobalPackagesService, OnModuleDestroy
-{
+export class GlobalPackagesService implements OnModuleDestroy {
   private readonly previews: GlobalPreviewStore;
   private readonly registry: GlobalRegistry;
   private current: IActiveGlobal | null = null;

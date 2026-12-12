@@ -6,6 +6,7 @@ import type { PathGuardService } from '@/core/path-guard/path-guard.service';
 import {
   PLUGIN_MANIFEST_FILE_NAME,
   PluginRegistryService,
+  type IPluginRegistryFs,
 } from '@/settings/plugins/plugin-registry.service';
 import { DEFAULT_PLUGINS_SETTINGS } from '@/config/settings-schema';
 
@@ -16,6 +17,18 @@ describe('PluginRegistryService', () => {
   let findDenyReason: jest.Mock<Promise<string | null>, [string]>;
   let service: PluginRegistryService;
 
+  const createService = (
+    fsAdapter?: IPluginRegistryFs,
+  ): PluginRegistryService =>
+    new PluginRegistryService(
+      { pluginsDir } as AppPathsService,
+      {
+        isInsideProtectedTree,
+        findDenyReason,
+      } as unknown as PathGuardService,
+      fsAdapter,
+    );
+
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'pkgsteward-plugins-'));
     pluginsDir = join(root, 'plugins');
@@ -25,13 +38,7 @@ describe('PluginRegistryService', () => {
     findDenyReason = jest.fn<Promise<string | null>, [string]>(() =>
       Promise.resolve(null),
     );
-    service = new PluginRegistryService(
-      { pluginsDir } as AppPathsService,
-      {
-        isInsideProtectedTree,
-        findDenyReason,
-      } as unknown as PathGuardService,
-    );
+    service = createService();
   });
 
   afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -55,7 +62,7 @@ describe('PluginRegistryService', () => {
       });
     });
     const realpath = jest.fn((target: string) => Promise.resolve(target));
-    service.setFsAdapterForTest({
+    const customService = createService({
       lstat,
       realpath,
       readdir: () =>
@@ -79,7 +86,7 @@ describe('PluginRegistryService', () => {
       entries: { 'sample-plugin': { enabled: true, config: {} } },
     };
     await expect(
-      service.resolveSafeAssetPath(
+      customService.resolveSafeAssetPath(
         settings,
         'sample-plugin',
         'media/photo.png',
@@ -88,7 +95,7 @@ describe('PluginRegistryService', () => {
     expect(lstat).not.toHaveBeenCalledWith(join(pluginsDir, 'sample-plugin'));
 
     await expect(
-      service.resolveSafeAssetPath(
+      customService.resolveSafeAssetPath(
         {
           ...DEFAULT_PLUGINS_SETTINGS,
           entries: { 'sample-plugin': { enabled: false, config: {} } },
@@ -115,7 +122,7 @@ describe('PluginRegistryService', () => {
         }),
       ),
     );
-    service.setFsAdapterForTest({
+    const customService = createService({
       lstat: (target) => {
         const isDirectory = target === pluginsDir || target === folder;
         if (!isDirectory && ![manifest, entry, asset].includes(target)) {
@@ -150,14 +157,14 @@ describe('PluginRegistryService', () => {
       entries: { 'sample-plugin': { enabled: true, config: {} } },
     };
     await expect(
-      service.resolveSafeAssetPath(
+      customService.resolveSafeAssetPath(
         settings,
         'sample-plugin',
         'media/photo.png',
       ),
     ).rejects.toThrow('Plugin asset resolves outside plugin directory');
     await expect(
-      service.buildSandboxedHtmlDocument(settings, 'sample-plugin'),
+      customService.buildSandboxedHtmlDocument(settings, 'sample-plugin'),
     ).rejects.toThrow('Plugin HTML entry escapes plugin folder');
     expect(readFile.mock.calls).toEqual([[manifest], [manifest]]);
   });
@@ -241,8 +248,8 @@ describe('PluginRegistryService', () => {
     expect(catalog.discovered).toEqual([]);
     expect(catalog.invalid[0].error).toMatch(/protected tree/);
 
-    // Simulate symlink escape on a plugin subdir via fs adapter
-    service.setFsAdapterForTest({
+    // Simulate symlink escape on a plugin subdir via injected fs adapter
+    const escapeService = createService({
       readdir: () =>
         Promise.resolve([{ name: 'evil', isDirectory: () => true } as never]),
       lstat: () =>
@@ -258,7 +265,7 @@ describe('PluginRegistryService', () => {
         ),
       readFile: () => Promise.resolve(''),
     });
-    const escapeCatalog = await service.discover({
+    const escapeCatalog = await escapeService.discover({
       ...DEFAULT_PLUGINS_SETTINGS,
       trustedRegistries: [],
       entries: {},
@@ -270,7 +277,7 @@ describe('PluginRegistryService', () => {
   });
 
   it('blocks custom plugins directory whose realpath resolves inside a protected tree', async () => {
-    service.setFsAdapterForTest({
+    const customService = createService({
       readdir: () => Promise.resolve([]),
       lstat: () =>
         Promise.resolve({
@@ -286,7 +293,7 @@ describe('PluginRegistryService', () => {
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce('system folder');
 
-    const catalog = await service.discover({
+    const catalog = await customService.discover({
       enabled: true,
       directory: 'D:\\SafeAlias\\plugins',
       allowLocalPlugins: true,
@@ -301,7 +308,7 @@ describe('PluginRegistryService', () => {
 
   it('rejects oversized manifest content after reading even if lstat size was smaller', async () => {
     const bigRaw = 'x'.repeat(65 * 1024);
-    service.setFsAdapterForTest({
+    const customService = createService({
       readdir: () =>
         Promise.resolve([
           { name: 'oversized', isDirectory: () => true } as never,
@@ -317,7 +324,7 @@ describe('PluginRegistryService', () => {
       readFile: () => Promise.resolve(bigRaw),
     });
 
-    const catalog = await service.discover({
+    const catalog = await customService.discover({
       ...DEFAULT_PLUGINS_SETTINGS,
       trustedRegistries: [],
       entries: {},

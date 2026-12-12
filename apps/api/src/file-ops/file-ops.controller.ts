@@ -44,7 +44,6 @@ import {
   PreviewSummaryEntity,
 } from '@/file-ops/entities/file-ops.entity';
 import { FileOpsService } from '@/file-ops/file-ops.service';
-import type { IFileOpsController } from '@/file-ops/interfaces/file-ops.controller.interface';
 
 const BadRequest = (description: string) =>
   ApiBadRequestResponse({
@@ -74,7 +73,7 @@ const RateLimited = () =>
   FileOpsOperationEntity,
 )
 @Controller('file-ops')
-export class FileOpsController implements IFileOpsController {
+export class FileOpsController {
   constructor(private readonly fileOps: FileOpsService) {}
 
   @Get('tree')

@@ -43,9 +43,7 @@ import {
 } from '@/file-ops/assessment/file-ops-risk';
 import { errorCode } from '@/file-ops/assessment/file-ops-targets';
 import { readTreeLevel } from '@/file-ops/tree/file-tree';
-import { GitProbe } from '@/file-ops/git/git-probe';
-import type { IFileOpsService } from '@/file-ops/interfaces/file-ops.service.interface';
-import { FILE_OPS_FS } from '@/file-ops/interfaces/file-ops.types';
+import { FILE_OPS_FS, GIT_PROBE } from '@/file-ops/interfaces/file-ops.types';
 import type {
   CleanupKind,
   FileOpsKind,
@@ -59,6 +57,7 @@ import type {
   IFileOpsTarget,
   IFileOpsTargetResult,
   IFileTreeLevel,
+  IGitProbe,
   IOperationStart,
   IPreviewSummary,
   ITargetIdentity,
@@ -99,7 +98,7 @@ interface IExecuteTarget {
 }
 
 @Injectable()
-export class FileOpsService implements IFileOpsService, OnModuleDestroy {
+export class FileOpsService implements OnModuleDestroy {
   private readonly logger = new Logger(FileOpsService.name);
   private readonly platform = toPathPlatform();
   private readonly previews = new PreviewStore();
@@ -116,7 +115,7 @@ export class FileOpsService implements IFileOpsService, OnModuleDestroy {
     private readonly pathGuard: PathGuardService,
     @Inject(FILE_OPS_FS) private readonly fs: IFileOpsFsBundle,
     @Inject(DISK_FS) private readonly diskFs: IDiskFs,
-    private readonly git: GitProbe,
+    @Inject(GIT_PROBE) private readonly git: IGitProbe,
     @Inject(PROCESS_SNAPSHOT) private readonly processes: IProcessSnapshot,
     private readonly audit: AuditLogService,
     @Inject(RECYCLE_BIN) private readonly recycleBin: IRecycleBin,

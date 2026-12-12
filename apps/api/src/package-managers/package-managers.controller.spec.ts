@@ -16,7 +16,6 @@ import {
   pmUuid,
   deferred,
 } from '@/package-managers/__fixtures__/pm-lifecycle.fixture';
-import type { IPackageManagersService } from '@/package-managers/interfaces/package-managers.service.interface';
 import { AppException } from '@/common/exceptions/app.exception';
 
 // Expected RED: routes missing; exact contract/markers/HTTP preflight ordering.
@@ -93,8 +92,20 @@ describe('M9 controller HTTP contract', () => {
       getLatest: jest.fn(() => null),
       getJob: jest.fn(),
       cancel: jest.fn(),
-    } satisfies IPackageManagersService;
-    const controller = new PackageManagersController(service);
+    } satisfies Pick<
+      PackageManagersService,
+      | 'execute'
+      | 'waitForPreflight'
+      | 'versions'
+      | 'preview'
+      | 'getProject'
+      | 'getLatest'
+      | 'getJob'
+      | 'cancel'
+    >;
+    const controller = new PackageManagersController(
+      service as unknown as PackageManagersService,
+    );
     const response = controller.execute({
       requestId: start.requestId,
       previewId: start.previewId,

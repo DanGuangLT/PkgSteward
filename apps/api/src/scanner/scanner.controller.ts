@@ -18,6 +18,7 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import { plainToInstance } from 'class-transformer';
 import { envelope, errorEnvelope } from '@/common/swagger/api-envelope';
 import { PollingEndpoint } from '@/common/decorators/throttle.decorator';
 import type { IApiResponse } from '@/common/interceptors/transform.interceptor';
@@ -31,7 +32,6 @@ import {
   ScanVerifyDriftedItemEntity,
   ScanVerifyResultEntity,
 } from '@/scanner/entities/scan.entity';
-import type { IScannerController } from '@/scanner/interfaces/scanner.controller.interface';
 import { ScannerService } from '@/scanner/scanner.service';
 
 @ApiTags('scans')
@@ -44,7 +44,7 @@ import { ScannerService } from '@/scanner/scanner.service';
   ScanVerifyResultEntity,
 )
 @Controller('scans')
-export class ScannerController implements IScannerController {
+export class ScannerController {
   constructor(private readonly scanner: ScannerService) {}
 
   @Post()
@@ -55,7 +55,7 @@ export class ScannerController implements IScannerController {
     return {
       statusCode: 202,
       message: 'Scan started successfully',
-      data: this.scanner.startScan(),
+      data: plainToInstance(ScanStartEntity, this.scanner.startScan()),
     };
   }
 
@@ -72,7 +72,7 @@ export class ScannerController implements IScannerController {
     return {
       statusCode: 200,
       message: 'Latest scan retrieved successfully',
-      data: this.scanner.getLatest(),
+      data: plainToInstance(ScanResultEntity, this.scanner.getLatest()),
     };
   }
 
@@ -81,10 +81,11 @@ export class ScannerController implements IScannerController {
   @ApiOperation({ summary: 'Get the running scan; data is null when idle' })
   @ApiOkResponse({ schema: envelope(ScanJobEntity, 200, true) })
   getActiveScan(): IApiResponse<ScanJobEntity | null> {
+    const active = this.scanner.getActiveScan();
     return {
       statusCode: 200,
       message: 'Active scan retrieved successfully',
-      data: this.scanner.getActiveScan(),
+      data: active ? plainToInstance(ScanJobEntity, active) : null,
     };
   }
 
@@ -117,7 +118,10 @@ export class ScannerController implements IScannerController {
     return {
       statusCode: 200,
       message: 'Project refreshed successfully',
-      data: await this.scanner.refreshProjectWithStatus(body.path),
+      data: plainToInstance(
+        RefreshProjectResultEntity,
+        await this.scanner.refreshProjectWithStatus(body.path),
+      ),
     };
   }
 
@@ -136,7 +140,10 @@ export class ScannerController implements IScannerController {
     return {
       statusCode: 200,
       message: 'Latest scan verified successfully',
-      data: await this.scanner.verifyLatestScan(),
+      data: plainToInstance(
+        ScanVerifyResultEntity,
+        await this.scanner.verifyLatestScan(),
+      ),
     };
   }
 
@@ -156,7 +163,7 @@ export class ScannerController implements IScannerController {
     return {
       statusCode: 200,
       message: 'Scan retrieved successfully',
-      data: this.scanner.getScan(params.scanId),
+      data: plainToInstance(ScanJobEntity, this.scanner.getScan(params.scanId)),
     };
   }
 
@@ -176,7 +183,10 @@ export class ScannerController implements IScannerController {
     return {
       statusCode: 200,
       message: 'Scan cancellation processed successfully',
-      data: this.scanner.cancelScan(params.scanId),
+      data: plainToInstance(
+        ScanJobEntity,
+        this.scanner.cancelScan(params.scanId),
+      ),
     };
   }
 }

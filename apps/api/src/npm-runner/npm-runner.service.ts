@@ -5,7 +5,6 @@ import {
   NotFoundException,
   ValidationException,
 } from '@/common/exceptions/app.exception';
-import type { INpmRunnerService } from '@/npm-runner/interfaces/npm-runner.service.interface';
 import { NPM_RUNNER_RUNTIME } from '@/npm-runner/interfaces/npm-runner.runtime';
 import type { INpmRunnerRuntime } from '@/npm-runner/interfaces/npm-runner.runtime';
 import type {
@@ -125,9 +124,7 @@ const auditState = (job: IRunJob): string =>
   });
 
 @Injectable()
-export class NpmRunnerService
-  implements INpmRunnerService, OnModuleInit, OnModuleDestroy
-{
+export class NpmRunnerService implements OnModuleInit, OnModuleDestroy {
   private current: IActiveRun | null = null;
   private closed = false;
   private recoveryHold: IRunRecoveryHold | null = null;

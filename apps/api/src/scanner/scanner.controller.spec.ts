@@ -170,7 +170,7 @@ describe('ScannerController', () => {
     }
   });
 
-  it('returns service entities with nested metadata, ISO strings and null sizes without exposing job dependencies', async () => {
+  it('hydrates controller entities with nested metadata, ISO strings and null sizes while keeping service plain', async () => {
     const result: IScanResult = {
       scanId,
       status: 'completed',
@@ -205,6 +205,7 @@ describe('ScannerController', () => {
       ],
     };
     const module = await Test.createTestingModule({
+      controllers: [ScannerController],
       providers: [
         ScannerService,
         MutationGateService,
@@ -249,8 +250,12 @@ describe('ScannerController', () => {
     }).compile();
     try {
       await module.init();
-      const actual = module.get(ScannerService);
-      const entity = actual.getLatest();
+      const actualService = module.get(ScannerService);
+      const actualController = module.get(ScannerController);
+      const plainLatest = actualService.getLatest();
+      expect(plainLatest).not.toBeInstanceOf(ScanResultEntity);
+
+      const entity = actualController.getLatest().data!;
       expect(entity).toBeInstanceOf(ScanResultEntity);
       expect(entity.projects[0]).toBeInstanceOf(ScannedProjectEntity);
       expect(entity.projects[0].nodeModules).toBeInstanceOf(NodeModulesEntity);
@@ -258,10 +263,13 @@ describe('ScannerController', () => {
         OrphanNodeModulesEntity,
       );
       expect(instanceToPlain(entity)).toEqual(result);
-      const started = actual.startScan();
+      const started = actualController.startScan().data!;
       expect(started).toBeInstanceOf(ScanStartEntity);
       expect(Object.keys(started).sort()).toEqual(['scanId', 'status']);
-      const polled = actual.getScan(started.scanId);
+      const active = actualController.getActiveScan().data!;
+      expect(active).toBeInstanceOf(ScanJobEntity);
+      expect(active.progress).toBeInstanceOf(ScanProgressEntity);
+      const polled = actualController.getScan({ scanId: started.scanId }).data!;
       expect(polled).toBeInstanceOf(ScanJobEntity);
       expect(polled.progress).toBeInstanceOf(ScanProgressEntity);
       expect(Object.keys(polled).sort()).toEqual([
@@ -272,7 +280,10 @@ describe('ScannerController', () => {
         'startedAt',
         'status',
       ]);
-      expect(actual.cancelScan(started.scanId)).toBeInstanceOf(ScanJobEntity);
+      expect(
+        actualController.cancelScan({ scanId: started.scanId }).data,
+      ).toBeInstanceOf(ScanJobEntity);
+      expect(actualController.getActiveScan().data).toBeNull();
     } finally {
       await module.close();
     }

@@ -23,7 +23,6 @@ import * as measurement from '@/file-ops/tree/file-ops-measure';
 import type { ITargetMeasurement } from '@/file-ops/tree/file-ops-measure';
 import { FileOpsService } from '@/file-ops/file-ops.service';
 import * as tree from '@/file-ops/tree/file-tree';
-import type { GitProbe } from '@/file-ops/git/git-probe';
 import type {
   DeleteOutcome,
   IExecuteInput,
@@ -318,7 +317,7 @@ function fixture() {
     guard as unknown as PathGuardService,
     fs,
     diskFs,
-    git as unknown as GitProbe,
+    git,
     processes,
     audit as unknown as AuditLogService,
     recycleBin,

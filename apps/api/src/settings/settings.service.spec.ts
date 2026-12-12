@@ -10,14 +10,17 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { Readable } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { ISettingsFs } from '@/settings/storage/settings-fs';
 import {
   ConflictException,
   NotFoundException,
   ValidationException,
 } from '@/common/exceptions/app.exception';
 import { STARTUP_CORRUPT_SETTINGS_BACKUP_KEY } from '@/config/config-loader';
+import { SETTINGS_SCHEMA_VERSION } from '@/config/settings-schema';
 import type { AppPathsService } from '@/core/app-paths/app-paths.service';
 import type { AuditLogService } from '@/core/audit-log/audit-log.service';
 import { DomainEventsService } from '@/core/events/domain-events.service';
@@ -32,7 +35,10 @@ import { SettingsService } from '@/settings/settings.service';
 describe('SettingsService', () => {
   let root: string;
 
-  const createFixture = (env: Record<string, string | undefined> = {}) => {
+  const createFixture = (
+    env: Record<string, string | undefined> = {},
+    fsOverride?: ISettingsFs,
+  ) => {
     const dataDir = join(root, 'data');
     const appPaths = {
       dataDir,
@@ -121,6 +127,8 @@ describe('SettingsService', () => {
       pluginInstaller,
       driveDetector,
       env,
+      undefined,
+      fsOverride,
     );
 
     return {
@@ -804,5 +812,52 @@ describe('SettingsService', () => {
     expect(f.runtimeConfig.getExternalEndpoints().npmRegistryOrigin).toBe(
       'https://env-registry.example',
     );
+  });
+
+  it('uses an injected SETTINGS_FS port for settings reads and plugin asset streaming', async () => {
+    const fakeStream = Readable.from([Buffer.from('fake-png-bytes')]);
+    const readFileMock = jest.fn<
+      ReturnType<ISettingsFs['readFile']>,
+      Parameters<ISettingsFs['readFile']>
+    >(() =>
+      Promise.resolve(
+        JSON.stringify({
+          schemaVersion: SETTINGS_SCHEMA_VERSION,
+          plugins: { enabled: true },
+        }),
+      ),
+    );
+    const createReadStreamMock = jest.fn<
+      ReturnType<ISettingsFs['createReadStream']>,
+      Parameters<ISettingsFs['createReadStream']>
+    >(() => fakeStream);
+    const customFs: ISettingsFs = {
+      readFile: readFileMock,
+      writeFile: jest.fn(() => Promise.resolve()),
+      mkdir: jest.fn(() => Promise.resolve()),
+      rename: jest.fn(() => Promise.resolve()),
+      unlink: jest.fn(() => Promise.resolve()),
+      lstat: jest.fn(() => Promise.resolve({ isSymbolicLink: () => false })),
+      realpath: jest.fn((target) => Promise.resolve(target)),
+      createReadStream: createReadStreamMock,
+    };
+    const f = createFixture({}, customFs);
+    const resolveAssetSpy = jest
+      .spyOn(f.pluginRegistry, 'resolveSafeAssetPath')
+      .mockResolvedValue({
+        absolutePath: join(root, 'data', 'plugins', 'demo', 'bg.png'),
+        contentType: 'image/png',
+      });
+
+    const asset = await f.service.getPluginAsset('demo', 'bg.png');
+    expect(asset.contentType).toBe('image/png');
+    expect(asset.stream).toBe(fakeStream);
+    expect(readFileMock).toHaveBeenCalledWith(
+      join(root, 'data', 'settings.json'),
+    );
+    expect(createReadStreamMock).toHaveBeenCalledWith(
+      join(root, 'data', 'plugins', 'demo', 'bg.png'),
+    );
+    expect(resolveAssetSpy).toHaveBeenCalled();
   });
 });

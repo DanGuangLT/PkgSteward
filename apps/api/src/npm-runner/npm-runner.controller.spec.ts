@@ -9,7 +9,6 @@ import { AppException } from '@/common/exceptions/app.exception';
 import { IS_DANGEROUS_OPERATION_KEY } from '@/common/decorators/metadata';
 import { POLLING_ENDPOINT_KEY } from '@/common/decorators/throttle.decorator';
 import { THROTTLER_NAMES } from '@/core/throttler-config.module';
-import type { INpmRunnerService } from '@/npm-runner/interfaces/npm-runner.service.interface';
 import type {
   IRecoveryClearRequest,
   IRecoveryClearResult,
@@ -78,7 +77,18 @@ const context = (): IRunnerContext => ({
 });
 
 describe('NpmRunnerController contract', () => {
-  let service: jest.Mocked<INpmRunnerService>;
+  let service: jest.Mocked<
+    Pick<
+      NpmRunnerService,
+      | 'context'
+      | 'start'
+      | 'latest'
+      | 'clearRecovery'
+      | 'get'
+      | 'logs'
+      | 'cancel'
+    >
+  >;
   let moduleRef: TestingModule;
   let controller: NpmRunnerController;
   beforeEach(async () => {

@@ -5,6 +5,7 @@ import { AppPathsService } from '@/core/app-paths/app-paths.service';
 import { DomainEventsModule } from '@/core/events/domain-events.module';
 import { DiskUsageModule } from '@/disk-usage/disk-usage.module';
 import { SCAN_WALKER, walkScan } from '@/scanner/discovery/scan-walker';
+import { createScanFs, SCAN_FS } from '@/scanner/discovery/scan-fs';
 import { ScannerCache } from '@/scanner/cache/scanner-cache';
 import { ScannerController } from '@/scanner/scanner.controller';
 import { ScannerService } from '@/scanner/scanner.service';
@@ -14,6 +15,7 @@ import { ScannerService } from '@/scanner/scanner.service';
   controllers: [ScannerController],
   providers: [
     ScannerService,
+    { provide: SCAN_FS, useFactory: createScanFs },
     { provide: SCAN_WALKER, useValue: walkScan },
     {
       provide: ScannerCache,

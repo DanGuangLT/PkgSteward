@@ -4,7 +4,6 @@ import {
   Get,
   Header,
   HttpCode,
-  Inject,
   Param,
   Post,
   Query,
@@ -36,8 +35,6 @@ import { GlobalJobIdDto } from '@/global-packages/dto/global-job-id.dto';
 import { GlobalLogQueryDto } from '@/global-packages/dto/global-log-query.dto';
 import { GlobalOutdatedDto } from '@/global-packages/dto/global-outdated.dto';
 import { GlobalPreviewDto } from '@/global-packages/dto/global-preview.dto';
-import type { IGlobalPackagesHttpController } from '@/global-packages/interfaces/global-packages.controller.interface';
-import type { IGlobalPackagesService } from '@/global-packages/interfaces/global-packages.service.interface';
 import type {
   IGlobalJob,
   IGlobalJobStart,
@@ -76,11 +73,8 @@ import {
   description: 'SERVICE_UNAVAILABLE: Windows or tool unavailable',
 })
 @Controller('global-packages')
-export class GlobalPackagesController implements IGlobalPackagesHttpController {
-  constructor(
-    @Inject(GlobalPackagesService)
-    private readonly service: IGlobalPackagesService,
-  ) {}
+export class GlobalPackagesController {
+  constructor(private readonly service: GlobalPackagesService) {}
 
   @Get()
   @Header('Cache-Control', 'no-store')

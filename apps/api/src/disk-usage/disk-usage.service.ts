@@ -20,7 +20,6 @@ import { DomainEventsService } from '@/core/events/domain-events.service';
 import { DISK_FS, type IDiskFs } from '@/core/fs/disk-fs';
 import { DiskUsageCache } from '@/disk-usage/cache/disk-usage-cache';
 import { DISK_WALKER } from '@/disk-usage/traversal/disk-usage-walker';
-import type { IDiskUsageService } from '@/disk-usage/interfaces/disk-usage.service.interface';
 import type {
   DiskWalker,
   DiskStatus,
@@ -58,7 +57,7 @@ interface IActiveMeasurement {
 }
 
 @Injectable()
-export class DiskUsageService implements IDiskUsageService, OnModuleDestroy {
+export class DiskUsageService implements OnModuleDestroy {
   private readonly logger = new Logger(DiskUsageService.name);
   private readonly platform = toPathPlatform();
   private readonly unsubscribers: (() => void)[] = [];

@@ -44,8 +44,7 @@ import type {
 } from '@/disk-usage/interfaces/disk-usage.types';
 import { FileOpsModule } from '@/file-ops/file-ops.module';
 import { FileOpsService } from '@/file-ops/file-ops.service';
-import { GitProbe } from '@/file-ops/git/git-probe';
-import { FILE_OPS_FS } from '@/file-ops/interfaces/file-ops.types';
+import { FILE_OPS_FS, GIT_PROBE } from '@/file-ops/interfaces/file-ops.types';
 import type {
   IExecuteInput,
   IFileOpsFsBundle,
@@ -520,7 +519,7 @@ describe('NpmRunner contention (real shared services, mocked IO)', () => {
       .useValue(f.diskFs)
       .overrideProvider(FILE_OPS_FS)
       .useValue(f.fsBundle)
-      .overrideProvider(GitProbe)
+      .overrideProvider(GIT_PROBE)
       .useValue({
         status: () => Promise.resolve({ state: 'not_repo' }),
         trackedNames: () => Promise.resolve({ state: 'not_repo' }),

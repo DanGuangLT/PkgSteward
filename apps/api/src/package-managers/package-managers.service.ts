@@ -9,7 +9,6 @@ import type {
   IPmRuntime,
   IPmTargetProof,
 } from '@/package-managers/interfaces/pm.runtime';
-import type { IPackageManagersService } from '@/package-managers/interfaces/package-managers.service.interface';
 import type {
   IPmContext,
   IPmExecuteRequest,
@@ -46,9 +45,7 @@ interface IActivePm {
 const fingerprint = canonicalJson;
 
 @Injectable()
-export class PackageManagersService
-  implements IPackageManagersService, OnModuleDestroy
-{
+export class PackageManagersService implements OnModuleDestroy {
   private readonly previews: PmPreviewStore;
   private current: IActivePm | null = null;
   private closed = false;

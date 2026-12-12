@@ -245,6 +245,16 @@ export async function readProjectNodeConfig(
   };
 }
 
+export async function defaultDirectoryChecker(
+  realPath: string,
+): Promise<boolean> {
+  try {
+    return (await lstat(realPath)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 export async function readProjectNodeRequirements(
   projectDir: string,
   deps: IProjectNodeFsDeps = defaultFsDeps,
