@@ -1,5 +1,9 @@
 import { execa } from 'execa';
 import {
+  buildExternalEndpoints,
+  createDefaultEndpointsSettings,
+} from '@/config/external-endpoints';
+import {
   PROJECT_REGISTRY,
   ProjectRegistry,
   REGISTRY_FETCH_TIMEOUT_MS,
@@ -435,5 +439,28 @@ describe('ProjectRegistry fixed HTTP transport', () => {
     for (const timer of createdTimers) {
       expect(clearedTimers.has(timer)).toBe(true);
     }
+  });
+
+  it('dynamically resolves updated external endpoints across calls without restart', async () => {
+    let live = buildExternalEndpoints(createDefaultEndpointsSettings());
+    const liveRegistry = new ProjectRegistry(fetcher, 5_000, () => live);
+
+    fetcher.mockResolvedValueOnce(metadata());
+    await liveRegistry.getPackageMetadata('pkg', controller.signal);
+    expect(fetcher.mock.calls[0][0]).toBe('https://registry.npmjs.org/pkg');
+
+    live = buildExternalEndpoints({
+      ...createDefaultEndpointsSettings(),
+      npmRegistryOrigin: 'https://mirror.example',
+    });
+    fetcher.mockResolvedValueOnce(metadata());
+    await liveRegistry.getPackageMetadata('pkg', controller.signal);
+    expect(fetcher.mock.calls[1][0]).toBe('https://mirror.example/pkg');
+
+    fetcher.mockResolvedValueOnce(response({}));
+    await liveRegistry.getBulkAdvisories({ pkg: ['1.0.0'] }, controller.signal);
+    expect(fetcher.mock.calls[2][0]).toBe(
+      'https://mirror.example/-/npm/v1/security/advisories/bulk',
+    );
   });
 });

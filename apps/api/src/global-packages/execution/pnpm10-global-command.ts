@@ -157,7 +157,12 @@ export function buildPnpm10GlobalCommand(
     config.globalDir,
     ...(isWrite ? ['--global-bin-dir', config.binDir] : []),
     ...(store ? ['--store-dir', store] : []),
-    ...(isWrite ? ['--registry', EXTERNAL_ENDPOINTS.npmRegistryOrigin] : []),
+    ...(isWrite
+      ? [
+          '--registry',
+          (input.endpoints ?? EXTERNAL_ENDPOINTS).npmRegistryOrigin,
+        ]
+      : []),
     '--reporter=append-only',
     '--',
     isWrite ? `${packageName}@${exactVersion}` : packageName,

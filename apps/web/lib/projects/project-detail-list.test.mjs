@@ -124,6 +124,34 @@ test("pending and legacy analysis keep local locks without borrowing another spe
   assert.deepEqual(createProjectDependencyRowsReader([])(single)[0].lockedVersions, ["1.0.0"])
 })
 
+test("preferLocalLocked prioritizes fresh local lockfile versions when stale analysis snapshot lags behind", () => {
+  const dependency = {
+    name: "TEST-pkg",
+    lockedVersions: ["1.4.0", "2.1.0"],
+    declarations: [
+      { group: "dependencies", spec: "^1", lockedVersions: ["1.4.0"] },
+      { group: "devDependencies", spec: "^2", lockedVersions: ["2.1.0"] },
+    ],
+  }
+  const singleDep = {
+    name: "TEST-single",
+    lockedVersions: ["3.2.0"],
+    declarations: [{ group: "dependencies", spec: "^3" }],
+  }
+  const staleItems = [
+    { name: "TEST-pkg", declaredSpec: "^1", lockedVersions: ["1.0.0"], wanted: "1.4.0", latest: "2.0.0" },
+    { name: "TEST-pkg", declaredSpec: "^2", lockedVersions: ["2.0.0"], wanted: "2.1.0", latest: "2.1.0" },
+    { name: "TEST-single", declaredSpec: "^3", lockedVersions: ["3.0.0"], wanted: "3.2.0", latest: "3.2.0" },
+  ]
+  const defaultRows = createProjectDependencyRowsReader(staleItems)
+  assert.deepEqual(defaultRows(dependency).map(row => row.lockedVersions), [["1.0.0"], ["2.0.0"]])
+  assert.deepEqual(defaultRows(singleDep).map(row => row.lockedVersions), [["3.0.0"]])
+
+  const freshLocalRows = createProjectDependencyRowsReader(staleItems, true)
+  assert.deepEqual(freshLocalRows(dependency).map(row => row.lockedVersions), [["1.4.0"], ["2.1.0"]])
+  assert.deepEqual(freshLocalRows(singleDep).map(row => row.lockedVersions), [["3.2.0"]])
+})
+
 test("severity sort is immutable and uses deterministic name/id ties", () => {
   const rows = [
     { id: "TEST-2", name: "TEST-a", severity: "high" }, { id: "TEST-unknown", name: "TEST-z", severity: "unknown" },

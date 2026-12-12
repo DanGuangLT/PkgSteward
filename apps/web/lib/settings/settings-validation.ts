@@ -1,4 +1,8 @@
-import type { PluginSettingFieldSchema, PrimitiveConfigValue } from "./types.ts"
+import type {
+  ExternalEndpointsSettings,
+  PluginSettingFieldSchema,
+  PrimitiveConfigValue,
+} from "./types.ts"
 import { inferMediaKindFromUrl, normalizeWallpaperMediaUrl } from "./wallpaper-presets.ts"
 
 export const MAX_TIMEOUT_MS = 86_400_000
@@ -7,6 +11,7 @@ export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 export const MAX_CONFIG_STRING_LENGTH = 2048
 export const MAX_PLUGIN_URL_LENGTH = 2048
 export const MAX_TRUSTED_REGISTRIES = 20
+export const MAX_EXTERNAL_HOST_ENTRIES = 20
 
 export const WALLPAPER_BOUNDS = {
   blurPx: { min: 0, max: 32 },
@@ -34,6 +39,12 @@ export type ScanRootValidationCode =
 
 export type TimeoutValidationCode = "TIMEOUT_MIN_1000" | "TIMEOUT_MAX_24H"
 export type DepthValidationCode = "DEPTH_RANGE"
+export type EndpointValidationCode =
+  | "ENDPOINT_ORIGIN_REQUIRED"
+  | "ENDPOINT_ORIGIN_HTTPS"
+  | "ENDPOINT_HOSTS_REQUIRED"
+  | "ENDPOINT_HOSTS_INVALID"
+  | "ENDPOINT_HOSTS_MAX"
 export type ServerValidationCode =
   | "SERVER_HOST"
   | "SERVER_PORT"
@@ -87,6 +98,7 @@ export type AnySettingsValidationCode =
   | ScanRootValidationCode
   | TimeoutValidationCode
   | DepthValidationCode
+  | EndpointValidationCode
   | ServerValidationCode
   | WallpaperValidationCode
   | SurfaceGlassValidationCode
@@ -729,4 +741,77 @@ export function inferScanRootMode(
     selectedDrives: [],
     customPaths: tokens,
   }
+}
+
+const ENDPOINT_HOSTNAME_REGEX = /^[a-z0-9.-]+$/i
+
+export function parseEndpointHostList(raw: string): string[] {
+  return [
+    ...new Set(
+      raw
+        .split(/[,\n]/)
+        .map((item) => item.trim().toLowerCase())
+        .filter(Boolean)
+    ),
+  ]
+}
+
+export function validateEndpointOriginInput(raw: string): EndpointValidationCode | null {
+  const trimmed = raw.trim()
+  if (trimmed === "") return "ENDPOINT_ORIGIN_REQUIRED"
+  try {
+    const parsed = new URL(trimmed)
+    if (
+      parsed.protocol === "https:" &&
+      parsed.hostname !== "" &&
+      parsed.username === "" &&
+      parsed.password === "" &&
+      parsed.search === "" &&
+      parsed.hash === "" &&
+      parsed.pathname === "/"
+    ) {
+      return null
+    }
+    return "ENDPOINT_ORIGIN_HTTPS"
+  } catch {
+    return "ENDPOINT_ORIGIN_HTTPS"
+  }
+}
+
+export function validateEndpointHostListInput(raw: string): EndpointValidationCode | null {
+  const rawEntries = raw
+    .split(/[,\n]/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+  if (rawEntries.length === 0) return "ENDPOINT_HOSTS_REQUIRED"
+  if (rawEntries.some((entry) => !ENDPOINT_HOSTNAME_REGEX.test(entry))) {
+    return "ENDPOINT_HOSTS_INVALID"
+  }
+  const deduped = [...new Set(rawEntries.map((entry) => entry.toLowerCase()))]
+  if (deduped.length > MAX_EXTERNAL_HOST_ENTRIES) {
+    return "ENDPOINT_HOSTS_MAX"
+  }
+  return null
+}
+
+export function validateEndpointsDraftFields(
+  input: Record<keyof ExternalEndpointsSettings, string>
+): Partial<Record<keyof ExternalEndpointsSettings, EndpointValidationCode>> {
+  const errors: Partial<Record<keyof ExternalEndpointsSettings, EndpointValidationCode>> = {}
+  const originFields = [
+    "npmRegistryOrigin",
+    "yarnRegistryOrigin",
+    "githubOrigin",
+    "githubCodeloadOrigin",
+  ] as const
+  for (const field of originFields) {
+    const err = validateEndpointOriginInput(input[field])
+    if (err) errors[field] = err
+  }
+  const hostFields = ["npmWebHosts", "advisoryAllowedHosts"] as const
+  for (const field of hostFields) {
+    const err = validateEndpointHostListInput(input[field])
+    if (err) errors[field] = err
+  }
+  return errors
 }

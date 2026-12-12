@@ -94,7 +94,11 @@ export class ProjectsService implements IProjectsService, OnModuleDestroy {
       signal,
       this.runtime.input,
     );
-    const inventory = await buildProjectInventory(input, signal);
+    const inventory = await buildProjectInventory(
+      input,
+      signal,
+      this.runtime.lifecycle.getEndpoints?.(),
+    );
     const dependencies = [...input.manifest.dependencies].sort((a, b) =>
       compareProjectText(a.name, b.name),
     );
@@ -422,6 +426,7 @@ export class ProjectsService implements IProjectsService, OnModuleDestroy {
         registry: this.runtime.registry,
         buildInventory: buildProjectInventory,
         now: () => this.runtime.lifecycle.now(),
+        endpoints: this.runtime.lifecycle.getEndpoints?.(),
         onSnapshot: (snapshot) => {
           if (!this.isRunning(active)) return;
           const update = structuredClone(snapshot);

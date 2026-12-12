@@ -39,6 +39,15 @@ export interface ServerSettings {
   exportSwaggerApiJson: boolean
 }
 
+export interface ExternalEndpointsSettings {
+  npmRegistryOrigin: string
+  yarnRegistryOrigin: string
+  npmWebHosts: string[]
+  githubOrigin: string
+  githubCodeloadOrigin: string
+  advisoryAllowedHosts: string[]
+}
+
 export interface AppearanceSettings {
   themeMode: SettingsThemeMode
   themePreset: SettingsThemePreset
@@ -104,6 +113,7 @@ export interface SettingsDocument {
   schemaVersion: 1
   runtime: RuntimeSettings
   server: ServerSettings
+  endpoints: ExternalEndpointsSettings
   appearance: AppearanceSettings
   behavior: BehaviorSettings
   plugins: PluginsSettings
@@ -220,6 +230,7 @@ export interface SettingsSnapshot {
   sources: {
     runtime: Record<keyof RuntimeSettings, SettingValueSource>
     server: Record<keyof ServerSettings, SettingValueSource>
+    endpoints: Record<keyof ExternalEndpointsSettings, SettingValueSource>
   }
   restartRequiredFields: (keyof ServerSettings)[]
   availableDrives: string[]
@@ -302,6 +313,7 @@ export type SettingsResetScope =
   | "runtime"
   | "server"
   | "plugins"
+  | "endpoints"
   | "all"
 
 export interface PreferencesPatch {
@@ -317,6 +329,7 @@ export interface PreferencesPatch {
 export interface PrivilegedSettingsPatch {
   runtime?: Partial<RuntimeSettings>
   server?: Partial<ServerSettings>
+  endpoints?: Partial<ExternalEndpointsSettings>
   appearance?: Partial<AppearanceSettings>
   behavior?: Partial<BehaviorSettings>
   plugins?: Partial<PluginsSettings>

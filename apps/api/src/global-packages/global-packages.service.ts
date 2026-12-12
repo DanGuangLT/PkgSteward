@@ -4,6 +4,10 @@ import * as semver from 'semver';
 import { toWin32PathKey } from '@/common/utils/path.util';
 import { canonicalJson } from '@/common/utils/structured-data.util';
 import { GLOBAL_PACKAGES_RUNTIME } from '@/global-packages/interfaces/global-packages.runtime';
+import {
+  EXTERNAL_ENDPOINTS,
+  type IExternalEndpoints,
+} from '@/config/external-endpoints';
 import type { IGlobalServiceRuntime } from '@/global-packages/interfaces/global-packages.runtime';
 import type { IGlobalPackagesService } from '@/global-packages/interfaces/global-packages.service.interface';
 import type {
@@ -210,7 +214,13 @@ export class GlobalPackagesService
       now: () => runtime.now(),
       monotonicNow: () => runtime.monotonicNow(),
     });
-    this.registry = new GlobalRegistry(runtime.fetcher);
+    this.registry = new GlobalRegistry(runtime.fetcher, undefined, () =>
+      this.liveEndpoints(),
+    );
+  }
+
+  private liveEndpoints(): IExternalEndpoints {
+    return this.runtime.getEndpoints?.() ?? EXTERNAL_ENDPOINTS;
   }
 
   getSnapshot(): IGlobalSnapshot | null {
@@ -316,6 +326,7 @@ export class GlobalPackagesService
             signal: timeoutController.signal,
             spawn: (file, args, options) =>
               this.runtime.probe(file, args, options),
+            endpoints: this.liveEndpoints(),
             makeDirectory: (path) => this.runtime.makeDirectory(path),
           });
           const baseInput = await this.readManagerRegistryInputBase(
@@ -560,6 +571,7 @@ export class GlobalPackagesService
         exactVersion: finalFacts.target?.version ?? null,
         publicRegistry: finalFacts.registryChangeAllowed === true,
         pnpm10Inventory: finalFacts.pnpm10Inventory,
+        endpoints: this.liveEndpoints(),
       });
       activity.checkpoint();
       // Launch only runs tools registered by a fresh verified resolution; static
@@ -799,6 +811,7 @@ export class GlobalPackagesService
             environment: this.runtime.environment,
             signal: activity.signal,
             spawn: this.probeFor(activity),
+            endpoints: this.liveEndpoints(),
           });
         const policy = await this.registryInput(
           location,
@@ -856,6 +869,7 @@ export class GlobalPackagesService
       scannedProjectPaths: this.runtime.scannedProjectPaths(),
       signal: activity.signal,
       spawn: this.probeFor(activity),
+      endpoints: this.liveEndpoints(),
       makeDirectory: (path) => this.runtime.makeDirectory(path),
     });
     activity.checkpoint();
@@ -933,6 +947,7 @@ export class GlobalPackagesService
       configs,
       environment: this.runtime.environment,
       provenanceKnown: true,
+      endpoints: this.liveEndpoints(),
     };
   }
 
@@ -994,6 +1009,7 @@ export class GlobalPackagesService
       environment: {},
       provenanceKnown: true,
       pnpmPolicies: [config.policy],
+      endpoints: this.liveEndpoints(),
     };
   }
 
@@ -1349,6 +1365,7 @@ export class GlobalPackagesService
       environment: this.runtime.environment,
       signal: activity.signal,
       spawn: this.probeFor(activity),
+      endpoints: this.liveEndpoints(),
     });
     activity.checkpoint();
     let row = inventory.packages.find(
@@ -1387,6 +1404,7 @@ export class GlobalPackagesService
         environment: this.runtime.environment,
         signal: activity.signal,
         spawn: this.probeFor(activity),
+        endpoints: this.liveEndpoints(),
       });
       activity.checkpoint();
       row = inventory.packages.find((entry) => entry.name === request.package);
@@ -1548,6 +1566,7 @@ export class GlobalPackagesService
           environment: this.runtime.environment,
           signal: activity.signal,
           spawn: this.probeFor(activity),
+          endpoints: this.liveEndpoints(),
         });
       } catch (error) {
         activity.checkpoint();
@@ -1722,6 +1741,7 @@ export class GlobalPackagesService
             environment: this.runtime.environment,
             signal: new AbortController().signal,
             spawn: this.probeFor(active.activity),
+            endpoints: this.liveEndpoints(),
           };
           const result = active.location!.pnpm10
             ? await readPnpm10GlobalInventory(active.location!, deps, {

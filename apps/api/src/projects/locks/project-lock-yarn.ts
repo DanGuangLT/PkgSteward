@@ -1,3 +1,4 @@
+import type { IExternalEndpoints } from '@/config/external-endpoints';
 import * as classicLock from '@yarnpkg/lockfile';
 import type {
   ILockInventory,
@@ -26,6 +27,7 @@ export async function readYarnLock(
   text: string,
   manifest: IManifestInput,
   signal: AbortSignal,
+  endpoints?: Pick<IExternalEndpoints, 'npmRegistryHost' | 'yarnRegistryHost'>,
 ): Promise<ILockInventory> {
   signal.throwIfAborted();
   if (Buffer.byteLength(text) > PROJECT_LOCK_BYTES)
@@ -76,7 +78,7 @@ export async function readYarnLock(
       continue;
     }
     const target = registryTarget(descriptor[1], descriptor[2]);
-    const name = registrySourceName(entry.resolved, true);
+    const name = registrySourceName(entry.resolved, true, endpoints);
     if (!name || target.registryName !== name) {
       partialInventory(result);
       continue;

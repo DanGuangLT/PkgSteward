@@ -1,3 +1,4 @@
+import type { IExternalEndpoints } from '@/config/external-endpoints';
 import type {
   AnalysisPhase,
   IAnalysisResult,
@@ -24,6 +25,7 @@ export type {
 export type ProjectInventoryBuilder = (
   input: IProjectInput,
   signal: AbortSignal,
+  endpoints?: Pick<IExternalEndpoints, 'npmRegistryHost' | 'yarnRegistryHost'>,
 ) => Promise<ILockInventory>;
 
 export interface IProjectAnalysisUpdate extends IAnalysisResult {
@@ -35,6 +37,7 @@ export interface IProjectAnalysisDeps {
   buildInventory: ProjectInventoryBuilder;
   now(): Date;
   onSnapshot(snapshot: IProjectAnalysisUpdate): void;
+  endpoints?: IExternalEndpoints;
 }
 
 export type ProjectAnalyzer = (
@@ -54,6 +57,7 @@ export interface IProjectsLifecycleDeps {
   ): { sizeBytes: number; measuredAt: string } | null;
   now(): Date;
   timeoutMs: number | undefined;
+  getEndpoints?(): IExternalEndpoints;
 }
 
 export interface IProjectsRuntime {

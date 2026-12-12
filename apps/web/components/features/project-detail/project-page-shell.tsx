@@ -13,10 +13,11 @@ import { ProjectDriftBanner } from "@/components/features/project-detail/project
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useNavigationContinuity, useViewState } from "@/hooks/use-navigation-continuity"
 import { useNpmRunner } from "@/hooks/use-npm-runner"
-import type { DiskUsageActiveJob, ProjectDetail, RunnerContext, ScannedProject } from "@/lib/api/types"
+import type { DiskUsageActiveJob, ProjectDetail, RunJob, RunnerContext, ScannedProject } from "@/lib/api/types"
 import { runnerDisplay } from "@/lib/npm-runner/runner-display"
 import type { RunnerSelection } from "@/lib/npm-runner/runner-policy"
 import { resolveProjectDriftState } from "@/lib/projects/project-drift"
+import { reconcileRunnerSelectionAfterMutation, shouldAutoRecheckProjectAfterMutation } from "@/lib/projects/project-runner-handoff"
 import {
   PROJECT_DETAIL_TABS,
   makeViewStateKey,
@@ -52,7 +53,7 @@ export function ProjectPageShell({
   const t = useTranslations("projectDetail")
   const tRunner = useTranslations("npmRunner")
   const router = useRouter()
-  const [, startTransition] = useTransition()
+  const [refreshPending, startTransition] = useTransition()
   const { flushScroll } = useNavigationContinuity()
   const [activeTab, setActiveTab] = useViewState<ProjectDetailTab>(
     makeViewStateKey("project-detail-tab", path),
@@ -63,10 +64,20 @@ export function ProjectPageShell({
   const [actionSelection, setActionSelection] = useState<Omit<RunnerSelection, "consoleShell">>(() => (
     context?.workspace?.kind === "leaf" ? { action: "script" } : { action: "install_all" }
   ))
+  const [mutationGeneration, setMutationGeneration] = useState(0)
+  const [autoRecheckJobId, setAutoRecheckJobId] = useState<string | null>(null)
   const runnerSectionRef = useRef<HTMLElement>(null)
   const runnerPackageInputRef = useRef<HTMLInputElement>(null)
   const runnerRunButtonRef = useRef<HTMLButtonElement>(null)
-  const onMutated = useCallback(() => { startTransition(() => router.refresh()) }, [router])
+  const detailPath = detail?.path
+  const onMutated = useCallback((job: RunJob) => {
+    if (shouldAutoRecheckProjectAfterMutation(job, path, detailPath)) {
+      setActionSelection(prev => reconcileRunnerSelectionAfterMutation(prev, job))
+      setMutationGeneration(n => n + 1)
+      setAutoRecheckJobId(job.jobId)
+    }
+    startTransition(() => router.refresh())
+  }, [detailPath, path, router])
   const controller = useNpmRunner(context, path, onMutated)
   const runner = (
     <NpmRunnerPanel
@@ -155,6 +166,9 @@ export function ProjectPageShell({
             runnerBusy={busy}
             runner={runner}
             runnerContext={controller.state.context}
+            mutationGeneration={mutationGeneration}
+            autoRecheckJobId={autoRecheckJobId}
+            detailRefreshing={refreshPending}
             onSelectRunnerAction={handleSelectRunnerAction}
             onOpenDiskTab={() => handleTabChange("disk")}
             active={activeTab === "overview"}

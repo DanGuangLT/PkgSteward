@@ -33,11 +33,14 @@ import {
   ConflictException,
   ValidationException,
 } from '@/common/exceptions/app.exception';
+import { ConfigService } from '@nestjs/config';
 import type { PathPlatform } from '@/common/utils/path.util';
+import { createDefaultEndpointsSettings } from '@/config/external-endpoints';
 import type { AppPathsService } from '@/core/app-paths/app-paths.service';
 import type { AuditLogService } from '@/core/audit-log/audit-log.service';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import type { PathGuardService } from '@/core/path-guard/path-guard.service';
+import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
 import { PLUGIN_API_VERSION } from '@/settings/plugins/interfaces/plugin.types';
 import {
   hasMatchingMediaMagic,
@@ -1285,6 +1288,66 @@ describe('PluginInstallerService', () => {
     } finally {
       readdirMock.mockImplementation(actual.readdir);
       warnSpy.mockRestore();
+    }
+  });
+
+  it('hot-reloads GitHub and codeload origins dynamically from RuntimeConfigService on previewInstallFromUrl', async () => {
+    const appPaths = { pluginsDir, cacheDir } as AppPathsService;
+    const pathGuard = {
+      isInsideProtectedTree: jest.fn(() => Promise.resolve(false)),
+      findDenyReason: jest.fn(() => Promise.resolve(null)),
+    } as unknown as PathGuardService;
+    const runtimeConfig = new RuntimeConfigService(new ConfigService({}));
+    const liveInstaller = new PluginInstallerService(
+      registry,
+      pathGuard,
+      auditLog as unknown as AuditLogService,
+      new MutationGateService(),
+      appPaths,
+      runtimeConfig,
+    );
+    const lookup = jest.fn(() =>
+      Promise.resolve([{ address: '93.184.216.34' }]),
+    );
+    liveInstaller.setNetworkAdaptersForTest({ lookup });
+
+    const fetchMock = jest
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValue(new Error('unexpected full-URL fetch'));
+    const requestSpy = jest.spyOn(https, 'request').mockImplementation(() => {
+      throw new Error('stop before connecting');
+    });
+
+    try {
+      runtimeConfig.applyEndpointsUpdate({
+        ...createDefaultEndpointsSettings(),
+        githubOrigin: 'https://git.mirror.example',
+        githubCodeloadOrigin: 'https://codeload.mirror.example',
+      });
+
+      await expect(
+        liveInstaller.previewInstallFromUrl(
+          DEFAULT_PLUGINS_SETTINGS,
+          'https://git.mirror.example/acme/demo-wall',
+        ),
+      ).rejects.toThrow('stop before connecting');
+
+      expect(lookup).toHaveBeenCalledWith('codeload.mirror.example');
+      const reqOptions = requestSpy.mock
+        .calls[0][0] as unknown as https.RequestOptions;
+      expect(reqOptions).toMatchObject({
+        hostname: '93.184.216.34',
+        servername: 'codeload.mirror.example',
+        path: '/acme/demo-wall/zip/refs/heads/main',
+        headers: {
+          Host: 'codeload.mirror.example',
+        },
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      requestSpy.mockRestore();
+      fetchMock.mockRestore();
+      await liveInstaller.onModuleDestroy();
     }
   });
 });

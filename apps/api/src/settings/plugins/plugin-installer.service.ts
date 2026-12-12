@@ -34,7 +34,10 @@ import {
   toComparable,
   toPathPlatform,
 } from '@/common/utils/path.util';
-import { EXTERNAL_ENDPOINTS } from '@/config/external-endpoints';
+import {
+  EXTERNAL_ENDPOINTS,
+  type IExternalEndpoints,
+} from '@/config/external-endpoints';
 import { AppPathsService } from '@/core/app-paths/app-paths.service';
 import {
   isDataDirWriteError,
@@ -43,6 +46,7 @@ import {
 import { AuditLogService } from '@/core/audit-log/audit-log.service';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
+import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
 import type {
   IPluginInstallPreviewResponse,
   IPluginUninstallPreviewResponse,
@@ -345,7 +349,12 @@ export class PluginInstallerService implements OnModuleInit, OnModuleDestroy {
     private readonly auditLog: AuditLogService,
     private readonly gate: MutationGateService,
     @Optional() private readonly appPaths?: AppPathsService,
+    @Optional() private readonly runtimeConfig?: RuntimeConfigService,
   ) {}
+
+  private currentEndpoints(): IExternalEndpoints {
+    return this.runtimeConfig?.getExternalEndpoints() ?? EXTERNAL_ENDPOINTS;
+  }
 
   private getPreviewCacheRoot(): string {
     return this.appPaths?.cacheDir
@@ -1025,11 +1034,10 @@ export class PluginInstallerService implements OnModuleInit, OnModuleDestroy {
     pluginsSettings: IPluginsSettings,
     rawInput: string,
   ): Promise<{ downloadUrl: string; fallbackName: string }> {
+    const endpoints = this.currentEndpoints();
     const escapeRegExp = (value: string) =>
       value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const npmHostPattern = EXTERNAL_ENDPOINTS.npmWebHosts
-      .map(escapeRegExp)
-      .join('|');
+    const npmHostPattern = endpoints.npmWebHosts.map(escapeRegExp).join('|');
     const npmRegex = new RegExp(
       `^(?:npm:|https?:\\/\\/(?:${npmHostPattern})\\/package\\/)([^\\s?#]+)$`,
       'i',
@@ -1037,7 +1045,7 @@ export class PluginInstallerService implements OnModuleInit, OnModuleDestroy {
     const npmMatch = npmRegex.exec(rawInput);
     if (npmMatch) {
       const pkgName = npmMatch[1].replace(/\/+$/, '');
-      const metaUrl = `${EXTERNAL_ENDPOINTS.npmRegistryOrigin}/${encodeURIComponent(pkgName).replace(/%2F/gi, '%2f')}/latest`;
+      const metaUrl = `${endpoints.npmRegistryOrigin}/${encodeURIComponent(pkgName).replace(/%2F/gi, '%2f')}/latest`;
       const { buffer } = await this.downloadRemoteBytes(
         metaUrl,
         pluginsSettings.trustedRegistries,
@@ -1065,13 +1073,13 @@ export class PluginInstallerService implements OnModuleInit, OnModuleDestroy {
     }
 
     const ghRegex = new RegExp(
-      `^${escapeRegExp(EXTERNAL_ENDPOINTS.githubOrigin)}\\/([A-Za-z0-9_.-]+)\\/([A-Za-z0-9_.-]+?)(?:\\.git)?\\/?$`,
+      `^${escapeRegExp(endpoints.githubOrigin)}\\/([A-Za-z0-9_.-]+)\\/([A-Za-z0-9_.-]+?)(?:\\.git)?\\/?$`,
       'i',
     );
     const ghMatch = ghRegex.exec(rawInput);
     if (ghMatch) {
       const [, owner, repo] = ghMatch;
-      const mainZip = `${EXTERNAL_ENDPOINTS.githubCodeloadOrigin}/${owner}/${repo}/zip/refs/heads/main`;
+      const mainZip = `${endpoints.githubCodeloadOrigin}/${owner}/${repo}/zip/refs/heads/main`;
       return { downloadUrl: mainZip, fallbackName: `${repo}.zip` };
     }
 
@@ -1197,8 +1205,8 @@ export class PluginInstallerService implements OnModuleInit, OnModuleDestroy {
       if (
         status === 404 &&
         !ghFallbackTried &&
-        validated.url.hostname.toLowerCase() ===
-          EXTERNAL_ENDPOINTS.githubCodeloadHost &&
+        validated.url.host.toLowerCase() ===
+          this.currentEndpoints().githubCodeloadHost &&
         validated.url.pathname.endsWith('/zip/refs/heads/main')
       ) {
         ghFallbackTried = true;

@@ -20,6 +20,7 @@ import { loadAppConfig } from '@/config/config-loader';
 import { configureApp } from '@/config/configure-app';
 import { AppPathsService } from '@/core/app-paths/app-paths.service';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
+import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
 import { DRIVE_DETECTOR } from '@/platform/interfaces/drive-detector.interface';
 import type {
   IPluginInstallPreviewResponse,
@@ -491,5 +492,102 @@ describe('SettingsModule (e2e)', () => {
       .post('/api/v1/settings/plugins/wallpaper-media')
       .send(['tampered'])
       .expect(400);
+  });
+
+  it('rejects endpoints on /preferences and invalid endpoint URLs on /preview, while hot-reloading valid endpoint changes and supporting endpoints reset', async () => {
+    const runtimeConfig = app.get(RuntimeConfigService);
+
+    const prefReject = await request(app.getHttpServer())
+      .patch('/api/v1/settings/preferences')
+      .send({ endpoints: { npmRegistryOrigin: 'https://mirror.example' } })
+      .expect(400);
+    expect(JSON.stringify(prefReject.body)).toContain('VALIDATION_ERROR');
+    expect(JSON.stringify(prefReject.body)).toContain(
+      'property endpoints should not exist',
+    );
+
+    await request(app.getHttpServer())
+      .post('/api/v1/settings/preview')
+      .send({ endpoints: { npmRegistryOrigin: 'http://insecure.example' } })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/settings/preview')
+      .send({ endpoints: { advisoryAllowedHosts: [] } })
+      .expect(400);
+
+    const previewRes = await request(app.getHttpServer())
+      .post('/api/v1/settings/preview')
+      .send({
+        endpoints: {
+          npmRegistryOrigin: 'https://npmmirror.example/',
+          githubCodeloadOrigin: 'https://codeload.mirror.example',
+        },
+      })
+      .expect(200);
+    const previewBody =
+      previewRes.body as IApiResponse<ISettingsPreviewResponse>;
+    expect(previewBody.data?.risk.level).toBe('high');
+    expect(previewBody.data?.risk.reasons.map((r) => r.code)).toContain(
+      'EXTERNAL_ENDPOINTS_CHANGED',
+    );
+    expect(previewBody.data?.hotReloadFields).toEqual([
+      'endpoints.githubCodeloadOrigin',
+      'endpoints.npmRegistryOrigin',
+    ]);
+    expect(previewBody.data?.restartRequiredFields).toEqual([]);
+
+    await request(app.getHttpServer())
+      .patch('/api/v1/settings')
+      .send({
+        previewId: previewBody.data!.previewId,
+        confirm: true,
+        acknowledgedRisks: [],
+      })
+      .expect(400);
+
+    const applyRes = await request(app.getHttpServer())
+      .patch('/api/v1/settings')
+      .send({
+        previewId: previewBody.data!.previewId,
+        confirm: true,
+        acknowledgedRisks: ['EXTERNAL_ENDPOINTS_CHANGED'],
+      })
+      .expect(200);
+    const applyBody = applyRes.body as IApiResponse<ISettingsSnapshot>;
+    expect(applyBody.data?.sources.endpoints.npmRegistryOrigin).toBe(
+      'settings',
+    );
+    expect(applyBody.data?.document.endpoints.npmRegistryOrigin).toBe(
+      'https://npmmirror.example',
+    );
+    expect(runtimeConfig.getExternalEndpoints().npmRegistryOrigin).toBe(
+      'https://npmmirror.example',
+    );
+    expect(runtimeConfig.getExternalEndpoints().githubCodeloadOrigin).toBe(
+      'https://codeload.mirror.example',
+    );
+
+    const resetPreviewRes = await request(app.getHttpServer())
+      .post('/api/v1/settings/reset/preview')
+      .send({ scope: 'endpoints' })
+      .expect(200);
+    const resetPreviewBody =
+      resetPreviewRes.body as IApiResponse<ISettingsPreviewResponse>;
+    const resetRes = await request(app.getHttpServer())
+      .post('/api/v1/settings/reset')
+      .send({
+        previewId: resetPreviewBody.data!.previewId,
+        confirm: true,
+        acknowledgedRisks: ['EXTERNAL_ENDPOINTS_CHANGED'],
+      })
+      .expect(200);
+    const resetBody = resetRes.body as IApiResponse<ISettingsSnapshot>;
+    expect(resetBody.data?.document.endpoints.npmRegistryOrigin).toBe(
+      'https://registry.npmjs.org',
+    );
+    expect(runtimeConfig.getExternalEndpoints().npmRegistryOrigin).toBe(
+      'https://registry.npmjs.org',
+    );
   });
 });

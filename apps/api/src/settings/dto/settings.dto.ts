@@ -18,6 +18,7 @@ export const RESET_SCOPES: readonly SettingsResetScope[] = [
   'runtime',
   'server',
   'plugins',
+  'endpoints',
   'all',
 ];
 
@@ -63,6 +64,10 @@ export class PreviewSettingsDto {
   @IsObject()
   @IsOptional()
   desktop?: Record<string, unknown>;
+
+  @IsObject()
+  @IsOptional()
+  endpoints?: Record<string, unknown>;
 }
 
 export class ExecuteSettingsDto {

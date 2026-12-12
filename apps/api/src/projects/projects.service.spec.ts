@@ -1,6 +1,10 @@
 import { Logger } from '@nestjs/common';
 import { execa } from 'execa';
 import { NotFoundException } from '@/common/exceptions/app.exception';
+import {
+  buildExternalEndpoints,
+  createDefaultEndpointsSettings,
+} from '@/config/external-endpoints';
 import { DomainEventsService } from '@/core/events/domain-events.service';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import { readProjectInput } from '@/core/toolchain/project-input';
@@ -1077,5 +1081,22 @@ describe('ProjectsService read-only job lifecycle', () => {
       { path: ROOT },
     );
     expect(afterDestroy.handlerCount).toBe(0);
+  });
+
+  it('passes dynamic lifecycle.getEndpoints() to buildProjectInventory in detail()', async () => {
+    const customEndpoints = buildExternalEndpoints({
+      ...createDefaultEndpointsSettings(),
+      npmRegistryOrigin: 'https://mirror.example',
+    });
+    const f = fixture();
+    f.runtime.lifecycle.getEndpoints = () => customEndpoints;
+
+    await f.service.detail(REQUEST);
+
+    expect(buildInventory).toHaveBeenCalledWith(
+      expect.objectContaining({ path: ROOT }),
+      expect.any(AbortSignal),
+      customEndpoints,
+    );
   });
 });

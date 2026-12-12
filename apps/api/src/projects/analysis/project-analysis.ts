@@ -1,5 +1,9 @@
 import * as semver from 'semver';
-import { isAllowedAdvisoryHost } from '@/config/external-endpoints';
+import {
+  EXTERNAL_ENDPOINTS,
+  isAllowedAdvisoryHost,
+  type IExternalEndpoints,
+} from '@/config/external-endpoints';
 import type {
   IProjectAnalysisDeps,
   IRegistryPackageMetadata,
@@ -206,7 +210,13 @@ async function advisoryBatches(
   return batches;
 }
 
-function advisoryUrl(value: unknown): string | null {
+function advisoryUrl(
+  value: unknown,
+  endpoints: Pick<
+    IExternalEndpoints,
+    'advisoryAllowedHosts'
+  > = EXTERNAL_ENDPOINTS,
+): string | null {
   if (typeof value !== 'string') return null;
   try {
     const url = new URL(value);
@@ -214,7 +224,7 @@ function advisoryUrl(value: unknown): string | null {
       !url.username &&
       !url.password &&
       !url.port &&
-      isAllowedAdvisoryHost(url.hostname) &&
+      isAllowedAdvisoryHost(url.hostname, endpoints) &&
       url.pathname.startsWith('/advisories/') &&
       url.pathname.length > '/advisories/'.length
       ? url.href
@@ -231,6 +241,7 @@ async function collectAdvisories(
   findings: Map<string, IProjectAdvisory>,
   audit: IAnalysisSection<IProjectAdvisory>,
   signal: AbortSignal,
+  endpoints?: Pick<IExternalEndpoints, 'advisoryAllowedHosts'>,
 ): Promise<void> {
   let count = 0;
   for (const [name, versions] of Object.entries(submitted)) {
@@ -277,7 +288,7 @@ async function collectAdvisories(
         id,
         name,
         title: value.title,
-        url: advisoryUrl(value.url),
+        url: advisoryUrl(value.url, endpoints),
         severity:
           severity === 'critical' ||
           severity === 'high' ||
@@ -358,7 +369,7 @@ export async function analyzeProject(
     return result;
   }
 
-  const inventory = await deps.buildInventory(input, signal);
+  const inventory = await deps.buildInventory(input, signal, deps.endpoints);
   signal.throwIfAborted();
   const lockedFor = (target: IProjectOutdatedTarget) =>
     lockedVersionsForSpec(inventory, target.name, target.declaredSpec);
@@ -516,6 +527,7 @@ export async function analyzeProject(
         findings,
         result.audit,
         signal,
+        deps.endpoints,
       );
       signal.throwIfAborted();
       succeeded++;

@@ -13,7 +13,10 @@ import { win32 } from 'node:path';
 import * as semver from 'semver';
 import { AppException } from '@/common/exceptions/app.exception';
 import { toWin32PathKey } from '@/common/utils/path.util';
-import { EXTERNAL_ENDPOINTS } from '@/config/external-endpoints';
+import {
+  EXTERNAL_ENDPOINTS,
+  type IExternalEndpoints,
+} from '@/config/external-endpoints';
 import { captureGlobalEnvironment } from '@/global-packages/config/global-config';
 import {
   isGlobalPackageName,
@@ -37,7 +40,6 @@ import {
   buildYarnGlobalCommand,
 } from '@/global-packages/execution/yarn-global-command';
 
-const PUBLIC_REGISTRY = EXTERNAL_ENDPOINTS.npmRegistryOrigin;
 // pnpm 11.22.0:214230-214250,272082: auto-approval ignores non-TTY consent.
 // 31685/304141,52491/297086,55739,36066: test platform/fs overrides.
 // 254775-254789: TABTAB_DEBUG opens an arbitrary append destination.
@@ -223,6 +225,7 @@ export interface IGlobalMutationInput {
   exactVersion: string | null;
   publicRegistry: boolean;
   pnpm10Inventory?: IPnpm10GlobalInventoryFacts;
+  endpoints?: Pick<IExternalEndpoints, 'npmRegistryOrigin'>;
 }
 
 export function buildGlobalQuery(input: IGlobalQueryInput): IGlobalCommand {
@@ -297,6 +300,7 @@ export function buildGlobalCommand(
         packageName,
         exactVersion,
         publicRegistry: input.publicRegistry,
+        endpoints: input.endpoints,
       },
       location.yarn,
     );
@@ -323,7 +327,9 @@ export function buildGlobalCommand(
     '--cache',
     location.cacheDir!,
   ];
-  if (input.publicRegistry) common.push('--registry', PUBLIC_REGISTRY);
+  const npmRegistryOrigin = (input.endpoints ?? EXTERNAL_ENDPOINTS)
+    .npmRegistryOrigin;
+  if (input.publicRegistry) common.push('--registry', npmRegistryOrigin);
   common.push(
     '--no-audit',
     '--no-fund',
@@ -396,6 +402,8 @@ function buildPnpmGlobalCommand(input: IGlobalMutationInput): IGlobalCommand {
     return fail('LOCATION_AMBIGUOUS');
   const isPnpm12 = semver.parse(location.tool.version)?.major === 12;
   const target = isWrite ? `${packageName}@${exactVersion}` : packageName;
+  const npmRegistryOrigin = (input.endpoints ?? EXTERNAL_ENDPOINTS)
+    .npmRegistryOrigin;
   const args = isPnpm12
     ? [
         '--dir',
@@ -412,7 +420,7 @@ function buildPnpmGlobalCommand(input: IGlobalMutationInput): IGlobalCommand {
         `--config.config-dir=${config.configDir}`,
         isWrite ? 'add' : 'remove',
         '--global',
-        ...(isWrite ? ['--registry', PUBLIC_REGISTRY] : []),
+        ...(isWrite ? ['--registry', npmRegistryOrigin] : []),
         '--reporter=append-only',
         '--',
         target,
@@ -428,7 +436,7 @@ function buildPnpmGlobalCommand(input: IGlobalMutationInput): IGlobalCommand {
         config.globalDir,
         ...(isWrite ? ['--global-bin-dir', config.binDir] : []),
         ...(config.storeDir ? ['--store-dir', config.storeDir] : []),
-        ...(isWrite ? ['--registry', PUBLIC_REGISTRY] : []),
+        ...(isWrite ? ['--registry', npmRegistryOrigin] : []),
         '--reporter=append-only',
         '--',
         target,

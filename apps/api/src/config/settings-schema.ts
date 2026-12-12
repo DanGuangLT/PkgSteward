@@ -1,6 +1,13 @@
 import { isFullyQualifiedPath, toPathPlatform } from '@/common/utils/path.util';
 import type { PathPlatform } from '@/common/utils/path.util';
-import { EXTERNAL_ENDPOINTS } from '@/config/external-endpoints';
+import {
+  createDefaultEndpointsSettings,
+  EXTERNAL_ENDPOINTS,
+  MAX_EXTERNAL_HOST_ENTRIES,
+  normalizeHostList,
+  normalizeHttpsOriginString,
+} from '@/config/external-endpoints';
+import type { IEndpointsSettings } from '@/config/external-endpoints';
 import {
   LOOPBACK_HOSTS,
   SETTINGS_FILE_KEYS,
@@ -217,6 +224,7 @@ export interface ISettingsDocument {
   schemaVersion: typeof SETTINGS_SCHEMA_VERSION;
   runtime: IRuntimeSettings;
   server: IServerSettings;
+  endpoints: IEndpointsSettings;
   appearance: IAppearanceSettings;
   behavior: IBehaviorSettings;
   plugins: IPluginsSettings;
@@ -227,6 +235,7 @@ export interface ISettingsOverrides {
   schemaVersion: typeof SETTINGS_SCHEMA_VERSION;
   runtime?: Partial<IRuntimeSettings>;
   server?: Partial<IServerSettings>;
+  endpoints?: Partial<IEndpointsSettings>;
   appearance?: Partial<IAppearanceSettings>;
   behavior?: Partial<IBehaviorSettings>;
   plugins?: {
@@ -322,6 +331,7 @@ export function createDefaultSettingsDocument(): ISettingsDocument {
     schemaVersion: SETTINGS_SCHEMA_VERSION,
     runtime: { ...DEFAULT_RUNTIME_SETTINGS },
     server: { ...DEFAULT_SERVER_SETTINGS },
+    endpoints: createDefaultEndpointsSettings(),
     appearance: { ...DEFAULT_APPEARANCE_SETTINGS },
     behavior: { ...DEFAULT_BEHAVIOR_SETTINGS },
     plugins: {
@@ -339,10 +349,19 @@ const TOP_LEVEL_SECTIONS = new Set([
   'schemaVersion',
   'runtime',
   'server',
+  'endpoints',
   'appearance',
   'behavior',
   'plugins',
   'desktop',
+]);
+const ENDPOINTS_KEYS = new Set([
+  'npmRegistryOrigin',
+  'yarnRegistryOrigin',
+  'npmWebHosts',
+  'githubOrigin',
+  'githubCodeloadOrigin',
+  'advisoryAllowedHosts',
 ]);
 const RUNTIME_KEYS = new Set([
   'scanRootPaths',
@@ -672,6 +691,45 @@ const parseRuntimeSection = (
         'runtime.npmCommandTimeoutMs',
         filePath,
       );
+    }
+  }
+  return out;
+};
+
+const parseEndpointsSection = (
+  raw: unknown,
+  filePath?: string,
+): Partial<IEndpointsSettings> => {
+  if (!isPlainRecord(raw)) {
+    throw new Error(`${formatContext(filePath)}"endpoints" must be an object`);
+  }
+  const keys = assertSafeObjectKeys(raw, ENDPOINTS_KEYS, 'endpoints', filePath);
+  const out: Partial<IEndpointsSettings> = {};
+  const ctx = formatContext(filePath);
+  for (const key of keys) {
+    const value = raw[key];
+    try {
+      if (
+        key === 'npmRegistryOrigin' ||
+        key === 'yarnRegistryOrigin' ||
+        key === 'githubOrigin' ||
+        key === 'githubCodeloadOrigin'
+      ) {
+        out[key] = normalizeHttpsOriginString(value, `endpoints.${key}`);
+      } else if (key === 'npmWebHosts' || key === 'advisoryAllowedHosts') {
+        if (!Array.isArray(value)) {
+          throw new Error(`"endpoints.${key}" must be an array of hostnames`);
+        }
+        out[key] = [
+          ...normalizeHostList(
+            value,
+            `endpoints.${key}`,
+            MAX_EXTERNAL_HOST_ENTRIES,
+          ),
+        ];
+      }
+    } catch (error) {
+      throw new Error(`${ctx}${(error as Error).message}`, { cause: error });
     }
   }
   return out;
@@ -1326,6 +1384,8 @@ export function parseStructuredSettingsOverrides(
       out.runtime = parseRuntimeSection(raw.runtime, platform, filePath);
     } else if (key === 'server' && raw.server !== undefined) {
       out.server = parseServerSection(raw.server, filePath);
+    } else if (key === 'endpoints' && raw.endpoints !== undefined) {
+      out.endpoints = parseEndpointsSection(raw.endpoints, filePath);
     } else if (key === 'appearance' && raw.appearance !== undefined) {
       out.appearance = parseAppearanceSection(raw.appearance, filePath);
     } else if (key === 'behavior' && raw.behavior !== undefined) {
@@ -1352,6 +1412,27 @@ export function applyOverridesToDocument(
     schemaVersion: SETTINGS_SCHEMA_VERSION,
     runtime: { ...base.runtime, ...overrides.runtime },
     server: { ...base.server, ...overrides.server },
+    endpoints: {
+      npmRegistryOrigin:
+        overrides.endpoints?.npmRegistryOrigin ??
+        base.endpoints.npmRegistryOrigin,
+      yarnRegistryOrigin:
+        overrides.endpoints?.yarnRegistryOrigin ??
+        base.endpoints.yarnRegistryOrigin,
+      npmWebHosts:
+        overrides.endpoints?.npmWebHosts !== undefined
+          ? [...overrides.endpoints.npmWebHosts]
+          : [...base.endpoints.npmWebHosts],
+      githubOrigin:
+        overrides.endpoints?.githubOrigin ?? base.endpoints.githubOrigin,
+      githubCodeloadOrigin:
+        overrides.endpoints?.githubCodeloadOrigin ??
+        base.endpoints.githubCodeloadOrigin,
+      advisoryAllowedHosts:
+        overrides.endpoints?.advisoryAllowedHosts !== undefined
+          ? [...overrides.endpoints.advisoryAllowedHosts]
+          : [...base.endpoints.advisoryAllowedHosts],
+    },
     appearance: { ...base.appearance, ...overrides.appearance },
     behavior: { ...base.behavior, ...overrides.behavior },
     plugins: {
@@ -1424,6 +1505,27 @@ export function projectStructuredSettingsToEnvMap(
       envMap.EXPORT_SWAGGER_API_JSON = s.exportSwaggerApiJson;
     }
   }
+  if (overrides.endpoints) {
+    const e = overrides.endpoints;
+    if (e.npmRegistryOrigin !== undefined) {
+      envMap.NPM_REGISTRY_URL = e.npmRegistryOrigin;
+    }
+    if (e.yarnRegistryOrigin !== undefined) {
+      envMap.YARN_REGISTRY_URL = e.yarnRegistryOrigin;
+    }
+    if (e.npmWebHosts !== undefined) {
+      envMap.NPM_WEB_HOSTS = e.npmWebHosts.join(',');
+    }
+    if (e.githubOrigin !== undefined) {
+      envMap.GITHUB_WEB_URL = e.githubOrigin;
+    }
+    if (e.githubCodeloadOrigin !== undefined) {
+      envMap.GITHUB_CODELOAD_URL = e.githubCodeloadOrigin;
+    }
+    if (e.advisoryAllowedHosts !== undefined) {
+      envMap.ADVISORY_ALLOWED_HOSTS = e.advisoryAllowedHosts.join(',');
+    }
+  }
   return envMap;
 }
 
@@ -1489,6 +1591,7 @@ export function migrateLegacyFlatSettings(
   const flat = validateLegacyFlatRecord(raw, options.filePath);
   const runtimeRaw: Record<string, unknown> = {};
   const serverRaw: Record<string, unknown> = {};
+  const endpointsRaw: Record<string, unknown> = {};
 
   if ('SCAN_ROOT_PATHS' in flat)
     runtimeRaw.scanRootPaths = flat.SCAN_ROOT_PATHS;
@@ -1532,11 +1635,47 @@ export function migrateLegacyFlatSettings(
     );
   }
 
+  if ('NPM_REGISTRY_URL' in flat) {
+    endpointsRaw.npmRegistryOrigin = flat.NPM_REGISTRY_URL;
+  }
+  if ('YARN_REGISTRY_URL' in flat) {
+    endpointsRaw.yarnRegistryOrigin = flat.YARN_REGISTRY_URL;
+  }
+  if ('NPM_WEB_HOSTS' in flat) {
+    if (typeof flat.NPM_WEB_HOSTS !== 'string') {
+      throw new Error(
+        `${formatContext(options.filePath)}"NPM_WEB_HOSTS" must be a comma-separated string`,
+      );
+    }
+    endpointsRaw.npmWebHosts = flat.NPM_WEB_HOSTS.split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+  if ('GITHUB_WEB_URL' in flat) {
+    endpointsRaw.githubOrigin = flat.GITHUB_WEB_URL;
+  }
+  if ('GITHUB_CODELOAD_URL' in flat) {
+    endpointsRaw.githubCodeloadOrigin = flat.GITHUB_CODELOAD_URL;
+  }
+  if ('ADVISORY_ALLOWED_HOSTS' in flat) {
+    if (typeof flat.ADVISORY_ALLOWED_HOSTS !== 'string') {
+      throw new Error(
+        `${formatContext(options.filePath)}"ADVISORY_ALLOWED_HOSTS" must be a comma-separated string`,
+      );
+    }
+    endpointsRaw.advisoryAllowedHosts = flat.ADVISORY_ALLOWED_HOSTS.split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+
   return parseStructuredSettingsOverrides(
     {
       schemaVersion: SETTINGS_SCHEMA_VERSION,
       ...(Object.keys(runtimeRaw).length > 0 ? { runtime: runtimeRaw } : {}),
       ...(Object.keys(serverRaw).length > 0 ? { server: serverRaw } : {}),
+      ...(Object.keys(endpointsRaw).length > 0
+        ? { endpoints: endpointsRaw }
+        : {}),
     },
     options,
   );

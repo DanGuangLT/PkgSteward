@@ -1,6 +1,28 @@
 import { readFileSync } from 'node:fs';
 import defaultExternalEndpointsJson from '@/config/external-endpoints.config.json';
 
+export const MAX_EXTERNAL_HOST_ENTRIES = 20;
+
+export interface IEndpointsSettings {
+  npmRegistryOrigin: string;
+  yarnRegistryOrigin: string;
+  npmWebHosts: string[];
+  githubOrigin: string;
+  githubCodeloadOrigin: string;
+  advisoryAllowedHosts: string[];
+}
+
+export const EXTERNAL_ENDPOINTS_ENV_KEYS: Readonly<
+  Record<keyof IEndpointsSettings, string>
+> = Object.freeze({
+  npmRegistryOrigin: 'NPM_REGISTRY_URL',
+  yarnRegistryOrigin: 'YARN_REGISTRY_URL',
+  npmWebHosts: 'NPM_WEB_HOSTS',
+  githubOrigin: 'GITHUB_WEB_URL',
+  githubCodeloadOrigin: 'GITHUB_CODELOAD_URL',
+  advisoryAllowedHosts: 'ADVISORY_ALLOWED_HOSTS',
+});
+
 export interface IExternalEndpointDefaults {
   npmRegistryOrigin: string;
   yarnRegistryOrigin: string;
@@ -62,6 +84,11 @@ const normalizeHttpsOrigin = (raw: unknown, name: string): URL => {
   return url;
 };
 
+export const normalizeHttpsOriginString = (
+  raw: unknown,
+  name: string,
+): string => normalizeHttpsOrigin(raw, name).origin;
+
 const normalizeCorsOrigin = (raw: unknown, name: string): string => {
   if (typeof raw !== 'string' || !raw.trim()) {
     throw new Error(
@@ -92,7 +119,11 @@ const normalizeCorsOrigin = (raw: unknown, name: string): string => {
   return url.origin;
 };
 
-const normalizeHostList = (raw: unknown, name: string): readonly string[] => {
+export const normalizeHostList = (
+  raw: unknown,
+  name: string,
+  maxEntries = MAX_EXTERNAL_HOST_ENTRIES,
+): readonly string[] => {
   const list = Array.isArray(raw)
     ? raw
     : typeof raw === 'string'
@@ -124,6 +155,11 @@ const normalizeHostList = (raw: unknown, name: string): readonly string[] => {
   if (normalized.length === 0) {
     throw new Error(
       `Invalid external endpoint "${name}": host list must not be empty`,
+    );
+  }
+  if (normalized.length > maxEntries) {
+    throw new Error(
+      `Invalid external endpoint "${name}": must not exceed ${maxEntries} hosts`,
     );
   }
   return Object.freeze(normalized);
@@ -164,33 +200,35 @@ const nonBlankEnv = (
   return typeof raw === 'string' && raw.trim() !== '' ? raw.trim() : undefined;
 };
 
-export function resolveExternalEndpoints(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-  defaults: IExternalEndpointDefaults = loadDefaultExternalEndpoints(),
-): IExternalEndpoints {
+const assembleExternalEndpoints = (raw: {
+  npmRegistryOrigin: unknown;
+  yarnRegistryOrigin: unknown;
+  npmWebHosts: unknown;
+  githubOrigin: unknown;
+  githubCodeloadOrigin: unknown;
+  advisoryAllowedHosts: unknown;
+  defaultCorsOrigin: unknown;
+}): IExternalEndpoints => {
   const npmUrl = normalizeHttpsOrigin(
-    nonBlankEnv(env, 'NPM_REGISTRY_URL') ?? defaults.npmRegistryOrigin,
+    raw.npmRegistryOrigin,
     'npmRegistryOrigin',
   );
   const yarnUrl = normalizeHttpsOrigin(
-    nonBlankEnv(env, 'YARN_REGISTRY_URL') ?? defaults.yarnRegistryOrigin,
+    raw.yarnRegistryOrigin,
     'yarnRegistryOrigin',
   );
-  const githubUrl = normalizeHttpsOrigin(
-    nonBlankEnv(env, 'GITHUB_WEB_URL') ?? defaults.githubOrigin,
-    'githubOrigin',
-  );
+  const githubUrl = normalizeHttpsOrigin(raw.githubOrigin, 'githubOrigin');
   const githubCodeloadUrl = normalizeHttpsOrigin(
-    nonBlankEnv(env, 'GITHUB_CODELOAD_URL') ?? defaults.githubCodeloadOrigin,
+    raw.githubCodeloadOrigin,
     'githubCodeloadOrigin',
   );
-  const npmWebHosts = normalizeHostList(defaults.npmWebHosts, 'npmWebHosts');
+  const npmWebHosts = normalizeHostList(raw.npmWebHosts, 'npmWebHosts');
   const advisoryAllowedHosts = normalizeHostList(
-    nonBlankEnv(env, 'ADVISORY_ALLOWED_HOSTS') ?? defaults.advisoryAllowedHosts,
+    raw.advisoryAllowedHosts,
     'advisoryAllowedHosts',
   );
   const defaultCorsOrigin = normalizeCorsOrigin(
-    defaults.defaultCorsOrigin,
+    raw.defaultCorsOrigin,
     'defaultCorsOrigin',
   );
 
@@ -211,6 +249,66 @@ export function resolveExternalEndpoints(
     githubCodeloadHost: githubCodeloadUrl.host.toLowerCase(),
     advisoryAllowedHosts,
     defaultCorsOrigin,
+  });
+};
+
+export function createDefaultEndpointsSettings(
+  defaults: IExternalEndpointDefaults = loadDefaultExternalEndpoints(),
+): IEndpointsSettings {
+  return {
+    npmRegistryOrigin: normalizeHttpsOriginString(
+      defaults.npmRegistryOrigin,
+      'npmRegistryOrigin',
+    ),
+    yarnRegistryOrigin: normalizeHttpsOriginString(
+      defaults.yarnRegistryOrigin,
+      'yarnRegistryOrigin',
+    ),
+    npmWebHosts: [...normalizeHostList(defaults.npmWebHosts, 'npmWebHosts')],
+    githubOrigin: normalizeHttpsOriginString(
+      defaults.githubOrigin,
+      'githubOrigin',
+    ),
+    githubCodeloadOrigin: normalizeHttpsOriginString(
+      defaults.githubCodeloadOrigin,
+      'githubCodeloadOrigin',
+    ),
+    advisoryAllowedHosts: [
+      ...normalizeHostList(
+        defaults.advisoryAllowedHosts,
+        'advisoryAllowedHosts',
+      ),
+    ],
+  };
+}
+
+export function buildExternalEndpoints(
+  settings: IEndpointsSettings,
+  defaultCorsOrigin: string = loadDefaultExternalEndpoints().defaultCorsOrigin,
+): IExternalEndpoints {
+  return assembleExternalEndpoints({
+    ...settings,
+    defaultCorsOrigin,
+  });
+}
+
+export function resolveExternalEndpoints(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  defaults: IExternalEndpointDefaults = loadDefaultExternalEndpoints(),
+): IExternalEndpoints {
+  return assembleExternalEndpoints({
+    npmRegistryOrigin:
+      nonBlankEnv(env, 'NPM_REGISTRY_URL') ?? defaults.npmRegistryOrigin,
+    yarnRegistryOrigin:
+      nonBlankEnv(env, 'YARN_REGISTRY_URL') ?? defaults.yarnRegistryOrigin,
+    npmWebHosts: nonBlankEnv(env, 'NPM_WEB_HOSTS') ?? defaults.npmWebHosts,
+    githubOrigin: nonBlankEnv(env, 'GITHUB_WEB_URL') ?? defaults.githubOrigin,
+    githubCodeloadOrigin:
+      nonBlankEnv(env, 'GITHUB_CODELOAD_URL') ?? defaults.githubCodeloadOrigin,
+    advisoryAllowedHosts:
+      nonBlankEnv(env, 'ADVISORY_ALLOWED_HOSTS') ??
+      defaults.advisoryAllowedHosts,
+    defaultCorsOrigin: defaults.defaultCorsOrigin,
   });
 }
 

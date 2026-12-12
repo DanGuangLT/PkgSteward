@@ -703,4 +703,106 @@ describe('SettingsService', () => {
     await Promise.all([updatePromise, destroyPromise]);
     expect(destroyed).toBe(true);
   });
+
+  it('tracks endpoints sources, rejects endpoints on /preferences, hot-reloads RuntimeConfig on preview -> execute, and supports endpoints reset', async () => {
+    const f = createFixture({
+      NPM_REGISTRY_URL: 'https://env-registry.example',
+      NPM_WEB_HOSTS: 'npmjs.com,npm.example',
+    });
+
+    const initial = await f.service.getSnapshot();
+    expect(initial.sources.endpoints).toEqual({
+      npmRegistryOrigin: 'env',
+      yarnRegistryOrigin: 'default',
+      npmWebHosts: 'env',
+      githubOrigin: 'default',
+      githubCodeloadOrigin: 'default',
+      advisoryAllowedHosts: 'default',
+    });
+    expect(initial.document.endpoints.npmRegistryOrigin).toBe(
+      'https://env-registry.example',
+    );
+    expect(initial.document.endpoints.npmWebHosts).toEqual([
+      'npmjs.com',
+      'npm.example',
+    ]);
+
+    await expect(
+      f.service.updatePreferences({
+        endpoints: { npmRegistryOrigin: 'https://mirror.example' },
+      }),
+    ).rejects.toThrow(ValidationException);
+
+    const preview = await f.service.previewUpdate({
+      endpoints: {
+        npmRegistryOrigin: 'https://mirror.example/',
+        advisoryAllowedHosts: ['GitHub.com', 'advisory.example'],
+      },
+    });
+    expect(preview.hotReloadFields).toEqual([
+      'endpoints.advisoryAllowedHosts',
+      'endpoints.npmRegistryOrigin',
+    ]);
+    expect(preview.restartRequiredFields).toEqual([]);
+    expect(preview.risk.level).toBe('high');
+    expect(preview.risk.reasons).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'EXTERNAL_ENDPOINTS_CHANGED',
+          level: 'high',
+        }),
+      ]),
+    );
+
+    await expect(
+      f.service.executePreviewedAction('update', {
+        previewId: preview.previewId,
+        confirm: true,
+        acknowledgedRisks: [],
+      }),
+    ).rejects.toThrow(ValidationException);
+
+    const applied = await f.service.executePreviewedAction('update', {
+      previewId: preview.previewId,
+      confirm: true,
+      acknowledgedRisks: ['EXTERNAL_ENDPOINTS_CHANGED'],
+    });
+    expect(applied.sources.endpoints.npmRegistryOrigin).toBe('settings');
+    expect(applied.sources.endpoints.advisoryAllowedHosts).toBe('settings');
+    expect(applied.document.endpoints.npmRegistryOrigin).toBe(
+      'https://mirror.example',
+    );
+    expect(applied.document.endpoints.advisoryAllowedHosts).toEqual([
+      'github.com',
+      'advisory.example',
+    ]);
+    expect(f.runtimeConfig.getExternalEndpoints().npmRegistryOrigin).toBe(
+      'https://mirror.example',
+    );
+    expect(f.runtimeConfig.getExternalEndpoints().advisoryAllowedHosts).toEqual(
+      ['github.com', 'advisory.example'],
+    );
+    expect(f.auditLog.append).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: 'settings.update' }),
+    );
+
+    const resetPreview = await f.service.previewReset('endpoints');
+    expect(resetPreview.risk.level).toBe('high');
+    expect(resetPreview.hotReloadFields).toEqual([
+      'endpoints.advisoryAllowedHosts',
+      'endpoints.npmRegistryOrigin',
+    ]);
+    const resetSnap = await f.service.executePreviewedAction('reset', {
+      previewId: resetPreview.previewId,
+      confirm: true,
+      acknowledgedRisks: ['EXTERNAL_ENDPOINTS_CHANGED'],
+    });
+    expect(resetSnap.sources.endpoints.npmRegistryOrigin).toBe('env');
+    expect(resetSnap.document.endpoints.npmRegistryOrigin).toBe(
+      'https://env-registry.example',
+    );
+    expect(f.runtimeConfig.getExternalEndpoints().npmRegistryOrigin).toBe(
+      'https://env-registry.example',
+    );
+  });
 });

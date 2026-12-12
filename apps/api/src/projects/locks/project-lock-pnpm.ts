@@ -1,4 +1,5 @@
 import { isAlias, isMap, isScalar, isSeq, parseAllDocuments } from 'yaml';
+import type { IExternalEndpoints } from '@/config/external-endpoints';
 import type {
   ILockInventory,
   ILockPackage,
@@ -96,6 +97,7 @@ export async function readPnpmLock(
   manifest: IManifestInput,
   signal: AbortSignal,
   importerPath = '.',
+  endpoints?: Pick<IExternalEndpoints, 'npmRegistryHost' | 'yarnRegistryHost'>,
 ): Promise<ILockInventory> {
   signal.throwIfAborted();
   if (Buffer.byteLength(text) > PROJECT_LOCK_BYTES)
@@ -170,7 +172,7 @@ export async function readPnpmLock(
       continue;
     }
     const resolution = value.resolution;
-    const sourceName = registrySourceName(resolution.tarball);
+    const sourceName = registrySourceName(resolution.tarball, false, endpoints);
     if (
       (resolution.tarball !== undefined && sourceName !== identity.name) ||
       resolution.directory !== undefined ||

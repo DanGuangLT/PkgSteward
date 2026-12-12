@@ -1,3 +1,4 @@
+import type { IExternalEndpoints } from '@/config/external-endpoints';
 import { readNpmLock } from '@/projects/locks/project-lock-npm';
 import type {
   ILockInventory,
@@ -21,6 +22,7 @@ import { readYarnLock } from '@/projects/locks/project-lock-yarn';
 export async function buildProjectInventory(
   input: IProjectInput,
   signal: AbortSignal,
+  endpoints?: Pick<IExternalEndpoints, 'npmRegistryHost' | 'yarnRegistryHost'>,
 ): Promise<ILockInventory> {
   signal.throwIfAborted();
   if (!input.lock) {
@@ -49,14 +51,16 @@ export async function buildProjectInventory(
         input.manifest,
         signal,
         input.lock.importerPath ?? '.',
+        endpoints,
       )
     : manager === 'yarn'
-      ? readYarnLock(input.lock.text, input.manifest, signal)
+      ? readYarnLock(input.lock.text, input.manifest, signal, endpoints)
       : readNpmLock(
           input.lock.text,
           input.manifest,
           signal,
           input.lock.importerPath ?? '',
+          endpoints,
         ));
   signal.throwIfAborted();
   // Parser record limits and this deduplicated audit-pair cap are independent.

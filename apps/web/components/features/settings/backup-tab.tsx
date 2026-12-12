@@ -24,6 +24,7 @@ const RESET_SCOPES: readonly SettingsResetScope[] = [
   "runtime",
   "server",
   "plugins",
+  "endpoints",
   "all",
 ]
 

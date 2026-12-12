@@ -75,7 +75,10 @@ export interface IGlobalRuntimeBindings {
   audit: IGlobalServiceRuntime['audit'];
   hasActiveReaders?: () => boolean;
   config: Pick<ConfigService, 'get'>;
-  runtimeConfig?: Pick<RuntimeConfigService, 'getNpmCommandTimeoutMs'>;
+  runtimeConfig?: Pick<
+    RuntimeConfigService,
+    'getNpmCommandTimeoutMs' | 'getExternalEndpoints'
+  >;
   host?: {
     platform: NodeJS.Platform;
     execPath: string;
@@ -286,6 +289,11 @@ export function createGlobalPackagesRuntime(
       leave: (token) => gate.leave(token),
     },
     audit: { append: (record) => audit.append(record) },
+    ...(bindings.runtimeConfig
+      ? {
+          getEndpoints: () => bindings.runtimeConfig!.getExternalEndpoints(),
+        }
+      : {}),
     ...(bindings.hasActiveReaders
       ? { hasActiveReaders: bindings.hasActiveReaders }
       : {}),

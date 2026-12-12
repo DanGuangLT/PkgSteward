@@ -154,4 +154,27 @@ describe('validateEnv', () => {
         validateEnv({ PKGSTEWARD_DATA_DIR: 'data' }, 'win32'),
       ).toThrow(/PKGSTEWARD_DATA_DIR must be an absolute path/));
   });
+
+  describe('EXTERNAL_ENDPOINTS', () => {
+    it('accepts valid NPM_WEB_HOSTS and GITHUB_WEB_URL overrides', () => {
+      const validated = validateEnv(
+        {
+          NPM_WEB_HOSTS: 'npm.corp.example',
+          GITHUB_WEB_URL: 'https://git.corp.example',
+        },
+        'win32',
+      );
+      expect(validated.NPM_WEB_HOSTS).toBe('npm.corp.example');
+      expect(validated.GITHUB_WEB_URL).toBe('https://git.corp.example');
+    });
+
+    it('rejects invalid GITHUB_WEB_URL or NPM_WEB_HOSTS overrides', () => {
+      expect(() =>
+        validateEnv({ GITHUB_WEB_URL: 'http://git.corp.example' }, 'win32'),
+      ).toThrow(/EXTERNAL_ENDPOINTS/);
+      expect(() => validateEnv({ NPM_WEB_HOSTS: 'bad/host' }, 'win32')).toThrow(
+        /EXTERNAL_ENDPOINTS/,
+      );
+    });
+  });
 });

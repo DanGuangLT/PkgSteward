@@ -14,8 +14,10 @@ import type { IRunnerFileIdentity } from '@/core/toolchain/toolchain.types';
 import { AppException } from '@/common/exceptions/app.exception';
 import { toWin32PathKey } from '@/common/utils/path.util';
 import {
+  EXTERNAL_ENDPOINTS,
   isPublicNpmAuthKey,
   isPublicNpmRegistryUrl,
+  type IExternalEndpoints,
 } from '@/config/external-endpoints';
 import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
@@ -60,8 +62,15 @@ const pathValue = (value: unknown, preserveStoreSyntax = false): string => {
     return refuse('CONFIG_UNSUPPORTED');
   return preserveStoreSyntax ? value : win32.normalize(value);
 };
-const publicRegistry = (value: unknown): boolean =>
-  isPublicNpmRegistryUrl(value);
+type PublicNpmEndpoints = Pick<
+  IExternalEndpoints,
+  'npmRegistryOrigin' | 'npmRegistryAuthPrefix'
+>;
+
+const publicRegistry = (
+  value: unknown,
+  endpoints: Pick<IExternalEndpoints, 'npmRegistryOrigin'> = EXTERNAL_ENDPOINTS,
+): boolean => isPublicNpmRegistryUrl(value, endpoints);
 
 const SELECTORS = [
   'PNPM_HOME',
@@ -136,7 +145,11 @@ const mergePolicy = (
   target.publicAuthPresent ||= source.publicAuthPresent;
 };
 
-function inspectJsonAuth(value: unknown, policy: IPnpmGlobalPolicy): void {
+function inspectJsonAuth(
+  value: unknown,
+  policy: IPnpmGlobalPolicy,
+  endpoints: Pick<IExternalEndpoints, 'npmRegistryOrigin'> = EXTERNAL_ENDPOINTS,
+): void {
   if (!record(value)) {
     policy.unknownRouting = true;
     return;
@@ -167,9 +180,9 @@ function inspectJsonAuth(value: unknown, policy: IPnpmGlobalPolicy): void {
         policy.unknownRouting = true;
         continue;
       }
-      if (publicRegistry(url)) policy.publicAuthPresent = true;
+      if (publicRegistry(url, endpoints)) policy.publicAuthPresent = true;
       if (scope === '@') {
-        if (!publicRegistry(url)) policy.defaultRegistry = 'custom';
+        if (!publicRegistry(url, endpoints)) policy.defaultRegistry = 'custom';
         else policy.defaultRegistry ??= 'public';
       } else addScope(policy, scope);
     }
@@ -180,6 +193,7 @@ function inspectRoutingMap(
   value: unknown,
   policy: IPnpmGlobalPolicy,
   scopesKnown: boolean,
+  endpoints: Pick<IExternalEndpoints, 'npmRegistryOrigin'> = EXTERNAL_ENDPOINTS,
 ): void {
   if (!record(value)) {
     policy.unknownRouting = true;
@@ -213,10 +227,11 @@ function inspectRoutingMap(
       continue;
     }
     if (scope === 'default') {
-      if (!publicRegistry(destination)) policy.defaultRegistry = 'custom';
+      if (!publicRegistry(destination, endpoints))
+        policy.defaultRegistry = 'custom';
       else policy.defaultRegistry ??= 'public';
     } else if (scopesKnown && scope.startsWith('@')) addScope(policy, scope);
-    else if (scopesKnown || !publicRegistry(destination))
+    else if (scopesKnown || !publicRegistry(destination, endpoints))
       policy.unknownRouting = true;
   }
 }
@@ -358,6 +373,7 @@ function inspectSetting(
   source: IParsedSource,
   key: string,
   value: unknown,
+  endpoints: PublicNpmEndpoints = EXTERNAL_ENDPOINTS,
 ): void {
   const lower = key.toLowerCase();
   const normalized = normalizedKey(key);
@@ -376,11 +392,12 @@ function inspectSetting(
       key,
     )
   ) {
-    if (isPublicNpmAuthKey(lower)) source.policy.publicAuthPresent = true;
+    if (isPublicNpmAuthKey(lower, endpoints))
+      source.policy.publicAuthPresent = true;
     return;
   }
   if (lower === '_auth') {
-    inspectJsonAuth(value, source.policy);
+    inspectJsonAuth(value, source.policy, endpoints);
     return;
   }
   if (['_authtoken', '_password', 'username', 'email'].includes(lower)) {
@@ -396,13 +413,19 @@ function inspectSetting(
       normalized,
     )
   ) {
-    inspectRoutingMap(value, source.policy, normalized === 'registries');
+    inspectRoutingMap(
+      value,
+      source.policy,
+      normalized === 'registries',
+      endpoints,
+    );
     return;
   }
   if (lower === 'registry') {
     if (typeof value !== 'string' || !value || dynamic(value))
       source.policy.unknownRouting = true;
-    else if (!publicRegistry(value)) source.policy.defaultRegistry = 'custom';
+    else if (!publicRegistry(value, endpoints))
+      source.policy.defaultRegistry = 'custom';
     else source.policy.defaultRegistry ??= 'public';
     return;
   }
@@ -533,7 +556,11 @@ function iniKey(raw: string): string {
   return result.trim();
 }
 
-function parseSource(text: string, format?: 'yaml' | 'ini'): IParsedSource {
+function parseSource(
+  text: string,
+  format?: 'yaml' | 'ini',
+  endpoints: PublicNpmEndpoints = EXTERNAL_ENDPOINTS,
+): IParsedSource {
   if (Buffer.byteLength(text, 'utf8') > GLOBAL_CONFIG_FILE_LIMIT)
     return refuse('LIMIT_EXCEEDED');
   const result = emptySource();
@@ -558,14 +585,14 @@ function parseSource(text: string, format?: 'yaml' | 'ini'): IParsedSource {
         result.policy.changeUnsupported = true;
         continue;
       }
-      inspectSetting(result, key, value);
+      inspectSetting(result, key, value, endpoints);
     }
     return result;
   }
   for (const line of lines) {
     if (line.startsWith('[') && line.endsWith(']')) {
       const section = iniKey(line.slice(1, -1)).split('.')[0];
-      inspectSetting(result, section, '');
+      inspectSetting(result, section, '', endpoints);
       result.policy.unknownRouting = true;
       continue;
     }
@@ -585,7 +612,7 @@ function parseSource(text: string, format?: 'yaml' | 'ini'): IParsedSource {
       result.policy.publicAuthPresent = true;
       continue;
     }
-    inspectSetting(result, key, value);
+    inspectSetting(result, key, value, endpoints);
   }
   return result;
 }
@@ -602,6 +629,7 @@ function environmentBytes(environment: Readonly<NodeJS.ProcessEnv>): number {
 
 function parseEnvironment(
   environment: Readonly<NodeJS.ProcessEnv>,
+  endpoints: PublicNpmEndpoints = EXTERNAL_ENDPOINTS,
 ): IParsedSource {
   const source = emptySource();
   const seen = new Map<string, string>();
@@ -658,8 +686,8 @@ function parseEnvironment(
         source.policy.unknownRouting = true;
         continue;
       }
-      inspectSetting(source, setting, parsed);
-    } else inspectSetting(source, setting, value);
+      inspectSetting(source, setting, parsed, endpoints);
+    } else inspectSetting(source, setting, value, endpoints);
   }
   return source;
 }
@@ -736,7 +764,11 @@ async function readSource(
         return refuse('CONFIG_UNSUPPORTED');
       const bytes = Buffer.concat(chunks, size);
       const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-      const parsed = parseSource(text, format);
+      const parsed = parseSource(
+        text,
+        format,
+        deps.endpoints ?? EXTERNAL_ENDPOINTS,
+      );
       if (parsed.executable) return refuse('CONFIG_UNSUPPORTED');
       state.identities.push({
         file: identity,
@@ -940,7 +972,9 @@ export async function readPnpmGlobalConfig(
     }
     sources.push(source);
   }
-  sources.push(parseEnvironment(deps.environment));
+  sources.push(
+    parseEnvironment(deps.environment, deps.endpoints ?? EXTERNAL_ENDPOINTS),
+  );
   for (const source of sources) {
     if (source.executable) return refuse('CONFIG_UNSUPPORTED');
     mergePolicy(policy, source.policy);
@@ -973,6 +1007,7 @@ export async function readPnpmGlobalConfig(
 export function assessPnpmGlobalRegistryPolicy(
   input: IGlobalRegistryInput,
 ): IGlobalRegistryDecision {
+  const endpoints = input.endpoints ?? EXTERNAL_ENDPOINTS;
   let bytes = environmentBytes(input.environment);
   for (const text of input.configs) {
     bytes += Buffer.byteLength(text, 'utf8');
@@ -981,7 +1016,7 @@ export function assessPnpmGlobalRegistryPolicy(
   const policy = emptySource().policy;
   for (const text of input.configs) {
     try {
-      mergePolicy(policy, parseSource(text).policy);
+      mergePolicy(policy, parseSource(text, undefined, endpoints).policy);
     } catch (error) {
       if (
         error instanceof AppException &&
@@ -992,7 +1027,7 @@ export function assessPnpmGlobalRegistryPolicy(
       policy.unknownRouting = true;
     }
   }
-  mergePolicy(policy, parseEnvironment(input.environment).policy);
+  mergePolicy(policy, parseEnvironment(input.environment, endpoints).policy);
   for (const source of input.pnpmPolicies ?? []) mergePolicy(policy, source);
   const scope = input.packageName.startsWith('@')
     ? input.packageName.split('/')[0]

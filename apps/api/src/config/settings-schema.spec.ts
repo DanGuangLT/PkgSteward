@@ -43,6 +43,14 @@ describe('settings.schema', () => {
     expect(doc.behavior.scrollToTopOnPageChange).toBe(true);
     expect(doc.behavior.showDesignSystemInNav).toBe(false);
     expect(doc.behavior.advancedMode).toBe(false);
+    expect(doc.endpoints).toEqual({
+      npmRegistryOrigin: 'https://registry.npmjs.org',
+      yarnRegistryOrigin: 'https://registry.yarnpkg.com',
+      npmWebHosts: ['npmjs.com', 'www.npmjs.com'],
+      githubOrigin: 'https://github.com',
+      githubCodeloadOrigin: 'https://codeload.github.com',
+      advisoryAllowedHosts: ['github.com', 'www.npmjs.com'],
+    });
     expect(doc.plugins.enabled).toBe(true);
     expect(doc.plugins.allowLocalPlugins).toBe(true);
     expect(doc.plugins.removedPreinstalled).toEqual([]);
@@ -455,5 +463,72 @@ describe('settings.schema', () => {
         appearance: { textBoostMuted: 'yes' },
       }),
     ).toThrow(/appearance\.textBoostMuted/);
+  });
+
+  it('parses, projects, migrates, and strictly validates endpoints section', () => {
+    const overrides = parseStructuredSettingsOverrides({
+      schemaVersion: 1,
+      endpoints: {
+        npmRegistryOrigin: 'https://npm.corp.example/',
+        yarnRegistryOrigin: 'https://yarn.corp.example/',
+        npmWebHosts: ['Web.Corp.Example', 'web.corp.example'],
+        githubOrigin: 'https://git.corp.example/',
+        githubCodeloadOrigin: 'https://codeload.corp.example/',
+        advisoryAllowedHosts: ['Adv.Corp.Example'],
+      },
+    });
+    expect(overrides.endpoints).toEqual({
+      npmRegistryOrigin: 'https://npm.corp.example',
+      yarnRegistryOrigin: 'https://yarn.corp.example',
+      npmWebHosts: ['web.corp.example'],
+      githubOrigin: 'https://git.corp.example',
+      githubCodeloadOrigin: 'https://codeload.corp.example',
+      advisoryAllowedHosts: ['adv.corp.example'],
+    });
+    expect(projectStructuredSettingsToEnvMap(overrides)).toEqual({
+      NPM_REGISTRY_URL: 'https://npm.corp.example',
+      YARN_REGISTRY_URL: 'https://yarn.corp.example',
+      NPM_WEB_HOSTS: 'web.corp.example',
+      GITHUB_WEB_URL: 'https://git.corp.example',
+      GITHUB_CODELOAD_URL: 'https://codeload.corp.example',
+      ADVISORY_ALLOWED_HOSTS: 'adv.corp.example',
+    });
+
+    const migrated = migrateLegacyFlatSettings({
+      NPM_REGISTRY_URL: 'https://npm.legacy.example',
+      NPM_WEB_HOSTS: 'npm.legacy.example, www.npm.legacy.example',
+    });
+    expect(migrated.endpoints).toEqual({
+      npmRegistryOrigin: 'https://npm.legacy.example',
+      npmWebHosts: ['npm.legacy.example', 'www.npm.legacy.example'],
+    });
+
+    expect(() =>
+      parseStructuredSettingsOverrides({
+        schemaVersion: 1,
+        endpoints: { npmRegistryOrigin: 'http://registry.npmjs.org' },
+      }),
+    ).toThrow(/https:\/\//);
+
+    expect(() =>
+      parseStructuredSettingsOverrides({
+        schemaVersion: 1,
+        endpoints: { npmWebHosts: [] },
+      }),
+    ).toThrow(/host list must not be empty/);
+
+    expect(() =>
+      parseStructuredSettingsOverrides({
+        schemaVersion: 1,
+        endpoints: { advisoryAllowedHosts: 'github.com' },
+      }),
+    ).toThrow(/must be an array/);
+
+    expect(() =>
+      parseStructuredSettingsOverrides({
+        schemaVersion: 1,
+        endpoints: { unknownKey: 'https://x.example' },
+      }),
+    ).toThrow(/unknown key "unknownKey"/);
   });
 });

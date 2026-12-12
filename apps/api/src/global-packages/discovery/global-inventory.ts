@@ -10,6 +10,7 @@ import type {
   IGlobalPackage,
 } from '@/global-packages/interfaces/global-packages.types';
 import type { IRunnerFs } from '@/core/toolchain/toolchain.types';
+import type { IExternalEndpoints } from '@/config/external-endpoints';
 import { win32 } from 'node:path';
 import { createHash } from 'node:crypto';
 import { AppException } from '@/common/exceptions/app.exception';
@@ -103,6 +104,7 @@ export interface IGlobalInventoryDeps {
   environment: Readonly<NodeJS.ProcessEnv>;
   signal: AbortSignal;
   spawn: GlobalProbeSpawn;
+  endpoints?: IExternalEndpoints;
 }
 
 export function parseGlobalInventory(

@@ -1,4 +1,8 @@
 import { execa } from 'execa';
+import {
+  buildExternalEndpoints,
+  createDefaultEndpointsSettings,
+} from '@/config/external-endpoints';
 import { analyzeProject } from '@/projects/analysis/project-analysis';
 import { projectDeclarationKey } from '@/projects/locks/project-lock-common';
 import { readNpmLock } from '@/projects/locks/project-lock-npm';
@@ -825,5 +829,43 @@ pkg@^2.0.0:
     expect(f.buildInventory).not.toHaveBeenCalled();
     expect(f.onSnapshot).not.toHaveBeenCalled();
     expect(f.getPackageMetadata).not.toHaveBeenCalled();
+  });
+
+  it('validates advisory URLs against dynamic deps.endpoints.advisoryAllowedHosts', async () => {
+    const f = fixture();
+    f.deps.endpoints = buildExternalEndpoints({
+      ...createDefaultEndpointsSettings(),
+      advisoryAllowedHosts: ['sec.example.test'],
+    });
+    f.getBulkAdvisories.mockResolvedValue({
+      pkg: [
+        {
+          id: 99,
+          title: 'Custom Advisory Host',
+          severity: 'high',
+          url: 'https://sec.example.test/advisories/99',
+          vulnerable_versions: '<2.0.0',
+        },
+        {
+          id: 100,
+          title: 'Default Host Now Disallowed',
+          severity: 'moderate',
+          url: 'https://github.com/advisories/GHSA-xxxx',
+          vulnerable_versions: '<2.0.0',
+        },
+      ],
+    });
+
+    const result = await analyzeProject(input(), controller.signal, f.deps);
+    expect(result.audit.items).toEqual([
+      expect.objectContaining({
+        title: 'Custom Advisory Host',
+        url: 'https://sec.example.test/advisories/99',
+      }),
+      expect.objectContaining({
+        title: 'Default Host Now Disallowed',
+        url: null,
+      }),
+    ]);
   });
 });

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation"
 import { useEffect, useMemo, useRef, useState, useTransition } from "react"
 import type { ReactNode } from "react"
 import { useFormatter, useTranslations } from "next-intl"
+import { toast } from "sonner"
 
 import { DiskSize } from "@/components/features/disk-usage/disk-usage-items"
 import { ProjectNodeRuntimeCard } from "@/components/features/node-runtime/project-node-runtime-card"
@@ -31,6 +32,7 @@ type DependencyStatusFilter = (typeof DEPENDENCY_STATUS_FILTERS)[number]
 import { projectAnalysisStatusKey, projectAuditIsClean, projectDetailHref } from "@/lib/projects/project-detail-list"
 import { resolveProjectDriftState } from "@/lib/projects/project-drift"
 import { analysisProgressPercent, computeProjectDetailMetrics } from "@/lib/projects/project-metrics"
+import { decideAutoProjectAnalysisAction } from "@/lib/projects/project-runner-handoff"
 import { projectAnalysisDisabledReason } from "@/lib/ui/disabled-reasons"
 import { appendReturnContext, makeViewStateKey } from "@/lib/ui/navigation-targets"
 import { revealRegion } from "@/lib/ui/reveal-region"
@@ -77,6 +79,9 @@ export function ProjectDetailPanel({
   runner,
   runnerBusy,
   runnerContext = null,
+  mutationGeneration = 0,
+  autoRecheckJobId = null,
+  detailRefreshing = false,
   onSelectRunnerAction,
   onOpenDiskTab,
   active = true,
@@ -91,6 +96,9 @@ export function ProjectDetailPanel({
   runner: ReactNode
   runnerBusy: boolean
   runnerContext?: RunnerContext | null
+  mutationGeneration?: number
+  autoRecheckJobId?: string | null
+  detailRefreshing?: boolean
   onSelectRunnerAction?: (selection: Omit<RunnerSelection, "consoleShell">, focusTarget?: "run" | "package") => void
   onOpenDiskTab?: () => void
   active?: boolean
@@ -150,15 +158,16 @@ export function ProjectDetailPanel({
 
   const returnContext = { returnTo: hydrated ? currentUrl : undefined, originId: hydrated ? entryId : null }
   const busy = state.phase === "starting" || state.phase === "tracking"
+  const isRefreshing = refreshing || detailRefreshing
   const blocked = local?.warnings.includes("REGISTRY_CONFIG_UNSUPPORTED")
   const startReasonKey = projectAnalysisDisabledReason({
     busy,
-    refreshing,
+    refreshing: isRefreshing,
     registryBlocked: Boolean(blocked),
     runnerBusy,
   })
   const startDisabledReason = startReasonKey ? tDisabled(startReasonKey) : null
-  const refreshDisabledReason = busy ? tDisabled("analysisRunning") : refreshing ? tDisabled("refreshing") : null
+  const refreshDisabledReason = busy ? tDisabled("analysisRunning") : isRefreshing ? tDisabled("refreshing") : null
   const cancelDisabledReason = state.phase === "tracking" && state.cancelPending ? tDisabled("stopping") : null
   const previous = job !== null && (state.phase === "starting" || state.startUnknown
     || (state.phase === "tracking" && state.jobId !== job.jobId))
@@ -171,12 +180,33 @@ export function ProjectDetailPanel({
     hasScannedProject,
   })
 
+  const consumedAutoRecheckRef = useRef<string | null>(null)
+  const requestPath = local?.requestPath ?? null
+  const { start: startAnalysis } = controller
+  useEffect(() => {
+    const decision = decideAutoProjectAnalysisAction({
+      autoRecheckJobId,
+      lastConsumedJobId: consumedAutoRecheckRef.current,
+      hasLocal: requestPath !== null,
+      blocked: Boolean(blocked),
+      busy,
+      refreshing: isRefreshing,
+      runnerBusy,
+    })
+    if (decision === "noop" || decision === "wait") return
+    consumedAutoRecheckRef.current = autoRecheckJobId
+    if (decision === "start" && requestPath) {
+      toast.info(t("analysis.autoRecheckToast"))
+      void startAnalysis(requestPath)
+    }
+  }, [autoRecheckJobId, blocked, busy, isRefreshing, requestPath, runnerBusy, startAnalysis, t])
+
   function scrollToSection(node: HTMLElement | null) {
     revealRegion(node, { reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches })
   }
 
   function startOnlineAnalysis(reveal = false) {
-    if (!local || busy || refreshing || blocked || runnerBusy) return
+    if (!local || busy || isRefreshing || blocked || runnerBusy) return
     if (reveal) scrollToSection(analysisSectionRef.current)
     void controller.start(local.requestPath)
   }
@@ -247,7 +277,7 @@ export function ProjectDetailPanel({
                   <Button
                     type="button"
                     variant="secondary"
-                    disabled={busy || refreshing || blocked || runnerBusy}
+                    disabled={busy || isRefreshing || blocked || runnerBusy}
                     aria-describedby={blocked ? "project-registry-notice project-registry-blocked" : "project-registry-notice"}
                     className="h-auto min-h-10 whitespace-normal"
                     onClick={() => { void controller.start(local.requestPath) }}
@@ -259,11 +289,11 @@ export function ProjectDetailPanel({
                   <Button
                     type="button"
                     variant="outline"
-                    disabled={busy || refreshing}
+                    disabled={busy || isRefreshing}
                     className="h-auto min-h-10 whitespace-normal"
                     onClick={() => beginRefresh(() => router.refresh())}
                   >
-                    {t(refreshing ? "analysis.refreshing" : "analysis.refresh")}
+                    {t(isRefreshing ? "analysis.refreshing" : "analysis.refresh")}
                   </Button>
                 </DisabledTooltip>
                 {state.phase === "tracking" ? (
@@ -411,6 +441,10 @@ export function ProjectDetailPanel({
               dependencies={local.dependencies}
               job={job}
               resourceKey={local.requestPath}
+              inputHash={local.inputHash}
+              scanId={local.scanId}
+              mutationGeneration={mutationGeneration}
+              analysisStale={previous || Boolean(job?.stale) || differentInputs}
               runnerContext={runnerContext}
               contextError={contextError}
               runnerBusy={runnerBusy}
@@ -448,7 +482,7 @@ export function ProjectDetailPanel({
                       type="button"
                       size="sm"
                       variant="secondary"
-                      disabled={busy || refreshing || blocked || runnerBusy}
+                      disabled={busy || isRefreshing || blocked || runnerBusy}
                       className="h-auto min-h-9 whitespace-normal"
                       onClick={() => startOnlineAnalysis(false)}
                     >

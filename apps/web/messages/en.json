@@ -568,6 +568,7 @@
       "vulnerable": "Vulnerability finding",
       "installPackage": "Install package",
       "selectOutdated": "Select outdated",
+      "latestOnlyBatchHint": "{count, plural, one {{formattedCount} outdated package is pinned or a major upgrade — excluded from batch update; use \"Latest\" on the package to upgrade.} other {{formattedCount} outdated packages are pinned or major upgrades — excluded from batch update; use \"Latest\" on each package to upgrade.}}",
       "selectedCount": "{count} selected",
       "updateSelected": "Update {count} selected",
       "clearSelection": "Clear selection",
@@ -589,7 +590,8 @@
     "analysis": {
       "headerStart": "Check updates & advisories",
       "headerRecheck": "Re-check online",
-      "start": "Check packages", "publicRegistryNotice": "Checking sends dependency names and versions to the public npm registry at registry.npmjs.org.", "cancel": "Cancel check", "cancelling": "Requesting cancellation…", "cancelUnknown": "Cancellation is unconfirmed. Check the status before continuing.", "startUnknown": "It is unknown whether the check started. You can explicitly send the request again.", "refresh": "Refresh local data", "refreshing": "Refreshing…", "retryPoll": "Check status again", "follow": "View the project being checked", "otherProject": "Another project is being checked.", "partial": "Results are incomplete. Available findings are retained.", "stale": "Inputs changed or the result is no longer verified. Refresh local data and check again.", "untracked": "Tracking paused after an error. Select Check status again to resume.", "previous": "Showing the previous check while waiting for new results.", "clean": "No vulnerabilities were found across the fully checked lockfile scope.", "checkedAt": "Inputs last verified at", "startedAt": "Started at", "finishedAt": "Finished at", "continues": "Leaving this page only stops tracking. The backend may continue until you cancel or the configured deadline expires.", "historical": "The verification time does not guarantee that files remain unchanged afterwards.", "progress": "Checked {formattedChecked} / {formattedTotal}", "unknownTotal": "unknown total", "progressLabel": "Package check progress"
+      "start": "Check packages", "publicRegistryNotice": "Checking sends dependency names and versions to the public npm registry at registry.npmjs.org.", "cancel": "Cancel check", "cancelling": "Requesting cancellation…", "cancelUnknown": "Cancellation is unconfirmed. Check the status before continuing.", "startUnknown": "It is unknown whether the check started. You can explicitly send the request again.", "refresh": "Refresh local data", "refreshing": "Refreshing…", "retryPoll": "Check status again", "follow": "View the project being checked", "otherProject": "Another project is being checked.", "partial": "Results are incomplete. Available findings are retained.", "stale": "Inputs changed or the result is no longer verified. Refresh local data and check again.", "untracked": "Tracking paused after an error. Select Check status again to resume.", "previous": "Showing the previous check while waiting for new results.", "clean": "No vulnerabilities were found across the fully checked lockfile scope.", "checkedAt": "Inputs last verified at", "startedAt": "Started at", "finishedAt": "Finished at", "continues": "Leaving this page only stops tracking. The backend may continue until you cancel or the configured deadline expires.", "historical": "The verification time does not guarantee that files remain unchanged afterwards.", "progress": "Checked {formattedChecked} / {formattedTotal}", "unknownTotal": "unknown total", "progressLabel": "Package check progress",
+      "autoRecheckToast": "Update finished — automatically re-checking packages…"
     },
     "status": { "idle": "No online check started.", "starting": "Starting check…", "running": "Checking…", "completed": "Check finished.", "cancelled": "Check cancelled.", "timed_out": "Check timed out.", "failed": "Check failed.", "lost": "This check can no longer be found. Previous results are retained and unverified." },
     "phases": { "reading": "Reading inputs", "outdated": "Checking versions", "audit": "Checking vulnerabilities", "validating": "Verifying inputs", "done": "Finished" },
@@ -1805,7 +1807,9 @@
     "invalidPackageName": "Package name is not a valid npm package identifier.",
     "packageAlreadyInstalled": "This package is already installed for the selected manager; use Change version below.",
     "outdatedUnavailable": "Refresh inventory and select an available package manager before checking updates.",
-    "outdatedChecking": "Querying latest versions from the public registry…"
+    "outdatedChecking": "Querying latest versions from the public registry…",
+    "selectOutdatedStale": "Check results are stale after changes — run Check packages again before auto-selecting.",
+    "selectOutdatedLatestOnly": "Remaining outdated packages are pinned or major upgrades — use \"Latest\" on each package to upgrade."
   },
   "settings": {
     "title": "Settings",
@@ -1824,6 +1828,7 @@
       "behavior": "Behavior & Defaults",
       "runtime": "Scan & Runner",
       "server": "Server & Paths",
+      "endpoints": "External Endpoints",
       "plugins": "Plugins",
       "backup": "Backup & Reset"
     },
@@ -1896,7 +1901,12 @@
       "BACKUP_INVALID_JSON": "Input is not a valid JSON object.",
       "BACKUP_FORBIDDEN_KEY": "JSON contains forbidden prototype keys (__proto__, constructor, prototype).",
       "BACKUP_DATA_DIR_FORBIDDEN": "PKGSTEWARD_DATA_DIR cannot be imported into settings.json.",
-      "BACKUP_SCHEMA_UNSUPPORTED": "Unsupported settings JSON format identifier."
+      "BACKUP_SCHEMA_UNSUPPORTED": "Unsupported settings JSON format identifier.",
+      "ENDPOINT_ORIGIN_REQUIRED": "Enter an https:// origin URL first.",
+      "ENDPOINT_ORIGIN_HTTPS": "Endpoint must be a clean https:// origin without credentials, paths, queries, or hashes.",
+      "ENDPOINT_HOSTS_REQUIRED": "Enter at least one valid hostname.",
+      "ENDPOINT_HOSTS_INVALID": "Each host must be a plain hostname (letters, digits, dots, dashes) without schemes or paths.",
+      "ENDPOINT_HOSTS_MAX": "You can configure at most 20 hosts per list."
     },
     "confirmDialog": {
       "updateTitle": "Review & confirm settings update",
@@ -1922,6 +1932,7 @@
       "riskReason": {
         "BROAD_SCAN_ROOTS": "Scanning all fixed drives (\"*\") grants path access across every non-protected directory on all fixed drives.",
         "PLUGINS_LOCAL_ENABLED": "Allowing local plugin discovery reads plugin manifests from disk (no unverified backend code is executed).",
+        "EXTERNAL_ENDPOINTS_CHANGED": "Changing external registry, GitHub, or advisory URLs redirects package metadata lookups, plugin downloads, and outgoing security advisory links.",
         "SCAN_SCOPE_CHANGED": "Changing scan root paths or depth clears existing scan and disk-usage caches.",
         "SERVER_RESTART_REQUIRED": "Server listener, CORS, or API settings require restarting the backend process to take effect.",
         "SETTINGS_RESET": "Resets selected settings sections to defaults or startup environment values.",
@@ -2318,9 +2329,32 @@
         "runtime": "Scan & Runner",
         "server": "Server",
         "plugins": "Plugins",
+        "endpoints": "External Endpoints",
         "all": "Entire settings.json"
       },
       "previewResetCta": "Preview reset"
+    },
+    "endpoints": {
+      "bannerTitle": "Hot-reload external URLs & allowlists",
+      "bannerDescription": "Changes take effect immediately without restarting the backend, redirecting live package metadata lookups, remote plugin installs, and allowed advisory hosts. Environment variables (.env) override JSON defaults; saving here overrides .env.",
+      "registriesTitle": "Package Registries & Web Hosts",
+      "registriesDescription": "Configure registry API origins and web hostnames recognized for npm package links.",
+      "npmRegistryOriginLabel": "npm Registry Origin",
+      "npmRegistryOriginHint": "Env override: NPM_REGISTRY_URL. Clean https:// origin used for package metadata, global installs, and audit queries.",
+      "yarnRegistryOriginLabel": "Yarn Registry Origin",
+      "yarnRegistryOriginHint": "Env override: YARN_REGISTRY_URL. Clean https:// origin recognized alongside npm for public Yarn lockfiles/configs.",
+      "npmWebHostsLabel": "npm Web Hosts (comma or newline separated)",
+      "npmWebHostsHint": "Env override: NPM_WEB_HOSTS (1–20 hostnames). Accepted package web hostnames for npm URL plugin shorthand.",
+      "sourcesTitle": "GitHub & Advisory Sources",
+      "sourcesDescription": "Configure GitHub download origins and trusted HTTPS hostnames for vulnerability advisory links.",
+      "githubOriginLabel": "GitHub Web Origin",
+      "githubOriginHint": "Env override: GITHUB_WEB_URL. Clean https:// origin recognized when matching GitHub plugin repository URLs.",
+      "githubCodeloadOriginLabel": "GitHub Archive Origin",
+      "githubCodeloadOriginHint": "Env override: GITHUB_CODELOAD_URL. Clean https:// origin used to download ZIP archives for GitHub plugin URLs.",
+      "advisoryAllowedHostsLabel": "Allowed Advisory Hosts (comma or newline separated)",
+      "advisoryAllowedHostsHint": "Env override: ADVISORY_ALLOWED_HOSTS (1–20 hostnames). Only advisories hosted on these HTTPS domains remain clickable.",
+      "resetEndpointsCta": "Reset endpoints to default / .env",
+      "previewSaveCta": "Preview & save endpoints"
     }
   },
   "pagination": {

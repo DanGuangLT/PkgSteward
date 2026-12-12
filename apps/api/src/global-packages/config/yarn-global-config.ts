@@ -3,8 +3,10 @@ import { win32 } from 'node:path';
 import { AppException } from '@/common/exceptions/app.exception';
 import { toWin32PathKey } from '@/common/utils/path.util';
 import {
+  EXTERNAL_ENDPOINTS,
   isPublicYarnAuthKey,
   isPublicYarnRegistryUrl,
+  type IExternalEndpoints,
 } from '@/config/external-endpoints';
 import {
   GLOBAL_CONFIG_FILE_LIMIT,
@@ -38,6 +40,7 @@ export interface IYarnGlobalConfigDeps {
   cwd: string;
   dataDir: string;
   environment: Readonly<NodeJS.ProcessEnv>;
+  endpoints?: IExternalEndpoints;
   checkDirectory(path: string): Promise<void>;
 }
 
@@ -103,11 +106,20 @@ const emptySettings = (): IYarnSettings => ({
   },
 });
 
+type PublicYarnEndpoints = Pick<
+  IExternalEndpoints,
+  | 'npmRegistryOrigin'
+  | 'npmRegistryAuthPrefix'
+  | 'yarnRegistryOrigin'
+  | 'yarnRegistryAuthPrefix'
+>;
+
 function applySetting(
   source: IYarnSettings,
   rawName: string,
   value: unknown,
   origin: 'yarnrc' | 'npmrc' | 'env' = 'yarnrc',
+  endpoints: PublicYarnEndpoints = EXTERNAL_ENDPOINTS,
 ): void {
   const lower = rawName.toLowerCase();
   const name = canonical(rawName);
@@ -116,7 +128,7 @@ function applySetting(
       rawName,
     )
   ) {
-    if (!lower.startsWith('//') || isPublicYarnAuthKey(lower))
+    if (!lower.startsWith('//') || isPublicYarnAuthKey(lower, endpoints))
       source.policy.publicAuthPresent = true;
     return;
   }
@@ -149,7 +161,8 @@ function applySetting(
 
   if (name === 'registry') {
     const isPublic =
-      typeof value === 'string' && isPublicYarnRegistryUrl(value.trim());
+      typeof value === 'string' &&
+      isPublicYarnRegistryUrl(value.trim(), endpoints);
     source.policy.defaultRegistry =
       isPublic && source.policy.defaultRegistry !== 'custom'
         ? 'public'
@@ -193,7 +206,10 @@ function iniValue(raw: string): unknown {
   return result.trim();
 }
 
-function parseNpmrc(text: string): IYarnSettings {
+function parseNpmrc(
+  text: string,
+  endpoints: PublicYarnEndpoints = EXTERNAL_ENDPOINTS,
+): IYarnSettings {
   const result = emptySettings();
   const seen = new Map<string, string>();
   for (const line of text.split(/\r?\n/)) {
@@ -221,7 +237,7 @@ function parseNpmrc(text: string): IYarnSettings {
     if (seen.has(normalized) && seen.get(normalized) !== fingerprint)
       return refuse();
     seen.set(normalized, fingerprint);
-    applySetting(result, raw, value, 'npmrc');
+    applySetting(result, raw, value, 'npmrc', endpoints);
   }
   return result;
 }
@@ -281,7 +297,10 @@ function tokenizeYarnrcLine(line: string): string[] {
   return tokens;
 }
 
-function parseYarnrc(text: string): IYarnSettings {
+function parseYarnrc(
+  text: string,
+  endpoints: PublicYarnEndpoints = EXTERNAL_ENDPOINTS,
+): IYarnSettings {
   const result = emptySettings();
   const seen = new Map<string, string>();
   for (const rawLine of text.split(/\r?\n/)) {
@@ -301,7 +320,7 @@ function parseYarnrc(text: string): IYarnSettings {
     if (seen.has(normalized) && seen.get(normalized) !== fingerprint)
       return refuse();
     seen.set(normalized, fingerprint);
-    applySetting(result, rawKey, value, 'yarnrc');
+    applySetting(result, rawKey, value, 'yarnrc', endpoints);
   }
   return result;
 }
@@ -359,6 +378,7 @@ export async function readYarnGlobalConfig(
   deps: IYarnGlobalConfigDeps,
 ): Promise<IYarnGlobalConfig> {
   const { fs, signal, environment } = deps;
+  const endpoints = deps.endpoints ?? EXTERNAL_ENDPOINTS;
   signal.throwIfAborted();
   try {
     let bytes = 0;
@@ -394,7 +414,7 @@ export async function readYarnGlobalConfig(
       if (lower === 'prefix' && value) {
         const normalized = absolute(value);
         selected.PREFIX = normalized;
-        applySetting(envSettings, 'prefix', normalized, 'env');
+        applySetting(envSettings, 'prefix', normalized, 'env', endpoints);
         continue;
       }
       if (lower.startsWith('yarn_') && value) {
@@ -408,7 +428,7 @@ export async function readYarnGlobalConfig(
             lower === 'yarn_cache_folder' ? 'YARN_CACHE_FOLDER' : rawName
           ] = normalized;
         }
-        applySetting(envSettings, option, value, 'env');
+        applySetting(envSettings, option, value, 'env', endpoints);
         continue;
       }
       if (lower.startsWith('npm_config_') && value) {
@@ -436,7 +456,7 @@ export async function readYarnGlobalConfig(
           ].includes(norm)
         )
           continue;
-        applySetting(envSettings, option, value, 'npmrc');
+        applySetting(envSettings, option, value, 'npmrc', endpoints);
       }
     }
 
@@ -481,20 +501,24 @@ export async function readYarnGlobalConfig(
 
     const effective = emptySettings();
     const npmrcText = await readConfigFile(userNpmrc);
-    if (npmrcText !== null) combineSettings(effective, parseNpmrc(npmrcText));
+    if (npmrcText !== null)
+      combineSettings(effective, parseNpmrc(npmrcText, endpoints));
     const prelimGlobalNpmrcText = prelimGlobalNpmrc
       ? await readConfigFile(prelimGlobalNpmrc)
       : null;
     if (prelimGlobalNpmrcText !== null)
-      combineSettings(effective, parseNpmrc(prelimGlobalNpmrcText));
+      combineSettings(effective, parseNpmrc(prelimGlobalNpmrcText, endpoints));
     const yarnrcText = await readConfigFile(userYarnrc);
     if (yarnrcText !== null)
-      combineSettings(effective, parseYarnrc(yarnrcText));
+      combineSettings(effective, parseYarnrc(yarnrcText, endpoints));
     const prelimGlobalYarnrcText = prelimGlobalYarnrc
       ? await readConfigFile(prelimGlobalYarnrc)
       : null;
     if (prelimGlobalYarnrcText !== null)
-      combineSettings(effective, parseYarnrc(prelimGlobalYarnrcText));
+      combineSettings(
+        effective,
+        parseYarnrc(prelimGlobalYarnrcText, endpoints),
+      );
     combineSettings(effective, envSettings);
 
     if (
@@ -515,12 +539,12 @@ export async function readYarnGlobalConfig(
     if (!prelimGlobalNpmrc || key(globalNpmrc) !== key(prelimGlobalNpmrc)) {
       const extraNpmrc = await readConfigFile(globalNpmrc);
       if (extraNpmrc !== null)
-        combineSettings(effective, parseNpmrc(extraNpmrc));
+        combineSettings(effective, parseNpmrc(extraNpmrc, endpoints));
     }
     if (!prelimGlobalYarnrc || key(globalYarnrc) !== key(prelimGlobalYarnrc)) {
       const extraYarnrc = await readConfigFile(globalYarnrc);
       if (extraYarnrc !== null)
-        combineSettings(effective, parseYarnrc(extraYarnrc));
+        combineSettings(effective, parseYarnrc(extraYarnrc, endpoints));
     }
 
     const globalDir =
