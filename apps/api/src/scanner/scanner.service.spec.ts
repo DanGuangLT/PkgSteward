@@ -2424,6 +2424,10 @@ describe('ScannerService.flushCache, refreshProjectWithStatus & verifyLatestScan
     expect(f2.service.getLatest()).toEqual(beforeLatest);
     expect(f2.disk.clearCache).not.toHaveBeenCalled();
   });
+});
+
+describe('ScannerService reader leases and domain events', () => {
+  afterEach(() => jest.restoreAllMocks());
 
   it('acquires and releases reader leases across scan lifecycle and handles domain events while write lock is held', async () => {
     const f = fixture();
@@ -2464,7 +2468,7 @@ describe('ScannerService.flushCache, refreshProjectWithStatus & verifyLatestScan
     await f.service.onModuleDestroy();
     const afterDestroy = await f.events.emitBestEffortAsync(
       'npm-runner.refresh-project',
-      { path: `${root}\\demo` },
+      { path: projectDir },
     );
     expect(afterDestroy.handlerCount).toBe(0);
   });

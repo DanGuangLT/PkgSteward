@@ -1,5 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import type { BigIntStats, Dirent } from 'node:fs';
+import { pathApi, toPathPlatform } from '@/common/utils/path.util';
 import { DomainEventsService } from '@/core/events/domain-events.service';
 import type { IDiskFs } from '@/core/fs/disk-fs';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
@@ -44,8 +45,11 @@ const flushPromises = async () => {
   }
 };
 
-const PROJECT_PATH = 'D:\\TEST-gate\\app';
-const MODULES_PATH = `${PROJECT_PATH}\\node_modules`;
+const PLATFORM = toPathPlatform();
+const PATH_OPS = pathApi(PLATFORM);
+const ROOT_PATH = PATH_OPS.resolve('/test-gate');
+const PROJECT_PATH = PATH_OPS.join(ROOT_PATH, 'app');
+const MODULES_PATH = PATH_OPS.join(PROJECT_PATH, 'node_modules');
 
 describe('MutationGate + DomainEvents integration (Gate vs Event ordering)', () => {
   const createHarness = () => {
@@ -131,12 +135,12 @@ describe('MutationGate + DomainEvents integration (Gate vs Event ordering)', () 
       clear: jest.fn(() => Promise.resolve()),
     } as unknown as ScannerCache;
     const detector: IDriveDetector = {
-      listFixedDrives: jest.fn(() => Promise.resolve(['D:\\'])),
+      listFixedDrives: jest.fn(() => Promise.resolve([ROOT_PATH])),
     };
     const scanWalker = jest.fn(() => scanDeferred.promise);
     const scanner = new ScannerService(
       new ConfigService({
-        SCAN_ROOT_PATHS: 'D:\\TEST-gate',
+        SCAN_ROOT_PATHS: ROOT_PATH,
         MAX_SCAN_DEPTH: 0,
       }),
       pathGuard,
@@ -203,7 +207,7 @@ describe('MutationGate + DomainEvents integration (Gate vs Event ordering)', () 
 
     const projectRuntime: IProjectsRuntime = {
       input: {
-        platform: 'win32',
+        platform: PLATFORM,
         fs: {
           lstat: jest.fn(),
           realpath: jest.fn((p: string) => Promise.resolve(p)),
@@ -263,7 +267,7 @@ describe('MutationGate + DomainEvents integration (Gate vs Event ordering)', () 
     expect(h.gate.hasActiveReaders()).toBe(true);
 
     h.scanDeferred.resolve({
-      roots: ['D:\\TEST-gate'],
+      roots: [ROOT_PATH],
       progress: { visitedDirs: 1, foundProjects: 1, skippedCount: 0 },
       projects: [
         {
@@ -302,7 +306,7 @@ describe('MutationGate + DomainEvents integration (Gate vs Event ordering)', () 
     // Seed scanner latest snapshot + completed disk cache + completed analysis job.
     h.scanner.startScan();
     h.scanDeferred.resolve({
-      roots: ['D:\\TEST-gate'],
+      roots: [ROOT_PATH],
       progress: { visitedDirs: 1, foundProjects: 1, skippedCount: 0 },
       projects: [
         {
