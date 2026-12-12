@@ -33,7 +33,13 @@ import {
   readRawSettingsOverrides,
   STARTUP_CORRUPT_SETTINGS_BACKUP_KEY,
 } from '@/config/config-loader';
-import { EXTERNAL_ENDPOINTS } from '@/config/external-endpoints';
+import {
+  createDefaultEndpointsSettings,
+  EXTERNAL_ENDPOINTS,
+  EXTERNAL_ENDPOINTS_ENV_KEYS,
+  resolveExternalEndpoints,
+  type IEndpointsSettings,
+} from '@/config/external-endpoints';
 import { AppMode, validateEnv } from '@/config/environment/env.validation';
 import { parseScanRootPaths } from '@/config/environment/scan-roots';
 import { AppPathsService } from '@/core/app-paths/app-paths.service';
@@ -713,6 +719,9 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
     if (scope === 'server' || scope === 'all') {
       delete nextOverrides.server;
     }
+    if (scope === 'endpoints' || scope === 'all') {
+      delete nextOverrides.endpoints;
+    }
     if (scope === 'all') {
       nextOverrides.desktop = {};
     }
@@ -941,9 +950,11 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
   private readEnvBaseline(): {
     runtime: IRuntimeSettings;
     server: IServerSettings;
+    endpoints: IEndpointsSettings;
   } {
     const defaults = createDefaultSettingsDocument();
     const sourceEnv = this.envSource();
+    const endpointDefaults = createDefaultEndpointsSettings();
     try {
       const envOnly: Record<string, string | undefined> = {};
       for (const envKey of Object.values(RUNTIME_ENV_KEYS)) {
@@ -956,13 +967,20 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
           envOnly[envKey] = sourceEnv[envKey];
         }
       }
+      for (const envKey of Object.values(EXTERNAL_ENDPOINTS_ENV_KEYS)) {
+        if (hasNonBlankEnv(sourceEnv, envKey)) {
+          envOnly[envKey] = sourceEnv[envKey];
+        }
+      }
       if (Object.keys(envOnly).length === 0) {
         return {
           runtime: { ...defaults.runtime },
           server: { ...defaults.server },
+          endpoints: endpointDefaults,
         };
       }
       const validated = validateEnv(envOnly, this.platform);
+      const resolvedEndpoints = resolveExternalEndpoints(envOnly);
       return {
         runtime: {
           scanRootPaths: validated.SCAN_ROOT_PATHS ?? '*',
@@ -988,11 +1006,20 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
             validated.LIST_ORIGIN_CORS ?? EXTERNAL_ENDPOINTS.defaultCorsOrigin,
           exportSwaggerApiJson: validated.EXPORT_SWAGGER_API_JSON ?? true,
         },
+        endpoints: {
+          npmRegistryOrigin: resolvedEndpoints.npmRegistryOrigin,
+          yarnRegistryOrigin: resolvedEndpoints.yarnRegistryOrigin,
+          npmWebHosts: [...resolvedEndpoints.npmWebHosts],
+          githubOrigin: resolvedEndpoints.githubOrigin,
+          githubCodeloadOrigin: resolvedEndpoints.githubCodeloadOrigin,
+          advisoryAllowedHosts: [...resolvedEndpoints.advisoryAllowedHosts],
+        },
       };
     } catch {
       return {
         runtime: this.runtimeConfig.getRuntimeSnapshot(),
         server: { ...this.runtimeConfig.getStartupServerConfig() },
+        endpoints: endpointDefaults,
       };
     }
   }
@@ -1004,6 +1031,7 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
     const base = createDefaultSettingsDocument();
     base.runtime = envBase.runtime;
     base.server = envBase.server;
+    base.endpoints = envBase.endpoints;
     return applyOverridesToDocument(base, overrides);
   }
 
@@ -1042,7 +1070,29 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
         serverSources[field] = 'default';
       }
     }
-    return { runtime: runtimeSources, server: serverSources };
+
+    const endpointSources = {} as Record<
+      keyof IEndpointsSettings,
+      SettingValueSource
+    >;
+    for (const field of Object.keys(
+      EXTERNAL_ENDPOINTS_ENV_KEYS,
+    ) as (keyof IEndpointsSettings)[]) {
+      if (overrides.endpoints && field in overrides.endpoints) {
+        endpointSources[field] = 'settings';
+      } else if (
+        hasNonBlankEnv(sourceEnv, EXTERNAL_ENDPOINTS_ENV_KEYS[field])
+      ) {
+        endpointSources[field] = 'env';
+      } else {
+        endpointSources[field] = 'default';
+      }
+    }
+    return {
+      runtime: runtimeSources,
+      server: serverSources,
+      endpoints: endpointSources,
+    };
   }
 
   private computeRestartRequiredFields(
@@ -1069,6 +1119,9 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
         : {}),
       ...(current.server || patch.server
         ? { server: { ...current.server, ...patch.server } }
+        : {}),
+      ...(current.endpoints || patch.endpoints
+        ? { endpoints: { ...current.endpoints, ...patch.endpoints } }
         : {}),
       ...(current.appearance || patch.appearance
         ? { appearance: { ...current.appearance, ...patch.appearance } }
@@ -1298,6 +1351,12 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
       'restart-required',
     );
     compareFlat(
+      'endpoints',
+      beforeDoc.endpoints as unknown as Record<string, unknown>,
+      afterDoc.endpoints as unknown as Record<string, unknown>,
+      'hot-reload',
+    );
+    compareFlat(
       'appearance',
       beforeDoc.appearance as unknown as Record<string, unknown>,
       afterDoc.appearance as unknown as Record<string, unknown>,
@@ -1383,13 +1442,23 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
       });
     }
 
+    if (changes.some((c) => c.path.startsWith('endpoints.'))) {
+      push({
+        code: 'EXTERNAL_ENDPOINTS_CHANGED',
+        level: 'high',
+        message:
+          'Changing external registry, GitHub, or advisory URLs redirects package metadata lookups, plugin downloads, and outgoing web links.',
+      });
+    }
+
     if (action === 'reset' && changes.length > 0) {
       push({
         code: 'SETTINGS_RESET',
         level:
           resetScope === 'all' ||
           resetScope === 'runtime' ||
-          resetScope === 'server'
+          resetScope === 'server' ||
+          resetScope === 'endpoints'
             ? 'medium'
             : 'low',
         message: `Resets ${resetScope ?? 'selected'} settings section(s) cleanly.`,
@@ -1441,6 +1510,7 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
   ): Promise<void> {
     const liveRuntime = this.runtimeConfig.getRuntimeSnapshot();
     this.runtimeConfig.applyRuntimeUpdate(nextDoc.runtime);
+    this.runtimeConfig.applyEndpointsUpdate(nextDoc.endpoints);
 
     if (
       prevDoc.runtime.scanRootPaths !== nextDoc.runtime.scanRootPaths ||

@@ -2,6 +2,7 @@ import { Module, RequestMethod } from '@nestjs/common';
 import type { MiddlewareConsumer, NestModule } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { noStoreMiddleware } from '@/common/middleware/no-store.middleware';
+import { EXTERNAL_ENDPOINTS } from '@/config/external-endpoints';
 import { AppPathsModule } from '@/core/app-paths/app-paths.module';
 import { AuditLogModule } from '@/core/audit-log/audit-log.module';
 import { AuditLogService } from '@/core/audit-log/audit-log.service';
@@ -42,7 +43,16 @@ import { PackageManagersController } from '@/package-managers/package-managers.c
     { provide: PM_FS, useFactory: createPmFs },
     // ProjectsModule exports its service only. Reuse the static registry class
     // locally, without changing that module's public provider boundary.
-    { provide: ProjectRegistry, useFactory: () => new ProjectRegistry() },
+    {
+      provide: ProjectRegistry,
+      inject: [{ token: RuntimeConfigService, optional: true }],
+      useFactory: (runtimeConfig?: RuntimeConfigService) =>
+        new ProjectRegistry(
+          fetch,
+          undefined,
+          () => runtimeConfig?.getExternalEndpoints() ?? EXTERNAL_ENDPOINTS,
+        ),
+    },
     {
       provide: PM_RUNTIME,
       inject: [

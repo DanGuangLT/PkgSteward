@@ -3,8 +3,10 @@ import { createHash } from 'node:crypto';
 import { AppException } from '@/common/exceptions/app.exception';
 import { toWin32PathKey } from '@/common/utils/path.util';
 import {
+  EXTERNAL_ENDPOINTS,
   isPublicNpmAuthKey,
   isPublicNpmRegistryUrl,
+  type IExternalEndpoints,
 } from '@/config/external-endpoints';
 import type {
   IPnpmGlobalConfigDeps,
@@ -220,11 +222,17 @@ const settings = (): ISettings => ({
   },
 });
 
+type PublicNpmEndpoints = Pick<
+  IExternalEndpoints,
+  'npmRegistryOrigin' | 'npmRegistryAuthPrefix'
+>;
+
 function setting(
   source: ISettings,
   raw: string,
   value: unknown,
   env = false,
+  endpoints: PublicNpmEndpoints = EXTERNAL_ENDPOINTS,
 ): void {
   const name = canonical(raw);
   const lower = raw.toLowerCase();
@@ -235,7 +243,7 @@ function setting(
       raw,
     )
   ) {
-    if (!lower.startsWith('//') || isPublicNpmAuthKey(lower))
+    if (!lower.startsWith('//') || isPublicNpmAuthKey(lower, endpoints))
       source.policy.publicAuthPresent = true;
     return;
   }
@@ -259,7 +267,7 @@ function setting(
   )
     return refuse();
   if (name === 'registry') {
-    const isPublic = isPublicNpmRegistryUrl(value);
+    const isPublic = isPublicNpmRegistryUrl(value, endpoints);
     source.policy.defaultRegistry =
       isPublic && source.policy.defaultRegistry !== 'custom'
         ? 'public'
@@ -305,7 +313,10 @@ function iniValue(raw: string): unknown {
   return result.trim();
 }
 
-function ini(text: string): ISettings {
+function ini(
+  text: string,
+  endpoints: PublicNpmEndpoints = EXTERNAL_ENDPOINTS,
+): ISettings {
   const result = settings();
   const seen = new Map<string, string>();
   // pnpm.cjs:5255-5266,5539-5578 consumes npm INI. Only the inert flat subset
@@ -335,7 +346,7 @@ function ini(text: string): ISettings {
     if (seen.has(normalized) && seen.get(normalized) !== fingerprint)
       return refuse();
     seen.set(normalized, fingerprint);
-    setting(result, raw, value);
+    setting(result, raw, value, false, endpoints);
   }
   return result;
 }
@@ -369,6 +380,7 @@ export async function readPnpm10GlobalConfig(
   deps: IPnpmGlobalConfigDeps,
 ): Promise<IPnpm10GlobalConfig> {
   const { fs, signal, environment: environment } = deps;
+  const endpoints = deps.endpoints ?? EXTERNAL_ENDPOINTS;
   signal.throwIfAborted();
   try {
     let bytes = 0;
@@ -433,7 +445,7 @@ export async function readPnpm10GlobalConfig(
         continue;
       // Unlike pnpm 11 this key is consumed, but the command adapter pins false.
       if (normalized === 'managepackagemanagerversions') continue;
-      setting(envSettings, option, value, true);
+      setting(envSettings, option, value, true, endpoints);
     }
     const profile = selected.userprofile ?? selected.home;
     if (!profile) return refuse();
@@ -584,7 +596,7 @@ export async function readPnpm10GlobalConfig(
       win32.join(deps.tool.packageDir, 'dist', 'pnpmrc'),
     ]) {
       const text = await source(file);
-      if (text !== null) combine(effective, ini(text));
+      if (text !== null) combine(effective, ini(text, endpoints));
     }
     combine(effective, envSettings);
     const globalDir =
@@ -625,7 +637,7 @@ export async function readPnpm10GlobalConfig(
       if (project.pnpm !== undefined) {
         if (!record(project.pnpm)) return refuse();
         for (const [name, value] of Object.entries(project.pnpm))
-          setting(effective, name, value);
+          setting(effective, name, value, false, endpoints);
       }
       if (project.resolutions !== undefined)
         effective.policy.changeUnsupported = true;

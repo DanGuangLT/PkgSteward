@@ -9,7 +9,10 @@ import type {
 import type { GlobalReasonCode } from '@/global-packages/interfaces/global-packages.types';
 import { createHash } from 'node:crypto';
 import { AppException } from '@/common/exceptions/app.exception';
-import { EXTERNAL_ENDPOINTS } from '@/config/external-endpoints';
+import {
+  EXTERNAL_ENDPOINTS,
+  type IExternalEndpoints,
+} from '@/config/external-endpoints';
 import { assessGlobalRegistryPolicy } from '@/global-packages/config/global-config';
 import { isGlobalExactVersion } from '@/global-packages/execution/global-command';
 import {
@@ -28,7 +31,6 @@ import {
 
 export { REGISTRY_FETCH_TIMEOUT_MS };
 
-const ORIGIN = EXTERNAL_ENDPOINTS.npmRegistryOrigin;
 const fail = (reason: GlobalReasonCode): AppException =>
   new AppException(
     reason === 'INVALID_PACKAGE_SPEC' ? 400 : 409,
@@ -114,8 +116,12 @@ export class GlobalRegistry {
   constructor(
     private readonly fetcher: typeof fetch = fetch,
     private readonly timeoutMs = REGISTRY_FETCH_TIMEOUT_MS,
+    private readonly getEndpoints: () => IExternalEndpoints = () =>
+      EXTERNAL_ENDPOINTS,
   ) {
-    this.metadata = new ProjectRegistry(fetcher, timeoutMs);
+    this.metadata = new ProjectRegistry(fetcher, timeoutMs, () =>
+      this.getEndpoints(),
+    );
   }
 
   private wakeNext(): void {
@@ -168,7 +174,8 @@ export class GlobalRegistry {
     input: IGlobalRegistryRequest,
     signal: AbortSignal,
   ): Promise<IGlobalVersions> {
-    checkPolicy(input, signal);
+    const endpoints = input.endpoints ?? this.getEndpoints();
+    checkPolicy({ ...input, endpoints }, signal);
     return await this.withSlot(signal, async () => {
       // Reuse the public M5 reader, including its origin, streaming bounds and cancellation.
       const metadata = await this.metadata.getPackageMetadata(
@@ -208,12 +215,13 @@ export class GlobalRegistry {
     requestedVersion: string,
     signal: AbortSignal,
   ): Promise<IGlobalTargetFacts> {
-    checkPolicy(input, signal);
+    const endpoints = input.endpoints ?? this.getEndpoints();
+    checkPolicy({ ...input, endpoints }, signal);
     if (!isGlobalTargetVersion(requestedVersion))
       throw fail('INVALID_PACKAGE_SPEC');
     let exact = requestedVersion;
     if (!isGlobalExactVersion(exact)) {
-      const options = await this.getVersions(input, signal);
+      const options = await this.getVersions({ ...input, endpoints }, signal);
       signal.throwIfAborted();
       if (!Object.hasOwn(options.tags, requestedVersion))
         throw fail('REGISTRY_NOT_FOUND');
@@ -234,7 +242,7 @@ export class GlobalRegistry {
           timeoutController.signal,
         ]);
         const response = await this.fetcher(
-          `${ORIGIN}/${encodeURIComponent(input.packageName)}/${encodeURIComponent(exact)}`,
+          `${endpoints.npmRegistryOrigin}/${encodeURIComponent(input.packageName)}/${encodeURIComponent(exact)}`,
           {
             method: 'GET',
             headers: { Accept: 'application/json' },

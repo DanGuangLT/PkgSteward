@@ -1,3 +1,4 @@
+import type { IExternalEndpoints } from '@/config/external-endpoints';
 import type {
   IRunnerFileIdentity,
   IRunnerFs,
@@ -67,6 +68,7 @@ export interface IGlobalRegistryInput {
   environment: Readonly<NodeJS.ProcessEnv>;
   provenanceKnown: boolean;
   pnpmPolicies?: readonly IPnpmGlobalPolicy[];
+  endpoints?: IExternalEndpoints;
 }
 export interface IGlobalRegistryDecision {
   changeAllowed: boolean;
@@ -267,6 +269,7 @@ export interface IGlobalServiceRuntime extends IGlobalRuntime {
     leave(token: symbol): void;
   };
   audit: IGlobalAuditSink;
+  getEndpoints?(): IExternalEndpoints;
   hasActiveReaders?(): boolean;
   // Must retry stop/verification of retained probe identities, never launch another probe.
   verifyProbeTermination?(): Promise<boolean>;

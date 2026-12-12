@@ -2,7 +2,15 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { PathPlatform } from '@/common/utils/path.util';
 import { toPathPlatform } from '@/common/utils/path.util';
-import { EXTERNAL_ENDPOINTS } from '@/config/external-endpoints';
+import {
+  buildExternalEndpoints,
+  EXTERNAL_ENDPOINTS,
+  resolveExternalEndpoints,
+} from '@/config/external-endpoints';
+import type {
+  IEndpointsSettings,
+  IExternalEndpoints,
+} from '@/config/external-endpoints';
 import { STARTUP_ENV_ONLY_KEY } from '@/config/config-loader';
 import { parseScanRootPaths } from '@/config/environment/scan-roots';
 import type { ScanRoots } from '@/config/environment/scan-roots';
@@ -26,6 +34,7 @@ const normalizeScanRootPaths = (raw: string | undefined): string => {
 @Injectable()
 export class RuntimeConfigService {
   private runtime: IRuntimeSettings;
+  private endpoints: IExternalEndpoints;
   private readonly startupServer: Readonly<IServerSettings>;
   private readonly startupEnvOnly:
     Readonly<Record<string, string | undefined>> | undefined;
@@ -72,6 +81,17 @@ export class RuntimeConfigService {
       listOriginCors: cors,
       exportSwaggerApiJson: swagger !== false,
     });
+
+    this.endpoints = resolveExternalEndpoints({
+      NPM_REGISTRY_URL: configService.get<string>('NPM_REGISTRY_URL'),
+      YARN_REGISTRY_URL: configService.get<string>('YARN_REGISTRY_URL'),
+      NPM_WEB_HOSTS: configService.get<string>('NPM_WEB_HOSTS'),
+      GITHUB_WEB_URL: configService.get<string>('GITHUB_WEB_URL'),
+      GITHUB_CODELOAD_URL: configService.get<string>('GITHUB_CODELOAD_URL'),
+      ADVISORY_ALLOWED_HOSTS: configService.get<string>(
+        'ADVISORY_ALLOWED_HOSTS',
+      ),
+    });
   }
 
   getRuntimeSnapshot(): IRuntimeSettings {
@@ -107,6 +127,21 @@ export class RuntimeConfigService {
     return this.startupEnvOnly;
   }
 
+  getExternalEndpoints(): IExternalEndpoints {
+    return this.endpoints;
+  }
+
+  getEndpointsSettings(): IEndpointsSettings {
+    return {
+      npmRegistryOrigin: this.endpoints.npmRegistryOrigin,
+      yarnRegistryOrigin: this.endpoints.yarnRegistryOrigin,
+      npmWebHosts: [...this.endpoints.npmWebHosts],
+      githubOrigin: this.endpoints.githubOrigin,
+      githubCodeloadOrigin: this.endpoints.githubCodeloadOrigin,
+      advisoryAllowedHosts: [...this.endpoints.advisoryAllowedHosts],
+    };
+  }
+
   applyRuntimeUpdate(next: IRuntimeSettings): void {
     this.runtime = {
       scanRootPaths: next.scanRootPaths,
@@ -114,5 +149,12 @@ export class RuntimeConfigService {
       scanTimeoutMs: next.scanTimeoutMs,
       npmCommandTimeoutMs: next.npmCommandTimeoutMs,
     };
+  }
+
+  applyEndpointsUpdate(next: IEndpointsSettings): void {
+    this.endpoints = buildExternalEndpoints(
+      next,
+      this.endpoints.defaultCorsOrigin,
+    );
   }
 }

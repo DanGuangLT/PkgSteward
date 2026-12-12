@@ -59,6 +59,33 @@ describe('RuntimeConfigService', () => {
     expect(service.getMaxScanDepth()).toBe(0);
     expect(service.getScanTimeoutMs()).toBeUndefined();
     expect(service.getNpmCommandTimeoutMs()).toBe(30000);
+
+    expect(service.getExternalEndpoints().npmRegistryOrigin).toBe(
+      'https://registry.npmjs.org',
+    );
+    service.applyEndpointsUpdate({
+      npmRegistryOrigin: 'https://npm.corp.example',
+      yarnRegistryOrigin: 'https://yarn.corp.example',
+      npmWebHosts: ['npm.corp.example'],
+      githubOrigin: 'https://git.corp.example',
+      githubCodeloadOrigin: 'https://codeload.corp.example',
+      advisoryAllowedHosts: ['git.corp.example'],
+    });
+    expect(Object.isFrozen(service.getExternalEndpoints())).toBe(true);
+    expect(service.getExternalEndpoints().npmRegistryOrigin).toBe(
+      'https://npm.corp.example',
+    );
+    expect(service.getExternalEndpoints().npmRegistryAuthPrefix).toBe(
+      '//npm.corp.example/:',
+    );
+    expect(service.getEndpointsSettings()).toEqual({
+      npmRegistryOrigin: 'https://npm.corp.example',
+      yarnRegistryOrigin: 'https://yarn.corp.example',
+      npmWebHosts: ['npm.corp.example'],
+      githubOrigin: 'https://git.corp.example',
+      githubCodeloadOrigin: 'https://codeload.corp.example',
+      advisoryAllowedHosts: ['git.corp.example'],
+    });
   });
 
   it('exports globally to consumer modules', async () => {

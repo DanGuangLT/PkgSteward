@@ -1,3 +1,4 @@
+import type { IExternalEndpoints } from '@/config/external-endpoints';
 import type {
   ILockInventory,
   ILockPackage,
@@ -42,6 +43,7 @@ export async function readNpmLock(
   manifest: IManifestInput,
   signal: AbortSignal,
   importerPath = '',
+  endpoints?: Pick<IExternalEndpoints, 'npmRegistryHost' | 'yarnRegistryHost'>,
 ): Promise<ILockInventory> {
   signal.throwIfAborted();
   if (Buffer.byteLength(text) > PROJECT_LOCK_BYTES)
@@ -101,7 +103,9 @@ export async function readNpmLock(
     const parentIndex = location.lastIndexOf('/node_modules/');
     const parent = parentIndex < 0 ? '' : location.slice(0, parentIndex);
     const bundled = entry.inBundle === true && byLocation.has(parent);
-    const name = bundled ? inferred : registrySourceName(entry.resolved);
+    const name = bundled
+      ? inferred
+      : registrySourceName(entry.resolved, false, endpoints);
     if (
       !name ||
       (!bundled &&

@@ -13,6 +13,7 @@ export type SettingsRiskCode =
   | 'SCAN_SCOPE_CHANGED'
   | 'SERVER_RESTART_REQUIRED'
   | 'PLUGINS_LOCAL_ENABLED'
+  | 'EXTERNAL_ENDPOINTS_CHANGED'
   | 'SETTINGS_RESET'
   | 'PLUGIN_INSTALL_REMOTE'
   | 'PLUGIN_SANDBOX_SCRIPT'
@@ -33,7 +34,13 @@ export interface ISettingsRisk {
 export type SettingValueSource = 'default' | 'env' | 'settings';
 
 export type SettingsResetScope =
-  'appearance' | 'behavior' | 'runtime' | 'server' | 'plugins' | 'all';
+  | 'appearance'
+  | 'behavior'
+  | 'runtime'
+  | 'server'
+  | 'plugins'
+  | 'endpoints'
+  | 'all';
 
 export interface ISettingDiffItem {
   path: string;
@@ -60,6 +67,7 @@ export interface ISettingsSnapshot {
   sources: {
     runtime: Record<keyof ISettingsDocument['runtime'], SettingValueSource>;
     server: Record<keyof ISettingsDocument['server'], SettingValueSource>;
+    endpoints: Record<keyof ISettingsDocument['endpoints'], SettingValueSource>;
   };
   restartRequiredFields: (keyof ISettingsDocument['server'])[];
   availableDrives: string[];

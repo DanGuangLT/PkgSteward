@@ -1,7 +1,10 @@
 import { win32 } from 'node:path';
 import * as semver from 'semver';
 import { AppException } from '@/common/exceptions/app.exception';
-import { EXTERNAL_ENDPOINTS } from '@/config/external-endpoints';
+import {
+  EXTERNAL_ENDPOINTS,
+  type IExternalEndpoints,
+} from '@/config/external-endpoints';
 import { SETTINGS_FILE_KEYS } from '@/config/environment/env.validation';
 import {
   isFullyQualifiedPath,
@@ -36,7 +39,6 @@ import {
   jsonDepthWithinLimit,
 } from '@/common/utils/structured-data.util';
 
-const PUBLIC_REGISTRY = EXTERNAL_ENDPOINTS.npmRegistryOrigin;
 const YARN_UNSAFE_CHILD_ENV = new Set([
   ...SETTINGS_FILE_KEYS,
   'PKGSTEWARD_DATA_DIR',
@@ -73,6 +75,7 @@ export interface IYarnMutationInput {
   packageName: string;
   exactVersion: string | null;
   publicRegistry: boolean;
+  endpoints?: Pick<IExternalEndpoints, 'npmRegistryOrigin'>;
 }
 
 const commandFail = (reason: GlobalReasonCode): never => {
@@ -402,6 +405,7 @@ function buildYarnChildEnv(
 export function buildYarnGlobalCommand(
   input: IYarnMutationInput,
   config: IYarnGlobalConfig,
+  endpoints: Pick<IExternalEndpoints, 'npmRegistryOrigin'> = EXTERNAL_ENDPOINTS,
 ): IGlobalCommand {
   const { location, action, packageName, exactVersion } = input;
   const { tool, cwd } = location;
@@ -462,7 +466,9 @@ export function buildYarnGlobalCommand(
     '--mutex',
     `file:${config.mutexFile}`,
     '--non-interactive',
-    ...(isWrite ? ['--registry', PUBLIC_REGISTRY] : []),
+    ...(isWrite
+      ? ['--registry', (input.endpoints ?? endpoints).npmRegistryOrigin]
+      : []),
     '--',
     isWrite ? `${packageName}@${exactVersion}` : packageName,
   ];

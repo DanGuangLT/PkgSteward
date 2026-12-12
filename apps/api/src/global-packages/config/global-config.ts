@@ -3,8 +3,10 @@ import { isDeepStrictEqual } from 'node:util';
 import { toWin32PathKey } from '@/common/utils/path.util';
 import { AppException } from '@/common/exceptions/app.exception';
 import {
+  EXTERNAL_ENDPOINTS,
   isPublicNpmAuthKey,
   isPublicNpmRegistryUrl,
+  type IExternalEndpoints,
 } from '@/config/external-endpoints';
 import { GLOBAL_ENVIRONMENT_KEYS } from '@/global-packages/interfaces/global-packages.runtime';
 import type {
@@ -68,8 +70,15 @@ export function captureGlobalEnvironment(
   return captured;
 }
 
-const publicRegistry = (value: string): boolean =>
-  isPublicNpmRegistryUrl(value);
+type PublicNpmEndpoints = Pick<
+  IExternalEndpoints,
+  'npmRegistryOrigin' | 'npmRegistryAuthPrefix'
+>;
+
+const publicRegistry = (
+  value: string,
+  endpoints: Pick<IExternalEndpoints, 'npmRegistryOrigin'> = EXTERNAL_ENDPOINTS,
+): boolean => isPublicNpmRegistryUrl(value, endpoints);
 const authKey = (key: string): boolean =>
   /^\/\/[^/]+\/.*:(?:_authtoken|_auth|_password|username|email|always-auth)$/.test(
     key,
@@ -104,15 +113,23 @@ const policySummary = (): IGlobalNpmrcPolicy => ({
 });
 
 // Authentication entries are handled by key before their value is inspected.
-const recordAuth = (summary: IGlobalNpmrcPolicy, key: string): boolean => {
+const recordAuth = (
+  summary: IGlobalNpmrcPolicy,
+  key: string,
+  endpoints: Pick<
+    IExternalEndpoints,
+    'npmRegistryAuthPrefix'
+  > = EXTERNAL_ENDPOINTS,
+): boolean => {
   if (!authKey(key)) return false;
-  if (isPublicNpmAuthKey(key)) summary.publicAuthPresent = true;
+  if (isPublicNpmAuthKey(key, endpoints)) summary.publicAuthPresent = true;
   return true;
 };
 const inspectEntry = (
   summary: IGlobalNpmrcPolicy,
   key: string,
   raw: string,
+  endpoints: PublicNpmEndpoints = EXTERNAL_ENDPOINTS,
 ): void => {
   const value = raw.trim();
   if (
@@ -127,7 +144,7 @@ const inspectEntry = (
     return;
   }
   if (key === 'registry') {
-    const registry = publicRegistry(value) ? 'public' : 'custom';
+    const registry = publicRegistry(value, endpoints) ? 'public' : 'custom';
     // A later override must not conceal a source using a different registry.
     if (summary.defaultRegistry !== 'custom')
       summary.defaultRegistry = registry;
@@ -146,7 +163,10 @@ const inspectEntry = (
   }
 };
 
-export function parseGlobalNpmrc(text: string): IGlobalNpmrcPolicy {
+export function parseGlobalNpmrc(
+  text: string,
+  endpoints: PublicNpmEndpoints = EXTERNAL_ENDPOINTS,
+): IGlobalNpmrcPolicy {
   if (Buffer.byteLength(text, 'utf8') > GLOBAL_CONFIG_FILE_LIMIT)
     return refuse('LIMIT_EXCEEDED');
   const summary = policySummary();
@@ -159,7 +179,7 @@ export function parseGlobalNpmrc(text: string): IGlobalNpmrcPolicy {
     const key = (separator < 0 ? trimmed : trimmed.slice(0, separator))
       .trim()
       .toLowerCase();
-    if (recordAuth(summary, key)) continue;
+    if (recordAuth(summary, key, endpoints)) continue;
     if (separator < 0) {
       summary.provenanceKnown = false;
       continue;
@@ -168,7 +188,7 @@ export function parseGlobalNpmrc(text: string): IGlobalNpmrcPolicy {
     if (policyKey(key) && seen.has(key) && seen.get(key) !== value)
       summary.provenanceKnown = false;
     seen.set(key, value);
-    inspectEntry(summary, key, value);
+    inspectEntry(summary, key, value, endpoints);
   }
   summary.scopedRegistries.sort();
   return summary;
@@ -176,6 +196,7 @@ export function parseGlobalNpmrc(text: string): IGlobalNpmrcPolicy {
 
 const inspectRegistryEnvironment = (
   environment: Readonly<NodeJS.ProcessEnv>,
+  endpoints: PublicNpmEndpoints = EXTERNAL_ENDPOINTS,
 ): IGlobalNpmrcPolicy => {
   const summary = policySummary();
   const seen = new Map<string, string>();
@@ -189,7 +210,7 @@ const inspectRegistryEnvironment = (
     if (!lower.startsWith('npm_config_') && !lower.startsWith('pnpm_config_'))
       continue;
     const rawKey = lower.replace(/^(?:npm|pnpm)_config_/, '');
-    if (recordAuth(summary, rawKey)) continue;
+    if (recordAuth(summary, rawKey, endpoints)) continue;
     const value = environment[key];
     if (value === undefined) continue;
     bytes += Buffer.byteLength(key, 'utf8') + Buffer.byteLength(value, 'utf8');
@@ -201,7 +222,7 @@ const inspectRegistryEnvironment = (
     )
       summary.provenanceKnown = false;
     seen.set(lower, value);
-    inspectEntry(summary, rawKey.replace(/_/g, '-'), value);
+    inspectEntry(summary, rawKey.replace(/_/g, '-'), value, endpoints);
   }
   return summary;
 };
@@ -216,8 +237,11 @@ export function assessGlobalRegistryPolicy(
     ) > GLOBAL_CONFIG_TOTAL_LIMIT
   )
     return refuse('LIMIT_EXCEEDED');
-  const summaries = input.configs.map(parseGlobalNpmrc);
-  summaries.push(inspectRegistryEnvironment(input.environment));
+  const endpoints = input.endpoints ?? EXTERNAL_ENDPOINTS;
+  const summaries = input.configs.map((text) =>
+    parseGlobalNpmrc(text, endpoints),
+  );
+  summaries.push(inspectRegistryEnvironment(input.environment, endpoints));
   const scope = input.packageName.startsWith('@')
     ? input.packageName.split('/')[0]
     : null;

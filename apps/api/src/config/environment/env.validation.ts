@@ -38,6 +38,12 @@ export const SETTINGS_FILE_KEYS: readonly string[] = [
   'MAX_SCAN_DEPTH',
   'SCAN_TIMEOUT_MS',
   'NPM_COMMAND_TIMEOUT_MS',
+  'NPM_REGISTRY_URL',
+  'YARN_REGISTRY_URL',
+  'NPM_WEB_HOSTS',
+  'GITHUB_WEB_URL',
+  'GITHUB_CODELOAD_URL',
+  'ADVISORY_ALLOWED_HOSTS',
 ];
 
 const blankToUndefined = ({ value }: { value: unknown }) =>
@@ -174,6 +180,16 @@ export class EnvironmentVariables {
   @Transform(blankToUndefined)
   @IsString()
   @IsOptional()
+  NPM_WEB_HOSTS?: string;
+
+  @Transform(blankToUndefined)
+  @IsString()
+  @IsOptional()
+  GITHUB_WEB_URL?: string;
+
+  @Transform(blankToUndefined)
+  @IsString()
+  @IsOptional()
   GITHUB_CODELOAD_URL?: string;
 
   @Transform(blankToUndefined)
@@ -213,6 +229,8 @@ const validatePathSettings = (
     resolveExternalEndpoints({
       NPM_REGISTRY_URL: config.NPM_REGISTRY_URL,
       YARN_REGISTRY_URL: config.YARN_REGISTRY_URL,
+      NPM_WEB_HOSTS: config.NPM_WEB_HOSTS,
+      GITHUB_WEB_URL: config.GITHUB_WEB_URL,
       GITHUB_CODELOAD_URL: config.GITHUB_CODELOAD_URL,
       ADVISORY_ALLOWED_HOSTS: config.ADVISORY_ALLOWED_HOSTS,
     });

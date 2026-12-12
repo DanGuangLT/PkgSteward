@@ -4,6 +4,10 @@ import { isDeepStrictEqual } from 'node:util';
 import { AppException } from '@/common/exceptions/app.exception';
 import { toWin32PathKey } from '@/common/utils/path.util';
 import {
+  EXTERNAL_ENDPOINTS,
+  type IExternalEndpoints,
+} from '@/config/external-endpoints';
+import {
   parsePnpm10Json,
   readPnpm10File,
 } from '@/global-packages/config/pnpm10-global-config';
@@ -89,10 +93,12 @@ const isTrustedLockProvenance = (
   depName: string,
   expectedVersion: string,
   lockEntry: unknown,
+  endpoints: IExternalEndpoints = EXTERNAL_ENDPOINTS,
 ): boolean => {
   if (!isProjectRecord(lockEntry)) return false;
   if (lockEntry.version !== expectedVersion) return false;
-  if (registrySourceName(lockEntry.resolved, true) !== depName) return false;
+  if (registrySourceName(lockEntry.resolved, true, endpoints) !== depName)
+    return false;
   const hasIntegrity =
     typeof lockEntry.integrity === 'string' &&
     lockEntry.integrity.trim().length > 0;
@@ -164,6 +170,7 @@ class YarnInventoryReader {
     private readonly location: IGlobalResolvedLocation,
     private readonly fs: IRunnerFs,
     private readonly signal: AbortSignal,
+    private readonly endpoints: IExternalEndpoints = EXTERNAL_ENDPOINTS,
   ) {}
 
   private async checkpoint(): Promise<void> {
@@ -442,7 +449,12 @@ class YarnInventoryReader {
       if (
         pkgManifest.name !== depName ||
         !isExactSemver(pkgManifest.version) ||
-        !isTrustedLockProvenance(depName, pkgManifest.version, lockEntry)
+        !isTrustedLockProvenance(
+          depName,
+          pkgManifest.version,
+          lockEntry,
+          this.endpoints,
+        )
       )
         return failed();
 
@@ -618,5 +630,10 @@ export async function readYarnGlobalInventory(
   location: IGlobalResolvedLocation,
   deps: IGlobalInventoryDeps,
 ): Promise<IGlobalInventoryResult> {
-  return await new YarnInventoryReader(location, deps.fs, deps.signal).read();
+  return await new YarnInventoryReader(
+    location,
+    deps.fs,
+    deps.signal,
+    deps.endpoints,
+  ).read();
 }

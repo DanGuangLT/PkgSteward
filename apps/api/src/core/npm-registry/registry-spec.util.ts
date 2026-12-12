@@ -1,5 +1,8 @@
 import * as semver from 'semver';
-import { EXTERNAL_ENDPOINTS } from '@/config/external-endpoints';
+import {
+  EXTERNAL_ENDPOINTS,
+  type IExternalEndpoints,
+} from '@/config/external-endpoints';
 
 export const PROJECT_LOCK_BYTES = 32 * 1024 * 1024;
 export const PROJECT_LOCK_RECORDS = 50_000;
@@ -16,6 +19,10 @@ export const isLockedVersion = (value: unknown): value is string =>
 export function registrySourceName(
   source: unknown,
   allowYarn = false,
+  endpoints: Pick<
+    IExternalEndpoints,
+    'npmRegistryHost' | 'yarnRegistryHost'
+  > = EXTERNAL_ENDPOINTS,
 ): string | null {
   if (typeof source !== 'string') return null;
   try {
@@ -29,8 +36,8 @@ export function registrySourceName(
     )
       return null;
     if (
-      url.hostname !== EXTERNAL_ENDPOINTS.npmRegistryHost &&
-      !(allowYarn && url.hostname === EXTERNAL_ENDPOINTS.yarnRegistryHost)
+      url.hostname !== endpoints.npmRegistryHost &&
+      !(allowYarn && url.hostname === endpoints.yarnRegistryHost)
     )
       return null;
     const pathname = decodeURIComponent(url.pathname);

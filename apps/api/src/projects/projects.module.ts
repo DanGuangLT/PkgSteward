@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { noStoreMiddleware } from '@/common/middleware/no-store.middleware';
 import { NotFoundException } from '@/common/exceptions/app.exception';
 import { toPathPlatform } from '@/common/utils/path.util';
+import { EXTERNAL_ENDPOINTS } from '@/config/external-endpoints';
 import { parseScanRootPaths } from '@/config/environment/scan-roots';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import type { IMutationGateService } from '@/core/mutation-gate/interfaces/mutation-gate.types';
@@ -43,8 +44,14 @@ import {
 
 export { PROJECT_ANALYZER, PROJECT_REGISTRY };
 
-export const createProjectRegistry = (): IProjectRegistry =>
-  new ProjectRegistry();
+export const createProjectRegistry = (
+  runtimeConfig?: Pick<RuntimeConfigService, 'getExternalEndpoints'>,
+): IProjectRegistry =>
+  new ProjectRegistry(
+    fetch,
+    undefined,
+    () => runtimeConfig?.getExternalEndpoints() ?? EXTERNAL_ENDPOINTS,
+  );
 
 export const createProjectsRuntime = (
   fs: IProjectFs,
@@ -57,7 +64,9 @@ export const createProjectsRuntime = (
   guard: Pick<IPathGuardService, 'assertAllowed'>,
   config: ConfigService,
   runtimeConfig?: Pick<RuntimeConfigService, 'getNpmCommandTimeoutMs'> &
-    Partial<Pick<RuntimeConfigService, 'getScanRootPathsRaw'>>,
+    Partial<
+      Pick<RuntimeConfigService, 'getScanRootPathsRaw' | 'getExternalEndpoints'>
+    >,
 ): IProjectsRuntime => {
   const configured = config?.get?.<number | string>('NPM_COMMAND_TIMEOUT_MS');
   const fallbackTimeoutMs =
@@ -99,6 +108,8 @@ export const createProjectsRuntime = (
           ? runtimeConfig.getNpmCommandTimeoutMs()
           : fallbackTimeoutMs;
       },
+      getEndpoints: () =>
+        runtimeConfig?.getExternalEndpoints?.() ?? EXTERNAL_ENDPOINTS,
     },
     registry,
     analyze,
@@ -111,7 +122,11 @@ export const createProjectsRuntime = (
   providers: [
     ProjectsService,
     { provide: PROJECT_FS, useFactory: createProjectFs },
-    { provide: PROJECT_REGISTRY, useFactory: createProjectRegistry },
+    {
+      provide: PROJECT_REGISTRY,
+      useFactory: createProjectRegistry,
+      inject: [{ token: RuntimeConfigService, optional: true }],
+    },
     { provide: PROJECT_ANALYZER, useValue: analyzeProject },
     {
       provide: PROJECT_RUNTIME,

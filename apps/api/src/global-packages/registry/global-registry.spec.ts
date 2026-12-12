@@ -1,5 +1,9 @@
 import 'reflect-metadata';
 import {
+  buildExternalEndpoints,
+  createDefaultEndpointsSettings,
+} from '@/config/external-endpoints';
+import {
   GlobalRegistry,
   REGISTRY_FETCH_TIMEOUT_MS,
 } from '@/global-packages/registry/global-registry';
@@ -702,5 +706,50 @@ describe('registry cancellation and shared request capacity', () => {
       setSpy.mockRestore();
       clearSpy.mockRestore();
     }
+  });
+
+  it('reads updated external endpoints dynamically on subsequent calls', async () => {
+    let live = buildExternalEndpoints(createDefaultEndpointsSettings());
+    const fetcher = mockFetch();
+    fetcher
+      .mockResolvedValueOnce(json(packument()))
+      .mockResolvedValueOnce(json(manifest()))
+      .mockResolvedValueOnce(json(packument()))
+      .mockResolvedValueOnce(json(manifest()));
+    const liveRegistry = new GlobalRegistry(
+      fetcher,
+      REGISTRY_FETCH_TIMEOUT_MS,
+      () => live,
+    );
+
+    await liveRegistry.getVersions(request(), new AbortController().signal);
+    await liveRegistry.getTarget(
+      request(),
+      '1.2.3',
+      new AbortController().signal,
+    );
+    expect(fetcher.mock.calls[0][0]).toBe(
+      'https://registry.npmjs.org/%40test%2Ftool',
+    );
+    expect(fetcher.mock.calls[1][0]).toBe(
+      'https://registry.npmjs.org/%40test%2Ftool/1.2.3',
+    );
+
+    live = buildExternalEndpoints({
+      ...createDefaultEndpointsSettings(),
+      npmRegistryOrigin: 'https://mirror.example',
+    });
+    await liveRegistry.getVersions(request(), new AbortController().signal);
+    await liveRegistry.getTarget(
+      request(),
+      '1.2.3',
+      new AbortController().signal,
+    );
+    expect(fetcher.mock.calls[2][0]).toBe(
+      'https://mirror.example/%40test%2Ftool',
+    );
+    expect(fetcher.mock.calls[3][0]).toBe(
+      'https://mirror.example/%40test%2Ftool/1.2.3',
+    );
   });
 });

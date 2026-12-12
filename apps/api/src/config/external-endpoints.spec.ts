@@ -1,11 +1,15 @@
 import {
+  buildExternalEndpoints,
+  createDefaultEndpointsSettings,
   EXTERNAL_ENDPOINTS,
+  EXTERNAL_ENDPOINTS_ENV_KEYS,
   isAllowedAdvisoryHost,
   isPublicNpmAuthKey,
   isPublicNpmRegistryUrl,
   isPublicYarnAuthKey,
   isPublicYarnRegistryUrl,
   loadDefaultExternalEndpoints,
+  MAX_EXTERNAL_HOST_ENTRIES,
   resolveExternalEndpoints,
 } from '@/config/external-endpoints';
 
@@ -32,6 +36,8 @@ describe('external-endpoints', () => {
     const resolved = resolveExternalEndpoints({
       NPM_REGISTRY_URL: 'https://npm.corp.example/',
       YARN_REGISTRY_URL: 'https://yarn.corp.example:8443',
+      NPM_WEB_HOSTS: 'Npm.Corp.Example, npm.internal.example ',
+      GITHUB_WEB_URL: 'https://git.corp.example/',
       GITHUB_CODELOAD_URL: 'https://codeload.mirror.example',
       ADVISORY_ALLOWED_HOSTS: 'GitHub.Enterprise.Example, npm.corp.example ',
     });
@@ -40,6 +46,12 @@ describe('external-endpoints', () => {
     expect(resolved.npmRegistryAuthPrefix).toBe('//npm.corp.example/:');
     expect(resolved.yarnRegistryOrigin).toBe('https://yarn.corp.example:8443');
     expect(resolved.yarnRegistryAuthPrefix).toBe('//yarn.corp.example:8443/:');
+    expect(resolved.npmWebHosts).toEqual([
+      'npm.corp.example',
+      'npm.internal.example',
+    ]);
+    expect(resolved.githubOrigin).toBe('https://git.corp.example');
+    expect(resolved.githubHost).toBe('git.corp.example');
     expect(resolved.githubCodeloadOrigin).toBe(
       'https://codeload.mirror.example',
     );
@@ -47,6 +59,35 @@ describe('external-endpoints', () => {
       'github.enterprise.example',
       'npm.corp.example',
     ]);
+  });
+
+  it('builds frozen endpoints from structured settings and rejects >20 hosts', () => {
+    expect(EXTERNAL_ENDPOINTS_ENV_KEYS.npmWebHosts).toBe('NPM_WEB_HOSTS');
+    const defaults = createDefaultEndpointsSettings();
+    expect(defaults.npmWebHosts).toEqual(['npmjs.com', 'www.npmjs.com']);
+
+    const built = buildExternalEndpoints({
+      ...defaults,
+      npmRegistryOrigin: 'https://mirror.example/',
+      githubOrigin: 'https://git.example/',
+      npmWebHosts: ['Web.Example', 'web.example'],
+    });
+    expect(Object.isFrozen(built)).toBe(true);
+    expect(built.npmRegistryOrigin).toBe('https://mirror.example');
+    expect(built.npmRegistryAuthPrefix).toBe('//mirror.example/:');
+    expect(built.githubHost).toBe('git.example');
+    expect(built.npmWebHosts).toEqual(['web.example']);
+
+    const tooManyHosts = Array.from(
+      { length: MAX_EXTERNAL_HOST_ENTRIES + 1 },
+      (_, idx) => `host-${idx}.example`,
+    );
+    expect(() =>
+      buildExternalEndpoints({
+        ...defaults,
+        advisoryAllowedHosts: tooManyHosts,
+      }),
+    ).toThrow(/must not exceed 20 hosts/);
   });
 
   it('ignores blank env overrides and falls back to JSON defaults', () => {

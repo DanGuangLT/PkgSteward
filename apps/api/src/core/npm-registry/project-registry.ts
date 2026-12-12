@@ -1,4 +1,7 @@
-import { EXTERNAL_ENDPOINTS } from '@/config/external-endpoints';
+import {
+  EXTERNAL_ENDPOINTS,
+  type IExternalEndpoints,
+} from '@/config/external-endpoints';
 import {
   compareLexicalText,
   isRecord,
@@ -19,7 +22,6 @@ import type { ProjectAnalysisCode } from '@/core/toolchain/toolchain.types';
 export const PROJECT_REGISTRY = Symbol('PROJECT_REGISTRY');
 export const REGISTRY_FETCH_TIMEOUT_MS = 30_000;
 
-const ORIGIN = EXTERNAL_ENDPOINTS.npmRegistryOrigin;
 const MIB = 1024 * 1024;
 
 class RegistryFailure extends Error {
@@ -44,6 +46,10 @@ export class ProjectRegistry implements IProjectRegistry {
   constructor(
     private readonly fetcher: typeof fetch = fetch,
     private readonly timeoutMs = REGISTRY_FETCH_TIMEOUT_MS,
+    private readonly getEndpoints: () => Pick<
+      IExternalEndpoints,
+      'npmRegistryOrigin'
+    > = () => EXTERNAL_ENDPOINTS,
   ) {}
 
   async getPackageMetadata(
@@ -54,8 +60,9 @@ export class ProjectRegistry implements IProjectRegistry {
     if (!isRegistryPackageName(name)) {
       throw new RegistryFailure('INVALID_REGISTRY_RESPONSE');
     }
+    const origin = this.getEndpoints().npmRegistryOrigin;
     const value = await this.request(
-      `${ORIGIN}/${encodeURIComponent(name)}`,
+      `${origin}/${encodeURIComponent(name)}`,
       {
         method: 'GET',
         headers: { Accept: 'application/vnd.npm.install-v1+json' },
@@ -126,8 +133,9 @@ export class ProjectRegistry implements IProjectRegistry {
     if (entries.length > 500 || Buffer.byteLength(body) > MIB) {
       throw new RegistryFailure('LIMIT_EXCEEDED');
     }
+    const origin = this.getEndpoints().npmRegistryOrigin;
     const value = await this.request(
-      `${ORIGIN}/-/npm/v1/security/advisories/bulk`,
+      `${origin}/-/npm/v1/security/advisories/bulk`,
       {
         method: 'POST',
         headers: {

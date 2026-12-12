@@ -1,3 +1,4 @@
+import type { IExternalEndpoints } from '@/config/external-endpoints';
 import type {
   IRunnerFileIdentity,
   IRunnerFs,
@@ -68,6 +69,7 @@ export interface IPnpmGlobalConfigDeps {
   signal: AbortSignal;
   tool: IRunnerTool;
   cwd: string;
+  endpoints?: IExternalEndpoints;
   // Caller applies ancestor/reparse/overlap guards; optional paths may be absent.
   checkDirectory(path: string): Promise<void>;
 }

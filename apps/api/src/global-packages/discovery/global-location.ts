@@ -6,6 +6,7 @@ import type {
   IGlobalTool,
 } from '@/global-packages/interfaces/global-packages.runtime';
 import type { GlobalManager } from '@/global-packages/interfaces/global-packages.types';
+import type { IExternalEndpoints } from '@/config/external-endpoints';
 import type { IRunnerFs } from '@/core/toolchain/toolchain.types';
 import { launchRun } from '@/core/toolchain/runner-process';
 import type {
@@ -225,6 +226,7 @@ export interface IGlobalLocationDeps {
   scannedProjectPaths: readonly string[];
   signal: AbortSignal;
   spawn: GlobalProbeSpawn;
+  endpoints?: IExternalEndpoints;
   makeDirectory(path: string): Promise<void>;
 }
 
@@ -416,7 +418,7 @@ async function prepareCwd(
           );
           if (
             !data ||
-            !parseGlobalNpmrc(data.text).provenanceKnown ||
+            !parseGlobalNpmrc(data.text, deps.endpoints).provenanceKnown ||
             /^\s*(?:include|onload-script|pnpmfile|global-pnpmfile)\s*=/im.test(
               data.text,
             )
@@ -742,6 +744,7 @@ async function discoverPnpmGlobalLocation(
     tool,
     cwd,
     environment: deps.environment,
+    endpoints: deps.endpoints,
     // Source parents may be a user profile or the installed tool. They are
     // read-only inputs; destination scope is checked separately below.
     checkDirectory: (path: string) =>
@@ -849,6 +852,7 @@ async function discoverYarnGlobalLocation(
     cwd,
     dataDir: deps.paths.dataDir,
     environment: deps.environment,
+    endpoints: deps.endpoints,
     checkDirectory: (path) => assertGlobalDirectory(path, fs, signal, true),
   });
   for (const path of [
