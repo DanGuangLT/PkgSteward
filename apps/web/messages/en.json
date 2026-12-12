@@ -568,6 +568,7 @@
       "vulnerable": "Vulnerability finding",
       "installPackage": "Install package",
       "selectOutdated": "Select outdated",
+      "latestOnlyBatchHint": "{count, plural, one {{formattedCount} outdated package is pinned or a major upgrade — excluded from batch update; use \"Latest\" on the package to upgrade.} other {{formattedCount} outdated packages are pinned or major upgrades — excluded from batch update; use \"Latest\" on each package to upgrade.}}",
       "selectedCount": "{count} selected",
       "updateSelected": "Update {count} selected",
       "clearSelection": "Clear selection",
@@ -589,7 +590,8 @@
     "analysis": {
       "headerStart": "Check updates & advisories",
       "headerRecheck": "Re-check online",
-      "start": "Check packages", "publicRegistryNotice": "Checking sends dependency names and versions to the public npm registry at registry.npmjs.org.", "cancel": "Cancel check", "cancelling": "Requesting cancellation…", "cancelUnknown": "Cancellation is unconfirmed. Check the status before continuing.", "startUnknown": "It is unknown whether the check started. You can explicitly send the request again.", "refresh": "Refresh local data", "refreshing": "Refreshing…", "retryPoll": "Check status again", "follow": "View the project being checked", "otherProject": "Another project is being checked.", "partial": "Results are incomplete. Available findings are retained.", "stale": "Inputs changed or the result is no longer verified. Refresh local data and check again.", "untracked": "Tracking paused after an error. Select Check status again to resume.", "previous": "Showing the previous check while waiting for new results.", "clean": "No vulnerabilities were found across the fully checked lockfile scope.", "checkedAt": "Inputs last verified at", "startedAt": "Started at", "finishedAt": "Finished at", "continues": "Leaving this page only stops tracking. The backend may continue until you cancel or the configured deadline expires.", "historical": "The verification time does not guarantee that files remain unchanged afterwards.", "progress": "Checked {formattedChecked} / {formattedTotal}", "unknownTotal": "unknown total", "progressLabel": "Package check progress"
+      "start": "Check packages", "publicRegistryNotice": "Checking sends dependency names and versions to the public npm registry at registry.npmjs.org.", "cancel": "Cancel check", "cancelling": "Requesting cancellation…", "cancelUnknown": "Cancellation is unconfirmed. Check the status before continuing.", "startUnknown": "It is unknown whether the check started. You can explicitly send the request again.", "refresh": "Refresh local data", "refreshing": "Refreshing…", "retryPoll": "Check status again", "follow": "View the project being checked", "otherProject": "Another project is being checked.", "partial": "Results are incomplete. Available findings are retained.", "stale": "Inputs changed or the result is no longer verified. Refresh local data and check again.", "untracked": "Tracking paused after an error. Select Check status again to resume.", "previous": "Showing the previous check while waiting for new results.", "clean": "No vulnerabilities were found across the fully checked lockfile scope.", "checkedAt": "Inputs last verified at", "startedAt": "Started at", "finishedAt": "Finished at", "continues": "Leaving this page only stops tracking. The backend may continue until you cancel or the configured deadline expires.", "historical": "The verification time does not guarantee that files remain unchanged afterwards.", "progress": "Checked {formattedChecked} / {formattedTotal}", "unknownTotal": "unknown total", "progressLabel": "Package check progress",
+      "autoRecheckToast": "Update finished — automatically re-checking packages…"
     },
     "status": { "idle": "No online check started.", "starting": "Starting check…", "running": "Checking…", "completed": "Check finished.", "cancelled": "Check cancelled.", "timed_out": "Check timed out.", "failed": "Check failed.", "lost": "This check can no longer be found. Previous results are retained and unverified." },
     "phases": { "reading": "Reading inputs", "outdated": "Checking versions", "audit": "Checking vulnerabilities", "validating": "Verifying inputs", "done": "Finished" },
@@ -1805,7 +1807,9 @@
     "invalidPackageName": "Package name is not a valid npm package identifier.",
     "packageAlreadyInstalled": "This package is already installed for the selected manager; use Change version below.",
     "outdatedUnavailable": "Refresh inventory and select an available package manager before checking updates.",
-    "outdatedChecking": "Querying latest versions from the public registry…"
+    "outdatedChecking": "Querying latest versions from the public registry…",
+    "selectOutdatedStale": "Check results are stale after changes — run Check packages again before auto-selecting.",
+    "selectOutdatedLatestOnly": "Remaining outdated packages are pinned or major upgrades — use \"Latest\" on each package to upgrade."
   },
   "settings": {
     "title": "Settings",

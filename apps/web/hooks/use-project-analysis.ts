@@ -41,6 +41,11 @@ export function useProjectAnalysis(detail: ProjectDetail | null, initialSnapshot
 
   useEffect(() => { session.current?.refresh(detail) }, [detail])
 
+  useEffect(() => {
+    if (state.phase !== "idle" || !detail || state.detail === detail) return
+    session.current?.refresh(detail)
+  }, [detail, state.detail, state.phase])
+
   const start = useCallback((path: string) => session.current?.start(path) ?? Promise.resolve(), [])
   const cancel = useCallback(() => session.current?.cancel() ?? Promise.resolve(), [])
   const retryPoll = useCallback(() => session.current?.retryPoll(), [])

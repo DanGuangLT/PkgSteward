@@ -35,7 +35,7 @@ export function createProjectDependencyBadgeReader(job: ProjectAnalysisJob | nul
 
 type ProjectDependencySpec = { groups: DependencyGroup[]; lockedVersions?: string[] }
 
-export function createProjectDependencyRowsReader(items: readonly ProjectOutdated[]) {
+export function createProjectDependencyRowsReader(items: readonly ProjectOutdated[], preferLocalLocked = false) {
   const byName = new Map<string, ProjectOutdated[]>()
   for (const item of items) {
     const rows = byName.get(item.name) ?? []
@@ -59,8 +59,10 @@ export function createProjectDependencyRowsReader(items: readonly ProjectOutdate
     const legacyResult = singleSpec && results.length === 1 ? resultsBySpec.get(undefined) : undefined
     return [...declarations].map(([spec, declaration]) => {
       const result = resultsBySpec.get(spec) ?? legacyResult
-      const lockedVersions = result?.lockedVersions ?? declaration.lockedVersions
-        ?? (singleSpec ? dependency.lockedVersions : [])
+      const localLocked = declaration.lockedVersions ?? (singleSpec ? dependency.lockedVersions : [])
+      const lockedVersions = preferLocalLocked
+        ? localLocked
+        : (result?.lockedVersions ?? localLocked)
       return { spec, groups: declaration.groups, lockedVersions, result }
     })
   }

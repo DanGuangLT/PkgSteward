@@ -29,7 +29,7 @@ import { createProjectDependencyBadgeReader, createProjectDependencyRowsReader }
 import {
   canUpgradeDependency,
   resolveProjectPackageMutationBlock,
-  selectOutdatedBatchNames,
+  summarizeOutdatedBatch,
 } from "@/lib/projects/project-runner-handoff"
 import type messages from "@/messages/vi.json"
 
@@ -141,6 +141,10 @@ export function ProjectDependencies({
   dependencies,
   job,
   resourceKey,
+  inputHash,
+  scanId,
+  mutationGeneration = 0,
+  analysisStale = false,
   runnerContext = null,
   contextError = null,
   runnerBusy = false,
@@ -150,6 +154,10 @@ export function ProjectDependencies({
   dependencies: readonly ProjectDependency[]
   job: ProjectAnalysisJob | null
   resourceKey?: string
+  inputHash?: string
+  scanId?: string
+  mutationGeneration?: number
+  analysisStale?: boolean
   runnerContext?: RunnerContext | null
   contextError?: string | null
   runnerBusy?: boolean
@@ -165,7 +173,30 @@ export function ProjectDependencies({
   const persisted = useViewState(makeViewStateKey("project-dependencies", resourceKey), dependencyDiscoveryCodec, DEPENDENCY_DISCOVERY)
   const [local, setLocal] = useState(DEPENDENCY_DISCOVERY)
   const [view, setView, reset] = resourceKey ? persisted : [local, setLocal, () => setLocal(DEPENDENCY_DISCOVERY)] as const
-  const [selectedNames, setSelectedNames] = useState<string[]>([])
+  const selectionScope = [
+    resourceKey ?? "",
+    inputHash ?? "",
+    scanId ?? "",
+    String(mutationGeneration),
+    job?.jobId ?? "",
+    job?.finishedAt ?? "",
+    analysisStale ? "stale" : "fresh",
+  ].join("::")
+  const [selectionState, setSelectionState] = useState<{ scope: string; names: string[] }>(() => ({
+    scope: selectionScope,
+    names: [],
+  }))
+  const selectedNames = useMemo(
+    () => (selectionState.scope === selectionScope ? selectionState.names : []),
+    [selectionScope, selectionState],
+  )
+  function setSelectedNames(updater: string[] | ((prev: string[]) => string[])) {
+    setSelectionState(prev => {
+      const current = prev.scope === selectionScope ? prev.names : []
+      const next = typeof updater === "function" ? updater(current) : updater
+      return { scope: selectionScope, names: next }
+    })
+  }
 
   const viewRef = useRef(view)
   const setViewRef = useRef(setView)
@@ -188,10 +219,22 @@ export function ProjectDependencies({
   }, [dependencies, selectedNames])
   const selectedSet = useMemo(() => new Set(validSelected), [validSelected])
 
-  const outdatedBatchNames = useMemo(
-    () => selectOutdatedBatchNames(dependencies, job, 50),
-    [dependencies, job],
+  const batchSummary = useMemo(
+    () => summarizeOutdatedBatch(
+      dependencies,
+      job,
+      50,
+      inputHash || scanId ? { inputHash, scanId } : null,
+    ),
+    [dependencies, inputHash, job, scanId],
   )
+  const batchStale = analysisStale || batchSummary.stale
+  const outdatedBatchNames = batchStale ? [] : batchSummary.updatableNames
+  const latestOnlyOutdatedCount = batchStale ? 0 : batchSummary.latestOnlyCount
+  const hasStaleOutdated = batchStale && job !== null && job.outdated.items.some(
+    row => row.behindWanted === true || row.behindLatest === true,
+  )
+  const showSelectOutdated = outdatedBatchNames.length > 0 || latestOnlyOutdatedCount > 0 || hasStaleOutdated
 
   const mutationBlockCode = resolveProjectPackageMutationBlock(runnerContext, contextError, runnerBusy)
   const mutationReason = mutationBlockCode
@@ -201,6 +244,13 @@ export function ProjectDependencies({
       })()
     : null
   const canMutate = Boolean(onSelectRunnerAction) && mutationBlockCode === null
+  const selectOutdatedDisabledReason = mutationReason ?? (
+    batchStale
+      ? tDisabled("selectOutdatedStale")
+      : outdatedBatchNames.length === 0 && latestOnlyOutdatedCount > 0
+        ? tDisabled("selectOutdatedLatestOnly")
+        : null
+  )
 
   function togglePackageSelection(name: string, checked: boolean) {
     setSelectedNames(prev => {
@@ -222,9 +272,9 @@ export function ProjectDependencies({
   })
   const items = useMemo(() => {
     const readBadges = createProjectDependencyBadgeReader(job)
-    const readRows = createProjectDependencyRowsReader(job?.outdated.items ?? [])
+    const readRows = createProjectDependencyRowsReader(job?.outdated.items ?? [], batchStale)
     return depsPagination.items.map(dependency => ({ dependency, badges: readBadges(dependency.name), rows: readRows(dependency) }))
-  }, [depsPagination.items, job])
+  }, [depsPagination.items, job, batchStale])
 
   return (
     <section id="project-dependencies" className="min-w-0 space-y-4" aria-label={t("dependencies.title")}>
@@ -232,13 +282,13 @@ export function ProjectDependencies({
         <h2 className="text-heading-md">{t("dependencies.title")}</h2>
         {onSelectRunnerAction ? (
           <div className="flex flex-wrap items-center gap-2">
-            {outdatedBatchNames.length > 0 ? (
-              <DisabledTooltip reason={mutationReason}>
+            {showSelectOutdated ? (
+              <DisabledTooltip reason={selectOutdatedDisabledReason}>
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
-                  disabled={!canMutate}
+                  disabled={!canMutate || outdatedBatchNames.length === 0}
                   onClick={() => setSelectedNames(outdatedBatchNames)}
                 >
                   {t("dependencies.selectOutdated")}
@@ -264,6 +314,14 @@ export function ProjectDependencies({
           </div>
         ) : null}
       </div>
+      {onSelectRunnerAction && !batchStale && latestOnlyOutdatedCount > 0 ? (
+        <p className="text-caption text-muted-foreground">
+          {t("dependencies.latestOnlyBatchHint", {
+            count: latestOnlyOutdatedCount,
+            formattedCount: format.number(latestOnlyOutdatedCount),
+          })}
+        </p>
+      ) : null}
 
       <DiscoveryControls query={view.query} onQueryChange={query => setView({ ...view, query })} count={visible.length} total={dependencies.length} onReset={reset}>
         <DiscoveryFilter label={d("groups")} value={view.groups} options={DEPENDENCY_GROUP_FILTERS.map(value => ({ value, label: d(`values.${value}`), count: dependencies.filter(item => item.declarations.some(row => row.group === value)).length }))} onValueChange={groups => setView({ ...view, groups })} />

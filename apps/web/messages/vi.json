@@ -570,6 +570,7 @@
       "vulnerable": "Có cảnh báo lỗ hổng",
       "installPackage": "Cài thêm package",
       "selectOutdated": "Chọn các gói cần cập nhật",
+      "latestOnlyBatchHint": "{count, plural, other {Có {formattedCount} gói đang cố định phiên bản hoặc có bản major mới — không nằm trong cập nhật hàng loạt; dùng nút \"Mới nhất\" ở từng gói để nâng cấp.}}",
       "selectedCount": "Đã chọn {count} package",
       "updateSelected": "Cập nhật {count} gói đã chọn",
       "clearSelection": "Bỏ chọn",
@@ -596,7 +597,8 @@
       "refresh": "Đọc lại dữ liệu trên máy", "refreshing": "Đang đọc lại…", "retryPoll": "Kiểm tra lại trạng thái", "follow": "Xem dự án đang được kiểm tra", "otherProject": "Một dự án khác đang được kiểm tra.",
       "partial": "Kết quả chưa đầy đủ. Các cảnh báo tìm được vẫn được giữ lại.", "stale": "Dữ liệu đầu vào đã thay đổi hoặc kết quả không còn được xác minh. Hãy đọc lại và kiểm tra lại.", "untracked": "Đã tạm dừng theo dõi do lỗi. Chỉ tiếp tục khi bạn kiểm tra lại trạng thái.",
       "previous": "Đang giữ kết quả của lần kiểm tra trước trong khi chờ kết quả mới.", "clean": "Không tìm thấy lỗ hổng trong toàn bộ phạm vi lockfile đã kiểm tra.", "checkedAt": "Xác minh dữ liệu đầu vào lần cuối lúc", "startedAt": "Bắt đầu lúc", "finishedAt": "Kết thúc lúc", "continues": "Rời trang chỉ dừng theo dõi. Backend có thể tiếp tục cho tới khi bạn huỷ hoặc hết thời gian đã cấu hình.", "historical": "Thời điểm xác minh không bảo đảm dữ liệu trên đĩa vẫn giữ nguyên sau đó.",
-      "progress": "Đã kiểm tra {formattedChecked} / {formattedTotal}", "unknownTotal": "tổng chưa xác định", "progressLabel": "Tiến độ kiểm tra package"
+      "progress": "Đã kiểm tra {formattedChecked} / {formattedTotal}", "unknownTotal": "tổng chưa xác định", "progressLabel": "Tiến độ kiểm tra package",
+      "autoRecheckToast": "Đã cập nhật xong — đang tự động kiểm tra lại package…"
     },
     "status": { "idle": "Chưa kiểm tra trực tuyến.", "starting": "Đang bắt đầu kiểm tra…", "running": "Đang kiểm tra…", "completed": "Kiểm tra đã kết thúc.", "cancelled": "Đã huỷ kiểm tra.", "timed_out": "Lần kiểm tra đã hết thời gian.", "failed": "Kiểm tra thất bại.", "lost": "Không còn tìm thấy lần kiểm tra này. Kết quả trước được giữ lại và chưa được xác minh." },
     "phases": { "reading": "Đọc dữ liệu", "outdated": "Kiểm tra phiên bản", "audit": "Kiểm tra lỗ hổng", "validating": "Xác minh dữ liệu đầu vào", "done": "Đã kết thúc" },
@@ -1815,7 +1817,9 @@
     "invalidPackageName": "Tên gói không đúng quy chuẩn npm hoặc chứa ký tự không hợp lệ.",
     "packageAlreadyInstalled": "Gói đã được cài đặt trên trình quản lý gói này; dùng Đổi phiên bản trong danh sách.",
     "outdatedUnavailable": "Làm mới và chọn một trình quản lý gói khả dụng trước khi kiểm tra bản mới.",
-    "outdatedChecking": "Đang truy vấn thông tin phiên bản mới nhất từ registry công khai…"
+    "outdatedChecking": "Đang truy vấn thông tin phiên bản mới nhất từ registry công khai…",
+    "selectOutdatedStale": "Kết quả kiểm tra đã cũ sau thay đổi — bấm Kiểm tra package lại trước khi chọn tự động.",
+    "selectOutdatedLatestOnly": "Các gói còn lại đang cố định phiên bản hoặc có bản major mới — dùng nút \"Mới nhất\" ở từng gói để nâng cấp."
   },
   "settings": {
     "title": "Cài đặt",
