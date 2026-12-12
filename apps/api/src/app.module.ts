@@ -13,6 +13,7 @@ import { AppPathsModule } from '@/core/app-paths/app-paths.module';
 import { AuditLogModule } from '@/core/audit-log/audit-log.module';
 import { MutationGateModule } from '@/core/mutation-gate/mutation-gate.module';
 import { DomainEventsModule } from '@/core/events/domain-events.module';
+import { PluginCatalogModule } from '@/core/plugins/plugin-catalog.module';
 import { PlatformModule } from '@/platform/platform.module';
 import { PathGuardModule } from '@/core/path-guard/path-guard.module';
 import { DiskFsModule } from '@/core/fs/disk-fs.module';
@@ -23,6 +24,7 @@ import { ProjectsModule } from '@/projects/projects.module';
 import { NpmRunnerModule } from '@/npm-runner/npm-runner.module';
 import { GlobalPackagesModule } from '@/global-packages/global-packages.module';
 import { PackageManagersModule } from '@/package-managers/package-managers.module';
+import { PluginsModule } from '@/plugins/plugins.module';
 import { SettingsModule } from '@/settings/settings.module';
 import { NodeRuntimeModule } from '@/node-runtime/node-runtime.module';
 
@@ -35,6 +37,7 @@ import { NodeRuntimeModule } from '@/node-runtime/node-runtime.module';
     AuditLogModule,
     MutationGateModule,
     DomainEventsModule,
+    PluginCatalogModule,
     PlatformModule,
     PathGuardModule,
     DiskFsModule,
@@ -46,6 +49,7 @@ import { NodeRuntimeModule } from '@/node-runtime/node-runtime.module';
     GlobalPackagesModule,
     PackageManagersModule,
     SettingsModule,
+    PluginsModule,
     NodeRuntimeModule,
   ],
   controllers: [AppController],

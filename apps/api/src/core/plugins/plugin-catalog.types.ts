@@ -1,4 +1,7 @@
-import { PLUGIN_ID_REGEX } from '@/config/settings-schema';
+import {
+  PLUGIN_ID_REGEX,
+  type IPluginsSettings,
+} from '@/config/settings-schema';
 
 export const PLUGIN_API_VERSION = 1 as const;
 export const MAX_PLUGIN_MANIFEST_BYTES = 64 * 1024;
@@ -112,4 +115,25 @@ export interface IPluginsCatalog {
   extensionPoints: IPluginExtensionPoint[];
   discovered: IDiscoveredPlugin[];
   invalid: IInvalidPluginManifest[];
+}
+
+export interface IPluginCatalogProvider {
+  discover(settings: IPluginsSettings): Promise<IPluginsCatalog>;
+}
+
+export function createEmptyPluginsCatalog(
+  settings: IPluginsSettings,
+  defaultPluginsDir: string,
+): IPluginsCatalog {
+  return {
+    apiVersion: PLUGIN_API_VERSION,
+    runtimeMode: 'sandboxed-web',
+    pluginsEnabled: settings.enabled,
+    allowLocalPlugins: settings.allowLocalPlugins,
+    preinstalledAvailable: false,
+    pluginsDir: settings.directory ?? defaultPluginsDir,
+    extensionPoints: [],
+    discovered: [],
+    invalid: [],
+  };
 }

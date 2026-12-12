@@ -1,26 +1,14 @@
 import { Module, RequestMethod } from '@nestjs/common';
-import type {
-  MiddlewareConsumer,
-  NestModule,
-  OnModuleInit,
-} from '@nestjs/common';
+import type { MiddlewareConsumer, NestModule } from '@nestjs/common';
+import { RejectPrototypePollutionGuard } from '@/common/guards/reject-prototype-pollution.guard';
 import { noStoreMiddleware } from '@/common/middleware/no-store.middleware';
 import { AppPathsModule } from '@/core/app-paths/app-paths.module';
 import { AuditLogModule } from '@/core/audit-log/audit-log.module';
 import { DomainEventsModule } from '@/core/events/domain-events.module';
 import { MutationGateModule } from '@/core/mutation-gate/mutation-gate.module';
 import { PathGuardModule } from '@/core/path-guard/path-guard.module';
-import { RejectPrototypePollutionGuard } from '@/settings/guards/reject-prototype-pollution.guard';
-import {
-  defaultPluginDnsLookup,
-  PLUGIN_INSTALLER_DNS_LOOKUP,
-  PluginInstallerService,
-} from '@/settings/plugins/plugin-installer.service';
-import {
-  createDefaultPluginRegistryFs,
-  PLUGIN_REGISTRY_FS,
-  PluginRegistryService,
-} from '@/settings/plugins/plugin-registry.service';
+import { PluginCatalogModule } from '@/core/plugins/plugin-catalog.module';
+import { PLUGIN_SETTINGS_STORE } from '@/settings/interfaces/plugin-settings-store.interface';
 import { SettingsController } from '@/settings/settings.controller';
 import { SettingsService } from '@/settings/settings.service';
 import { createSettingsFs, SETTINGS_FS } from '@/settings/storage/settings-fs';
@@ -32,32 +20,18 @@ import { createSettingsFs, SETTINGS_FS } from '@/settings/storage/settings-fs';
     DomainEventsModule,
     MutationGateModule,
     PathGuardModule,
+    PluginCatalogModule,
   ],
   controllers: [SettingsController],
   providers: [
     RejectPrototypePollutionGuard,
     { provide: SETTINGS_FS, useFactory: createSettingsFs },
-    {
-      provide: PLUGIN_REGISTRY_FS,
-      useFactory: createDefaultPluginRegistryFs,
-    },
-    {
-      provide: PLUGIN_INSTALLER_DNS_LOOKUP,
-      useValue: defaultPluginDnsLookup,
-    },
-    PluginRegistryService,
-    PluginInstallerService,
     SettingsService,
+    { provide: PLUGIN_SETTINGS_STORE, useExisting: SettingsService },
   ],
-  exports: [SettingsService, PluginRegistryService, PluginInstallerService],
+  exports: [SettingsService, PLUGIN_SETTINGS_STORE],
 })
-export class SettingsModule implements NestModule, OnModuleInit {
-  constructor(private readonly settingsService: SettingsService) {}
-
-  async onModuleInit(): Promise<void> {
-    await this.settingsService.initializePreinstalledPlugins();
-  }
-
+export class SettingsModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
     consumer
       .apply(noStoreMiddleware)

@@ -1,8 +1,13 @@
+import type { IPluginsSettings } from '@/config/settings-schema';
+
 export interface DomainEventMap {
   'file-ops.paths-deleted': {
     readonly deletedPaths: readonly string[];
   };
   'settings.scan-scope-changed': Record<string, never>;
+  'settings.plugins-reset': {
+    readonly plugins: IPluginsSettings;
+  };
   'scanner.project-drifted': {
     readonly path: string;
   };
