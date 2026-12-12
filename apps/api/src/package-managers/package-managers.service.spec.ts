@@ -309,15 +309,10 @@ describe('M9 service PC admission and finalization', () => {
       'result',
     ]);
   });
-  it.each([
-    'hasRunningScan',
-    'hasRunningMeasurement',
-    'hasRunningPreview',
-    'hasRunningAnalysis',
-  ] as const)('rejects reader %s before a write', async (reader) => {
+  it('rejects active readers before a write', async () => {
     const f = setup();
     const input = await ready(f);
-    f.readers[reader].mockReturnValue(true);
+    f.hasActiveReaders.mockReturnValue(true);
     const start = await f.service.execute(input);
     await expect(f.service.waitForPreflight(start.jobId)).rejects.toMatchObject(
       { statusCode: 409, details: { reason: 'READERS_RUNNING' } },

@@ -1,4 +1,5 @@
 import { ConfigService } from '@nestjs/config';
+import { DomainEventsService } from '@/core/events/domain-events.service';
 import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
 import * as nativeFs from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
@@ -27,24 +28,25 @@ jest.mock('node:fs/promises', () => ({
 function setup() {
   const f = pmIoFixture();
   const token = Symbol('TEST');
+  const refreshProject = jest.fn<Promise<void>, [{ path: string }]>(() =>
+    Promise.resolve(),
+  );
+  const invalidateAfterMutation = jest.fn<void, [{ path: string }]>();
+  const events = new DomainEventsService();
+  events.on('package-managers.pin-mutated', refreshProject);
+  events.on('package-managers.pin-mutated', invalidateAfterMutation);
   const bindings = {
     fs: f.fs,
     scanner: {
       getLatest: jest.fn(() => f.scan),
-      hasRunningScan: jest.fn(() => false),
-      refreshProject: jest.fn(() => Promise.resolve()),
-    },
-    disk: { hasRunningMeasurement: jest.fn(() => false) },
-    fileOps: { hasRunningPreview: jest.fn(() => false) },
-    projects: {
-      hasRunningAnalysis: jest.fn(() => false),
-      invalidateAfterMutation: jest.fn(),
     },
     gate: {
       assertIdle: jest.fn(),
       tryEnter: jest.fn(() => token),
       leave: jest.fn(),
+      hasActiveReaders: jest.fn(() => false),
     },
+    events,
     audit: { append: jest.fn(() => Promise.resolve()) },
     guard: {
       assertAllowed: jest.fn((file: string) =>
@@ -69,7 +71,15 @@ function setup() {
     }),
     host: { platform: 'win32', execPath: nodeFile, env: { PATH: pnpmPrefix } },
   } satisfies IPmRuntimeBindings;
-  return { ...f, bindings, runtime: createPmRuntime(bindings), token };
+  return {
+    ...f,
+    bindings,
+    events,
+    refreshProject,
+    invalidateAfterMutation,
+    runtime: createPmRuntime(bindings),
+    token,
+  };
 }
 describe('M9 runtime composition', () => {
   it('adapts native wx/writeFile/sync/close/rename/unlink and preserves read-handle nlink', async () => {
@@ -114,17 +124,15 @@ describe('M9 runtime composition', () => {
     expect(f.runtime.timeoutMs).toBeUndefined();
     expect(createPmFs).toBeInstanceOf(Function);
   });
-  it('shares the supplied gate and all four existing reader predicates', () => {
+  it('shares the supplied gate and delegates active reader checks', () => {
     const f = setup();
     expect(f.runtime.gate.tryEnter()).toBe(f.token);
     f.runtime.gate.leave(f.token);
     expect(f.bindings.gate.leave).toHaveBeenCalledWith(f.token);
-    for (const check of Object.values(f.runtime.readers))
-      expect(check()).toBe(false);
-    expect(f.bindings.scanner.hasRunningScan).toHaveBeenCalledTimes(1);
-    expect(f.bindings.disk.hasRunningMeasurement).toHaveBeenCalledTimes(1);
-    expect(f.bindings.fileOps.hasRunningPreview).toHaveBeenCalledTimes(1);
-    expect(f.bindings.projects.hasRunningAnalysis).toHaveBeenCalledTimes(1);
+    expect(f.runtime.hasActiveReaders()).toBe(false);
+    expect(f.bindings.gate.hasActiveReaders).toHaveBeenCalledTimes(1);
+    f.bindings.gate.hasActiveReaders.mockReturnValueOnce(true);
+    expect(f.runtime.hasActiveReaders()).toBe(true);
   });
   it('guards idle before context; resolves tools statically with partial availability and Yarn unsupported', async () => {
     const f = setup();
@@ -225,17 +233,15 @@ describe('M9 runtime composition', () => {
       }),
     });
   });
-  it('invalidates scanner and projects even if the first invalidation fails', async () => {
+  it('invalidates scanner and projects via domain events even if the first handler fails', async () => {
     const f = setup();
-    f.bindings.scanner.refreshProject.mockImplementation(() =>
+    f.refreshProject.mockImplementation(() =>
       Promise.reject(new Error('TEST failure')),
     );
     await expect(f.runtime.invalidate(root)).rejects.toMatchObject({
       details: { reason: 'CACHE_INVALIDATION_FAILED' },
     });
-    expect(f.bindings.projects.invalidateAfterMutation).toHaveBeenCalledWith(
-      root,
-    );
+    expect(f.invalidateAfterMutation).toHaveBeenCalledWith({ path: root });
   });
   it('keeps per-job signal isolation and a configured timeout without creating timers on construction', () => {
     const f = setup();

@@ -16,6 +16,7 @@ import {
 import type { ProjectScanSnapshot } from '@/core/toolchain/toolchain.types';
 import type { IProjectRegistry } from '@/core/npm-registry/npm-registry.types';
 import type { IAuditRecord } from '@/core/audit-log/interfaces/audit-log.types';
+import type { DomainEventsService } from '@/core/events/domain-events.service';
 import type { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
 import { PmRegistry } from '@/package-managers/discovery/pm-registry';
 import {
@@ -71,25 +72,19 @@ export function createPmFs(): IPmFs {
 }
 
 // Structural bindings avoid importing service/module implementations or a
-// process adapter. G4 injects the same singleton gate and existing readers.
+// process adapter. G4 injects the same singleton gate and domain event bus.
 export interface IPmRuntimeBindings {
   fs: IPmFs;
   scanner: {
     getLatest(): ProjectScanSnapshot | null;
-    hasRunningScan(): boolean;
-    refreshProject(path: string): Promise<void>;
-  };
-  disk: { hasRunningMeasurement(): boolean };
-  fileOps: { hasRunningPreview(): boolean };
-  projects: {
-    hasRunningAnalysis(): boolean;
-    invalidateAfterMutation(path: string): void;
   };
   gate: {
     assertIdle(): void;
     tryEnter(): symbol | null;
     leave(token: symbol): void;
+    hasActiveReaders(): boolean;
   };
+  events: Pick<DomainEventsService, 'emitAsync'>;
   guard: { assertAllowed(path: string): Promise<{ realPath: string }> };
   audit: { append(record: IAuditRecord): Promise<void> };
   registry: Pick<IProjectRegistry, 'getPackageMetadata'>;
@@ -195,31 +190,20 @@ export function createPmRuntime(bindings: IPmRuntimeBindings): IPmRuntime {
       tryEnter: () => bindings.gate.tryEnter(),
       leave: (token) => bindings.gate.leave(token),
     },
-    readers: {
-      hasRunningScan: () => bindings.scanner.hasRunningScan(),
-      hasRunningMeasurement: () => bindings.disk.hasRunningMeasurement(),
-      hasRunningPreview: () => bindings.fileOps.hasRunningPreview(),
-      hasRunningAnalysis: () => bindings.projects.hasRunningAnalysis(),
-    },
+    hasActiveReaders: () => bindings.gate.hasActiveReaders(),
     async invalidate(path) {
-      let failed = false;
       try {
-        await bindings.scanner.refreshProject(path);
+        await bindings.events.emitAsync('package-managers.pin-mutated', {
+          path,
+        });
       } catch {
-        failed = true;
-      }
-      try {
-        bindings.projects.invalidateAfterMutation(path);
-      } catch {
-        failed = true;
-      }
-      if (failed)
         throw new AppException(
           503,
           'Project refresh incomplete',
           'SERVICE_UNAVAILABLE',
           { reason: 'CACHE_INVALIDATION_FAILED' },
         );
+      }
     },
     audit: {
       write: (job, phase, details, operation = 'project-pin') =>

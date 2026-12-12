@@ -14,6 +14,7 @@ import {
   ValidationException,
 } from '@/common/exceptions/app.exception';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
+import { DomainEventsService } from '@/core/events/domain-events.service';
 import type {
   PathChecker,
   PathCheckResult,
@@ -339,6 +340,7 @@ function fixture(
     },
   );
   const gate = new MutationGateService();
+  const events = new DomainEventsService();
   const service = new ScannerService(
     config,
     guard as unknown as PathGuardService,
@@ -347,10 +349,13 @@ function fixture(
     cache,
     { peekCompletedSize: () => null } as unknown as DiskUsageService,
     gate,
+    undefined,
+    events,
   );
   return {
     service,
     gate,
+    events,
     config,
     cache,
     load,
@@ -1725,6 +1730,8 @@ describe('ScannerService.flushCache, refreshProjectWithStatus & verifyLatestScan
       ),
       clearCache: jest.fn<void, []>(),
     };
+    const events = new DomainEventsService();
+    events.on('scanner.project-drifted', () => disk.clearCache());
     const service = new ScannerService(
       f.config,
       f.guard as unknown as PathGuardService,
@@ -1733,6 +1740,8 @@ describe('ScannerService.flushCache, refreshProjectWithStatus & verifyLatestScan
       f.cache,
       disk as unknown as DiskUsageService,
       f.gate,
+      undefined,
+      events,
     );
     const result: IStoredScanResult = {
       scanId,
@@ -2414,5 +2423,49 @@ describe('ScannerService.flushCache, refreshProjectWithStatus & verifyLatestScan
     ).rejects.toThrow('disk full');
     expect(f2.service.getLatest()).toEqual(beforeLatest);
     expect(f2.disk.clearCache).not.toHaveBeenCalled();
+  });
+
+  it('acquires and releases reader leases across scan lifecycle and handles domain events while write lock is held', async () => {
+    const f = fixture();
+    expect(f.gate.hasActiveReaders()).toBe(false);
+    const active = f.service.startScan();
+    expect(f.gate.hasActiveReaders()).toBe(true);
+    await tick();
+    f.walks[0].task.resolve(snapshot());
+    await tick();
+    expect(f.gate.hasActiveReaders()).toBe(false);
+
+    const cancelled = f.service.startScan();
+    expect(f.gate.hasActiveReaders()).toBe(true);
+    f.service.cancelScan(cancelled.scanId);
+    expect(f.gate.hasActiveReaders()).toBe(false);
+    expect(active.scanId).not.toBe(cancelled.scanId);
+
+    // Refinement 2: post-mutation domain event listeners must execute cleanly while writeToken is held.
+    const projectDir = f.service.getLatest().projects[0].path;
+    const writeToken = f.gate.tryEnter()!;
+    await f.events.emitAsync('npm-runner.refresh-project', {
+      path: projectDir,
+    });
+    await f.events.emitAsync('package-managers.pin-mutated', {
+      path: projectDir,
+    });
+    await f.events.emitBestEffortAsync('file-ops.paths-deleted', {
+      deletedPaths: [projectDir],
+    });
+    expect(f.service.getLatest().projects).toHaveLength(0);
+
+    await f.events.emitAsync('settings.scan-scope-changed', {});
+    expect(f.clear).toHaveBeenCalledTimes(1);
+    expect(() => f.service.getLatest()).toThrow(NotFoundException);
+    expect(f.gate.isBusy()).toBe(true);
+    f.gate.leave(writeToken);
+
+    await f.service.onModuleDestroy();
+    const afterDestroy = await f.events.emitBestEffortAsync(
+      'npm-runner.refresh-project',
+      { path: `${root}\\demo` },
+    );
+    expect(afterDestroy.handlerCount).toBe(0);
   });
 });

@@ -47,6 +47,8 @@ export type ProjectAnalyzer = (
 export interface IProjectsLifecycleDeps {
   getLatest(): ProjectScanSnapshot;
   assertIdle(): void;
+  enterRead?(): symbol;
+  leaveRead?(token: symbol): void;
   peekCompletedSize(
     canonicalPath: string,
   ): { sizeBytes: number; measuredAt: string } | null;

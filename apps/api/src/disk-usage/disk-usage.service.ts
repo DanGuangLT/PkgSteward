@@ -16,6 +16,7 @@ import {
 } from '@/common/utils/path.util';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
+import { DomainEventsService } from '@/core/events/domain-events.service';
 import { DISK_FS, type IDiskFs } from '@/core/fs/disk-fs';
 import { DiskUsageCache } from '@/disk-usage/cache/disk-usage-cache';
 import { DISK_WALKER } from '@/disk-usage/traversal/disk-usage-walker';
@@ -53,12 +54,14 @@ interface IActiveMeasurement {
   rootMtimeNs: bigint;
   fingerprint: string;
   controller: AbortController;
+  readToken?: symbol;
 }
 
 @Injectable()
 export class DiskUsageService implements IDiskUsageService, OnModuleDestroy {
   private readonly logger = new Logger(DiskUsageService.name);
   private readonly platform = toPathPlatform();
+  private readonly unsubscribers: (() => void)[] = [];
   private current?: IActiveMeasurement;
   private closed = false;
 
@@ -71,7 +74,25 @@ export class DiskUsageService implements IDiskUsageService, OnModuleDestroy {
     @Optional()
     @Inject(DISK_MARKER_FS)
     private readonly markerFs?: IDiskMarkerFs,
-  ) {}
+    @Optional() private readonly events?: DomainEventsService,
+  ) {
+    if (this.events) {
+      this.unsubscribers.push(
+        this.events.on('file-ops.paths-deleted', () => {
+          this.clearCache();
+        }),
+        this.events.on('settings.scan-scope-changed', () => {
+          this.clearCache();
+        }),
+        this.events.on('scanner.project-drifted', () => {
+          this.clearCache();
+        }),
+        this.events.on('npm-runner.clear-disk-usage', () => {
+          this.clearCache();
+        }),
+      );
+    }
+  }
 
   async start({
     path,
@@ -169,15 +190,26 @@ export class DiskUsageService implements IDiskUsageService, OnModuleDestroy {
     // Giữ slot trước await tiếp theo để hai start không cùng chạy walker.
     this.current = active;
     if (!cached) {
-      void this.run(active).catch((error: unknown) => {
-        // Promise của job đã huỷ/bị thay settle muộn là bình thường, không log lỗi.
-        if (!this.isRunning(active)) return;
-        this.logger.error(
-          'Disk usage measurement failed',
-          error instanceof Error ? error.stack : error,
-        );
-        this.finish(active, 'failed');
-      });
+      const readToken = this.gate.enterRead();
+      active.readToken = readToken;
+      try {
+        void this.run(active).catch((error: unknown) => {
+          // Promise của job đã huỷ/bị thay settle muộn là bình thường, không log lỗi.
+          if (!this.isRunning(active)) return;
+          this.logger.error(
+            'Disk usage measurement failed',
+            error instanceof Error ? error.stack : error,
+          );
+          this.finish(active, 'failed');
+        });
+      } catch (error) {
+        this.gate.leaveRead(readToken);
+        active.readToken = undefined;
+        if (this.current === active) {
+          this.current = undefined;
+        }
+        throw error;
+      }
     }
     return { jobId, status: job.status };
   }
@@ -389,6 +421,10 @@ export class DiskUsageService implements IDiskUsageService, OnModuleDestroy {
     snapshot?: IDiskUsageJob,
   ): void {
     if (!this.isRunning(active)) return;
+    if (active.readToken) {
+      this.gate.leaveRead(active.readToken);
+      active.readToken = undefined;
+    }
     active.job = structuredClone(snapshot ?? active.job);
     active.job.status = status;
     active.job.partial = status !== 'completed' || active.job.partial;
@@ -413,6 +449,8 @@ export class DiskUsageService implements IDiskUsageService, OnModuleDestroy {
   }
 
   onModuleDestroy(): void {
+    for (const unsubscribe of this.unsubscribers) unsubscribe();
+    this.unsubscribers.length = 0;
     this.closed = true;
     if (this.current) this.finish(this.current, 'cancelled');
   }

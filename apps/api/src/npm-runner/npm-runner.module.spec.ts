@@ -1,5 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { win32 } from 'node:path';
+import { DomainEventsService } from '@/core/events/domain-events.service';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
 import type { IProcessSnapshot } from '@/platform/interfaces/process-snapshot.interface';
@@ -48,31 +49,25 @@ describe('createNpmRunnerRuntime native staging wiring', () => {
       capture: jest.fn().mockResolvedValue({ status: 'ok', processes: [] }),
     };
     const invalidateAllAfterMutation = jest.fn();
+    const events = new DomainEventsService();
+    events.on('npm-runner.stale-analysis', (event) => {
+      if (event.scope === 'all') invalidateAllAfterMutation();
+    });
     return {
       input,
       appInstallDir,
       processes,
       snapshot,
+      events,
       invalidateAllAfterMutation,
       bindings: {
         fs: input.deps.fs,
         processes,
         scanner: {
           getLatest: jest.fn(),
-          hasRunningScan: () => false,
-          refreshProject: jest.fn().mockResolvedValue(undefined),
-        },
-        disk: {
-          hasRunningMeasurement: () => false,
-          clearCache: jest.fn(),
-        },
-        fileOps: { hasRunningPreview: () => false },
-        projects: {
-          hasRunningAnalysis: () => false,
-          invalidateAfterMutation: jest.fn(),
-          invalidateAllAfterMutation,
         },
         gate: new MutationGateService(),
+        events,
         audit: { append: jest.fn().mockResolvedValue(undefined) },
         guard: {
           assertAllowed: jest.fn((p: string) =>
@@ -119,6 +114,10 @@ describe('createNpmRunnerRuntime native staging wiring', () => {
     });
     runtime.invalidation.staleAllAnalyses?.();
     expect(f.invalidateAllAfterMutation).toHaveBeenCalledTimes(1);
+    const readToken = f.bindings.gate.enterRead();
+    expect(runtime.hasActiveReaders()).toBe(true);
+    f.bindings.gate.leaveRead(readToken);
+    expect(runtime.hasActiveReaders()).toBe(false);
     await runtime.audit.writeRecoveryIntent?.('op-1', {
       active: true,
       reason: 'UNRESOLVED_NATIVE_SESSION',

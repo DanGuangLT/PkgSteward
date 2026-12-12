@@ -12,6 +12,7 @@ import * as pathUtil from '@/common/utils/path.util';
 import type { IGuardedPath } from '@/core/path-guard/interfaces/path-guard.types';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
+import { DomainEventsService } from '@/core/events/domain-events.service';
 import { createDiskFs, DISK_FS, type IDiskFs } from '@/core/fs/disk-fs';
 import { DiskUsageCache } from '@/disk-usage/cache/disk-usage-cache';
 import { DiskUsageService } from '@/disk-usage/disk-usage.service';
@@ -129,15 +130,19 @@ const fixture = () => {
   const clearCached = jest.spyOn(cache, 'clear');
   const peekCached = jest.spyOn(cache, 'peekCompletedSize');
   const gate = new MutationGateService();
+  const events = new DomainEventsService();
   const service = new DiskUsageService(
     guard as unknown as PathGuardService,
     walker,
     fs,
     cache,
     gate,
+    undefined,
+    events,
   );
   return {
     gate,
+    events,
     guard,
     matcher,
     fs,
@@ -1338,5 +1343,54 @@ describe('DiskUsageService', () => {
       partial: true,
     });
     expect(service.peekCompletedSize(root)).toBeNull();
+  });
+
+  it('tracks reader leases only for live walks and clears cache on domain events even under a held write lock', async () => {
+    const f = fixture();
+    expect(f.gate.hasActiveReaders()).toBe(false);
+
+    const first = await f.service.start({ path: root });
+    expect(f.gate.hasActiveReaders()).toBe(true);
+    await tick();
+    f.walks[0].task.resolve(done(f.walks[0].initial));
+    await tick();
+    expect(f.gate.hasActiveReaders()).toBe(false);
+    expect(f.service.peekCompletedSize(root)).not.toBeNull();
+    const completed = f.service.get(first.jobId);
+
+    // Cache hit returns immediately without opening a reader lease.
+    const hit = await f.service.start({ path: root });
+    expect(f.service.get(hit.jobId).cacheHit).toBe(true);
+    expect(f.gate.hasActiveReaders()).toBe(false);
+
+    const writeToken = f.gate.tryEnter()!;
+    await f.events.emitBestEffortAsync('file-ops.paths-deleted', {
+      deletedPaths: [root],
+    });
+    expect(f.service.peekCompletedSize(root)).toBeNull();
+
+    f.cache.put(completed, 10n);
+    await f.events.emitAsync('settings.scan-scope-changed', {});
+    expect(f.service.peekCompletedSize(root)).toBeNull();
+
+    f.cache.put(completed, 10n);
+    f.events.emitSync('scanner.project-drifted', { path: root });
+    expect(f.service.peekCompletedSize(root)).toBeNull();
+
+    f.cache.put(completed, 10n);
+    f.events.emitSync('npm-runner.clear-disk-usage', {});
+    expect(f.service.peekCompletedSize(root)).toBeNull();
+    expect(f.gate.isBusy()).toBe(true);
+    f.gate.leave(writeToken);
+
+    // onModuleDestroy cancels an active walk (releasing the lease) and unsubscribes listeners.
+    const second = await f.service.start({ path: root, force: true });
+    expect(second.status).toBe('running');
+    expect(f.gate.hasActiveReaders()).toBe(true);
+    f.service.onModuleDestroy();
+    expect(f.gate.hasActiveReaders()).toBe(false);
+    f.cache.put(completed, 10n);
+    f.events.emitSync('npm-runner.clear-disk-usage', {});
+    expect(f.service.peekCompletedSize(root)).not.toBeNull();
   });
 });

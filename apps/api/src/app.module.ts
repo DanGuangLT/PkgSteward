@@ -12,6 +12,7 @@ import { ThrottlerConfigModule } from '@/core/throttler-config.module';
 import { AppPathsModule } from '@/core/app-paths/app-paths.module';
 import { AuditLogModule } from '@/core/audit-log/audit-log.module';
 import { MutationGateModule } from '@/core/mutation-gate/mutation-gate.module';
+import { DomainEventsModule } from '@/core/events/domain-events.module';
 import { PlatformModule } from '@/platform/platform.module';
 import { PathGuardModule } from '@/core/path-guard/path-guard.module';
 import { DiskFsModule } from '@/core/fs/disk-fs.module';
@@ -33,6 +34,7 @@ import { NodeRuntimeModule } from '@/node-runtime/node-runtime.module';
     AppPathsModule,
     AuditLogModule,
     MutationGateModule,
+    DomainEventsModule,
     PlatformModule,
     PathGuardModule,
     DiskFsModule,

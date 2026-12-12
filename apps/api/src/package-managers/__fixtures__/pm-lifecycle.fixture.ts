@@ -63,12 +63,7 @@ export function pmLifecycleFixture(npmVersion = '11.17.0') {
     Parameters<IPmRuntime['cleanupTemp']>
   >((temp) => cleanupPmTemp(temp, io.deps));
   const invalidate = jest.fn<Promise<void>, [string]>(() => Promise.resolve());
-  const readers = {
-    hasRunningScan: jest.fn(() => false),
-    hasRunningMeasurement: jest.fn(() => false),
-    hasRunningPreview: jest.fn(() => false),
-    hasRunningAnalysis: jest.fn(() => false),
-  };
+  const hasActiveReaders = jest.fn(() => false);
   const runtime: IPmRuntime = {
     projectDeps: (signal) => ({ ...io.deps, signal, now }),
     readProject: (path, signal) => {
@@ -79,7 +74,7 @@ export function pmLifecycleFixture(npmVersion = '11.17.0') {
     cleanupTemp,
     registry: new PmRegistry({ getPackageMetadata }, now),
     gate,
-    readers,
+    hasActiveReaders,
     audit,
     invalidate,
     timeoutMs: undefined,
@@ -96,7 +91,7 @@ export function pmLifecycleFixture(npmVersion = '11.17.0') {
     commit,
     cleanupTemp,
     invalidate,
-    readers,
+    hasActiveReaders,
     audit,
     getPackageMetadata,
     advance: (ms: number) => {

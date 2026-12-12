@@ -335,14 +335,7 @@ export class PackageManagersService
       throw refusePm('RUNNING');
   }
   private assertReaders(): void {
-    const readers = this.runtime.readers;
-    if (
-      readers.hasRunningScan() ||
-      readers.hasRunningMeasurement() ||
-      readers.hasRunningPreview() ||
-      readers.hasRunningAnalysis()
-    )
-      throw refusePm('READERS_RUNNING');
+    if (this.runtime.hasActiveReaders()) throw refusePm('READERS_RUNNING');
   }
   private require(id: string): IActivePm {
     if (!this.current || this.current.activity.snapshot().jobId !== id)

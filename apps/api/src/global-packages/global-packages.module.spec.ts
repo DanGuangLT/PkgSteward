@@ -104,7 +104,7 @@ describe('GlobalPackagesModule runtime bindings', () => {
     expect(b.launchProcess).not.toHaveBeenCalled();
   });
 
-  it('imports reader modules without NpmRunnerModule and forwards hasActiveReaders', () => {
+  it('imports reader/infrastructure modules without NpmRunnerModule, DiskUsageModule, FileOpsModule, or ProjectsModule and forwards hasActiveReaders', () => {
     const imports = (Reflect.getMetadata('imports', GlobalPackagesModule) ??
       []) as { name?: string }[];
     const names = imports.map((entry) => entry.name);
@@ -113,12 +113,16 @@ describe('GlobalPackagesModule runtime bindings', () => {
         'PlatformModule',
         'MutationGateModule',
         'ScannerModule',
+      ]),
+    );
+    expect(names).not.toEqual(
+      expect.arrayContaining([
+        'NpmRunnerModule',
         'DiskUsageModule',
         'FileOpsModule',
         'ProjectsModule',
       ]),
     );
-    expect(names).not.toEqual(expect.arrayContaining(['NpmRunnerModule']));
 
     const b = bindings();
     const hasActiveReaders = jest.fn(() => true);

@@ -42,6 +42,7 @@ import {
   wrapDataDirWriteError,
 } from '@/core/app-paths/app-paths.util';
 import { AuditLogService } from '@/core/audit-log/audit-log.service';
+import { DomainEventsService } from '@/core/events/domain-events.service';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
 import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
@@ -49,10 +50,6 @@ import {
   DRIVE_DETECTOR,
   type IDriveDetector,
 } from '@/platform/interfaces/drive-detector.interface';
-import { DiskUsageService } from '@/disk-usage/disk-usage.service';
-import { FileOpsService } from '@/file-ops/file-ops.service';
-import { ProjectsService } from '@/projects/projects.service';
-import { ScannerService } from '@/scanner/scanner.service';
 import type {
   IPluginManifest,
   IPluginsCatalog,
@@ -151,10 +148,7 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
     private readonly pathGuard: PathGuardService,
     private readonly auditLog: AuditLogService,
     private readonly gate: MutationGateService,
-    private readonly scanner: ScannerService,
-    private readonly diskUsage: DiskUsageService,
-    private readonly fileOps: FileOpsService,
-    private readonly projects: ProjectsService,
+    private readonly events: DomainEventsService,
     private readonly pluginRegistry: PluginRegistryService,
     private readonly pluginInstaller: PluginInstallerService,
     @Optional()
@@ -815,12 +809,7 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
   }
 
   private assertNoActiveReaders(): void {
-    if (
-      this.scanner.hasRunningScan() ||
-      this.diskUsage.hasRunningMeasurement() ||
-      this.fileOps.hasRunningPreview() ||
-      this.projects.hasRunningAnalysis()
-    ) {
+    if (this.gate.hasActiveReaders()) {
       throw new ConflictException(
         'Cannot apply settings while a scan, disk measurement, file preview, or project analysis is running',
       );
@@ -1466,9 +1455,7 @@ export class SettingsService implements ISettingsService, OnModuleDestroy {
       prevDoc.runtime.maxScanDepth !== nextDoc.runtime.maxScanDepth ||
       liveRuntime.maxScanDepth !== nextDoc.runtime.maxScanDepth
     ) {
-      await this.scanner.invalidateForConfigChange();
-      this.diskUsage.clearCache();
-      this.projects.invalidateAllAfterMutation();
+      await this.events.emitAsync('settings.scan-scope-changed', {});
     }
   }
 

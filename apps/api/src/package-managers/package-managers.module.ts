@@ -7,17 +7,13 @@ import { AuditLogModule } from '@/core/audit-log/audit-log.module';
 import { AuditLogService } from '@/core/audit-log/audit-log.service';
 import { MutationGateModule } from '@/core/mutation-gate/mutation-gate.module';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
+import { DomainEventsModule } from '@/core/events/domain-events.module';
+import { DomainEventsService } from '@/core/events/domain-events.service';
 import { PathGuardModule } from '@/core/path-guard/path-guard.module';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
 import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
 import { ScannerModule } from '@/scanner/scanner.module';
 import { ScannerService } from '@/scanner/scanner.service';
-import { DiskUsageModule } from '@/disk-usage/disk-usage.module';
-import { DiskUsageService } from '@/disk-usage/disk-usage.service';
-import { FileOpsModule } from '@/file-ops/file-ops.module';
-import { FileOpsService } from '@/file-ops/file-ops.service';
-import { ProjectsModule } from '@/projects/projects.module';
-import { ProjectsService } from '@/projects/projects.service';
 import { ProjectRegistry } from '@/core/npm-registry/project-registry';
 import { PM_FS, PM_RUNTIME } from '@/package-managers/interfaces/pm.runtime';
 import type {
@@ -34,10 +30,8 @@ import { PackageManagersController } from '@/package-managers/package-managers.c
 @Module({
   imports: [
     ScannerModule,
-    DiskUsageModule,
-    FileOpsModule,
-    ProjectsModule,
     MutationGateModule,
+    DomainEventsModule,
     AppPathsModule,
     AuditLogModule,
     PathGuardModule,
@@ -54,10 +48,8 @@ import { PackageManagersController } from '@/package-managers/package-managers.c
       inject: [
         PM_FS,
         ScannerService,
-        DiskUsageService,
-        FileOpsService,
-        ProjectsService,
         MutationGateService,
+        DomainEventsService,
         PathGuardService,
         AuditLogService,
         ConfigService,
@@ -67,10 +59,8 @@ import { PackageManagersController } from '@/package-managers/package-managers.c
       useFactory: (
         fs: IPmFs,
         scanner: ScannerService,
-        disk: DiskUsageService,
-        fileOps: FileOpsService,
-        projects: ProjectsService,
         gate: MutationGateService,
+        events: DomainEventsService,
         guard: PathGuardService,
         audit: AuditLogService,
         config: ConfigService,
@@ -80,10 +70,8 @@ import { PackageManagersController } from '@/package-managers/package-managers.c
         createPmRuntime({
           fs,
           scanner,
-          disk,
-          fileOps,
-          projects,
           gate,
+          events,
           guard,
           audit,
           config,

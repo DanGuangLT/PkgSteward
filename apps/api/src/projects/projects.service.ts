@@ -1,6 +1,7 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { OnModuleDestroy } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { DomainEventsService } from '@/core/events/domain-events.service';
 import {
   AppException,
   NotFoundException,
@@ -48,17 +49,41 @@ interface IActiveAnalysis {
   input: IProjectInput;
   controller: AbortController;
   timer?: ReturnType<typeof setTimeout>;
+  readToken?: symbol;
 }
 
 @Injectable()
 export class ProjectsService implements IProjectsService, OnModuleDestroy {
   private readonly logger = new Logger(ProjectsService.name);
+  private readonly unsubscribers: (() => void)[] = [];
   private current?: IActiveAnalysis;
   private closed = false;
 
   constructor(
     @Inject(PROJECT_RUNTIME) private readonly runtime: IProjectsRuntime,
-  ) {}
+    @Optional() private readonly events?: DomainEventsService,
+  ) {
+    if (this.events) {
+      this.unsubscribers.push(
+        this.events.on('file-ops.paths-deleted', ({ deletedPaths }) => {
+          this.markStaleForDeletedPaths(deletedPaths);
+        }),
+        this.events.on('settings.scan-scope-changed', () => {
+          this.invalidateAllAfterMutation();
+        }),
+        this.events.on('package-managers.pin-mutated', ({ path }) => {
+          this.invalidateAfterMutation(path);
+        }),
+        this.events.on('npm-runner.stale-analysis', (event) => {
+          if (event.scope === 'all') {
+            this.invalidateAllAfterMutation();
+          } else {
+            this.invalidateAfterMutation(event.path);
+          }
+        }),
+      );
+    }
+  }
 
   async detail(path: string): Promise<IProjectDetail> {
     this.assertOpen();
@@ -200,20 +225,35 @@ export class ProjectsService implements IProjectsService, OnModuleDestroy {
     };
     const active: IActiveAnalysis = { job, input, controller };
     this.current = active;
-    if (this.runtime.lifecycle.timeoutMs !== undefined) {
-      active.timer = setTimeout(() => {
-        this.finish(active, 'timed_out', 'TIMED_OUT');
-      }, this.runtime.lifecycle.timeoutMs);
-    }
-    void this.run(active).catch(() => {
-      if (!this.isRunning(active)) return;
-      this.logger.error({
-        jobId: active.job.jobId,
-        phase: active.job.phase,
-        code: 'INTERNAL_SERVER_ERROR',
+    const readToken = this.runtime.lifecycle.enterRead?.();
+    active.readToken = readToken;
+    try {
+      if (this.runtime.lifecycle.timeoutMs !== undefined) {
+        active.timer = setTimeout(() => {
+          this.finish(active, 'timed_out', 'TIMED_OUT');
+        }, this.runtime.lifecycle.timeoutMs);
+      }
+      void this.run(active).catch(() => {
+        if (!this.isRunning(active)) return;
+        this.logger.error({
+          jobId: active.job.jobId,
+          phase: active.job.phase,
+          code: 'INTERNAL_SERVER_ERROR',
+        });
+        this.finish(active, 'failed', 'INTERNAL_SERVER_ERROR');
       });
-      this.finish(active, 'failed', 'INTERNAL_SERVER_ERROR');
-    });
+    } catch (error) {
+      if (active.timer !== undefined) clearTimeout(active.timer);
+      active.timer = undefined;
+      if (readToken) {
+        this.runtime.lifecycle.leaveRead?.(readToken);
+        active.readToken = undefined;
+      }
+      if (this.current === active) {
+        this.current = undefined;
+      }
+      throw error;
+    }
     return { jobId: job.jobId, status: job.status };
   }
 
@@ -292,6 +332,8 @@ export class ProjectsService implements IProjectsService, OnModuleDestroy {
   }
 
   onModuleDestroy(): void {
+    for (const unsubscribe of this.unsubscribers) unsubscribe();
+    this.unsubscribers.length = 0;
     this.closed = true;
     if (this.current) this.finish(this.current, 'cancelled', 'CANCELLED');
   }
@@ -441,6 +483,10 @@ export class ProjectsService implements IProjectsService, OnModuleDestroy {
     code: ProjectAnalysisCode | null,
   ): void {
     if (!this.isRunning(active)) return;
+    if (active.readToken) {
+      this.runtime.lifecycle.leaveRead?.(active.readToken);
+      active.readToken = undefined;
+    }
     active.job.status = status;
     active.job.phase = 'done';
     active.job.finishedAt = this.runtime.lifecycle.now().toISOString();

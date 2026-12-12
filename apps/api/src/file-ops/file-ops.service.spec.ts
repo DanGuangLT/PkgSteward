@@ -7,6 +7,7 @@ import {
 import * as paths from '@/common/utils/path.util';
 import type { AuditLogService } from '@/core/audit-log/audit-log.service';
 import type { IAuditRecord } from '@/core/audit-log/interfaces/audit-log.types';
+import { DomainEventsService } from '@/core/events/domain-events.service';
 import type { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import type { PathGuardService } from '@/core/path-guard/path-guard.service';
 import type {
@@ -15,7 +16,6 @@ import type {
 } from '@/core/path-guard/interfaces/path-guard.types';
 import type { IRisk } from '@/core/risk/interfaces/risk.types';
 import type { IDiskFs } from '@/core/fs/disk-fs';
-import type { DiskUsageService } from '@/disk-usage/disk-usage.service';
 import * as discovery from '@/file-ops/discovery/cleanup-discovery';
 import * as deleter from '@/core/file-deletion/delete-target';
 import * as assessment from '@/file-ops/assessment/file-ops-assessment';
@@ -37,7 +37,6 @@ import { OperationStore } from '@/file-ops/stores/operation-store';
 import { PreviewStore } from '@/file-ops/stores/preview-store';
 import type { IProcessSnapshot } from '@/platform/interfaces/process-snapshot.interface';
 import type { IRecycleBin } from '@/platform/interfaces/recycle-bin.interface';
-import type { ProjectsService } from '@/projects/projects.service';
 import type { IScanResult } from '@/scanner/interfaces/scanner.types';
 import type { ScannerService } from '@/scanner/scanner.service';
 
@@ -202,15 +201,36 @@ function fixture() {
     hasRunningAnalysis: jest.fn(() => false),
   };
   const gateToken = Symbol('TEST-mutation');
+  const readTokens = new Set<symbol>();
   const gate = {
     assertIdle: jest.fn(),
     tryEnter: jest.fn<symbol | null, []>(() => gateToken),
     leave: jest.fn<void, [symbol]>(),
+    enterRead: jest.fn<symbol, []>(() => {
+      const token = Symbol('TEST-read');
+      readTokens.add(token);
+      return token;
+    }),
+    leaveRead: jest.fn<void, [symbol]>((token) => {
+      readTokens.delete(token);
+    }),
+    hasActiveReaders: jest.fn<boolean, []>(() => readTokens.size > 0),
   };
   const diskUsage = {
     hasRunningMeasurement: jest.fn(() => false),
     clearCache: jest.fn<void, []>(),
   };
+  const domainEvents = new DomainEventsService();
+  domainEvents.on('file-ops.paths-deleted', async ({ deletedPaths }) => {
+    scanner.applyDeletions(deletedPaths);
+    await scanner.flushCache();
+  });
+  domainEvents.on('file-ops.paths-deleted', ({ deletedPaths }) => {
+    projects.markStaleForDeletedPaths(deletedPaths);
+  });
+  domainEvents.on('file-ops.paths-deleted', () => {
+    diskUsage.clearCache();
+  });
   const audit = {
     append: jest
       .fn<Promise<void>, [IAuditRecord]>()
@@ -300,16 +320,16 @@ function fixture() {
     diskFs,
     git as unknown as GitProbe,
     processes,
-    diskUsage as unknown as DiskUsageService,
     audit as unknown as AuditLogService,
     recycleBin,
-    projects as unknown as ProjectsService,
+    domainEvents,
   );
   return {
     service,
     scan,
     scanner,
     projects,
+    domainEvents,
     gate,
     guard,
     fs,
@@ -643,15 +663,14 @@ describe('FileOpsService execute validation and concurrency', () => {
     },
   );
 
-  it.each(['scan', 'measurement', 'preview', 'analysis'] as const)(
+  it.each(['reader_lease', 'preview'] as const)(
     'rejects a running %s before preflight',
     async (busy) => {
       const f = await executeFixture();
-      if (busy === 'scan') f.scanner.hasRunningScan.mockReturnValue(true);
-      if (busy === 'measurement')
-        f.diskUsage.hasRunningMeasurement.mockReturnValue(true);
-      if (busy === 'analysis')
-        f.projects.hasRunningAnalysis.mockReturnValue(true);
+      let readerToken: symbol | undefined;
+      if (busy === 'reader_lease') {
+        readerToken = f.gate.enterRead();
+      }
       let otherPreview: string | undefined;
       if (busy === 'preview') {
         f.assess.mockReturnValue(
@@ -663,6 +682,7 @@ describe('FileOpsService execute validation and concurrency', () => {
         f.assess.mockClear();
       }
       await expectExecuteError(f, f.input, 409, 'CONFLICT');
+      if (readerToken) f.gate.leaveRead(readerToken);
       if (otherPreview) f.service.cancelPreview(otherPreview);
     },
   );
@@ -684,12 +704,8 @@ describe('FileOpsService execute validation and concurrency', () => {
   it('checks readers and acquires the gate synchronously before awaiting preflight', async () => {
     const f = await executeFixture();
     const waiting = deferred<assessment.IAssessedTarget[]>();
-    f.scanner.hasRunningScan.mockImplementation(() => {
-      f.events.push('scan-idle');
-      return false;
-    });
-    f.diskUsage.hasRunningMeasurement.mockImplementation(() => {
-      f.events.push('disk-idle');
+    f.gate.hasActiveReaders.mockImplementation(() => {
+      f.events.push('readers-idle');
       return false;
     });
     f.assess.mockImplementation(() => {
@@ -708,10 +724,9 @@ describe('FileOpsService execute validation and concurrency', () => {
       (value) => ({ value }),
       (error: unknown) => ({ error }),
     );
-    expect(f.scanner.hasRunningScan).toHaveBeenCalledTimes(1);
-    expect(f.diskUsage.hasRunningMeasurement).toHaveBeenCalledTimes(1);
+    expect(f.gate.hasActiveReaders).toHaveBeenCalled();
     expect(f.gate.tryEnter).toHaveBeenCalledTimes(1);
-    expect(f.events).toEqual(['scan-idle', 'disk-idle', 'enter', 'assess']);
+    expect(f.events).toEqual(['readers-idle', 'enter', 'assess']);
     await expect(f.service.startExecute(f.input)).rejects.toMatchObject({
       code: 'CONFLICT',
     });
@@ -1314,8 +1329,7 @@ describe('FileOpsService execute operations and replay', () => {
         assess: f.assess.mock.calls.length,
       };
       // Replay bypasses new confirmation and reader conflicts, since it cannot delete again.
-      f.scanner.hasRunningScan.mockReturnValue(true);
-      f.diskUsage.hasRunningMeasurement.mockReturnValue(true);
+      f.gate.hasActiveReaders.mockReturnValue(true);
       const replay = await f.service.startExecute({
         previewId: f.previewId,
         paths: [EXEC_B, EXEC_A],
@@ -3099,5 +3113,17 @@ describe('FileOpsService summary and tree', () => {
       'cancelled',
     );
     expect(f2.gate.leave).toHaveBeenCalledWith(f2.gateToken);
+  });
+
+  it('acquires and releases a gate reader lease during preview execution', () => {
+    const f = fixture();
+    f.assess.mockReturnValue(deferred<assessment.IAssessedTarget[]>().promise);
+    expect(f.gate.hasActiveReaders()).toBe(false);
+    const started = f.service.startDeletePreview({ paths: [EXEC_A] });
+    expect(f.gate.enterRead).toHaveBeenCalledTimes(1);
+    expect(f.gate.hasActiveReaders()).toBe(true);
+    f.service.cancelPreview(started.previewId);
+    expect(f.gate.leaveRead).toHaveBeenCalledTimes(1);
+    expect(f.gate.hasActiveReaders()).toBe(false);
   });
 });

@@ -43,10 +43,6 @@ import {
 import { AuditLogService } from '@/core/audit-log/audit-log.service';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
-import { DiskUsageService } from '@/disk-usage/disk-usage.service';
-import { FileOpsService } from '@/file-ops/file-ops.service';
-import { ProjectsService } from '@/projects/projects.service';
-import { ScannerService } from '@/scanner/scanner.service';
 import type {
   IPluginInstallPreviewResponse,
   IPluginUninstallPreviewResponse,
@@ -348,10 +344,6 @@ export class PluginInstallerService implements OnModuleInit, OnModuleDestroy {
     private readonly pathGuard: PathGuardService,
     private readonly auditLog: AuditLogService,
     private readonly gate: MutationGateService,
-    @Optional() private readonly scanner?: ScannerService,
-    @Optional() private readonly diskUsage?: DiskUsageService,
-    @Optional() private readonly fileOps?: FileOpsService,
-    @Optional() private readonly projects?: ProjectsService,
     @Optional() private readonly appPaths?: AppPathsService,
   ) {}
 
@@ -434,12 +426,7 @@ export class PluginInstallerService implements OnModuleInit, OnModuleDestroy {
   }
 
   private assertNoActiveReaders(): void {
-    if (
-      this.scanner?.hasRunningScan() ||
-      this.diskUsage?.hasRunningMeasurement() ||
-      this.fileOps?.hasRunningPreview() ||
-      this.projects?.hasRunningAnalysis()
-    ) {
+    if (this.gate.hasActiveReaders()) {
       throw new ConflictException(
         'Cannot modify plugins while a scan, disk measurement, file preview, or project analysis is running',
       );

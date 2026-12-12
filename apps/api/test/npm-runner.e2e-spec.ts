@@ -26,11 +26,9 @@ import { AuditLogService } from '@/core/audit-log/audit-log.service';
 import { AppPathsService } from '@/core/app-paths/app-paths.service';
 import type { IAuditRecord } from '@/core/audit-log/interfaces/audit-log.types';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
+import { DomainEventsService } from '@/core/events/domain-events.service';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
 import { THROTTLER_NAMES } from '@/core/throttler-config.module';
-import { DiskUsageService } from '@/disk-usage/disk-usage.service';
-import { FileOpsService } from '@/file-ops/file-ops.service';
-import { ProjectsService } from '@/projects/projects.service';
 import { ScannerService } from '@/scanner/scanner.service';
 import { ScannerCache } from '@/scanner/cache/scanner-cache';
 import { NPM_RUNNER_RUNTIME } from '@/npm-runner/interfaces/npm-runner.runtime';
@@ -174,12 +172,7 @@ function fixture() {
       verifyGone: jest.fn(() => Promise.resolve('verified' as const)),
     },
     gate,
-    readers: {
-      hasRunningScan: () => false,
-      hasRunningMeasurement: () => false,
-      hasRunningPreview: () => false,
-      hasRunningAnalysis: () => false,
-    },
+    hasActiveReaders: () => false,
     audit: {
       writeIntent: () => Promise.resolve(),
       writeResult: () => Promise.resolve(),
@@ -278,16 +271,7 @@ describe('NpmRunner HTTP flow (real Nest, mocked IO)', () => {
       .overrideProvider(ScannerCache)
       .useValue({})
       .overrideProvider(ScannerService)
-      .useValue({ getLatest: () => f.input.scan, hasRunningScan: () => false })
-      .overrideProvider(DiskUsageService)
-      .useValue({
-        hasRunningMeasurement: () => false,
-        peekCompletedSize: () => null,
-      })
-      .overrideProvider(FileOpsService)
-      .useValue({ hasRunningPreview: () => false })
-      .overrideProvider(ProjectsService)
-      .useValue({ hasRunningAnalysis: () => false })
+      .useValue({ getLatest: () => f.input.scan })
       .compile();
     const app = module.createNestApplication<INestApplication<Server>>();
     apps.push(app);
@@ -450,7 +434,7 @@ describe('NpmRunner HTTP flow (real Nest, mocked IO)', () => {
       .query({ path: root })
       .expect(403);
     expect(forbidden.headers['cache-control']).toBe('no-store');
-    f.runtime.readers.hasRunningPreview = () => true;
+    f.runtime.hasActiveReaders = () => true;
     const response = await request(app.getHttpServer())
       .post('/api/v1/npm-runs')
       .send({
@@ -593,6 +577,14 @@ describe('NpmRunner HTTP flow (real Nest, mocked IO)', () => {
       NPM_COMMAND_TIMEOUT_MS: '',
     });
     const env = { PATH: 'C:\\TEST\\tools', TEST_VALUE: 'before' };
+    const events = new DomainEventsService();
+    events.on('npm-runner.refresh-project', ({ path }) => refresh(path));
+    events.on('npm-runner.clear-disk-usage', () => {
+      clear();
+    });
+    events.on('npm-runner.stale-analysis', (event) => {
+      if (event.scope === 'project') stale(event.path);
+    });
     const bindings: IRunnerRuntimeBindings = {
       fs: f.input.fs,
       processes: f.runtime.processes,
@@ -608,16 +600,9 @@ describe('NpmRunner HTTP flow (real Nest, mocked IO)', () => {
           skippedCount: 0,
           orphanNodeModules: [],
         }),
-        hasRunningScan: () => true,
-        refreshProject: refresh,
-      },
-      disk: { hasRunningMeasurement: () => true, clearCache: clear },
-      fileOps: { hasRunningPreview: () => true },
-      projects: {
-        hasRunningAnalysis: () => true,
-        invalidateAfterMutation: stale,
       },
       gate: f.gate,
+      events,
       audit: { append: f.audit },
       guard: { assertAllowed },
       config,
@@ -654,9 +639,10 @@ describe('NpmRunner HTTP flow (real Nest, mocked IO)', () => {
     });
     expect(unsupported.input.platform).toBe('posix');
     expect(unsupported.processes).toBeNull();
-    expect(
-      Object.values(runtime.readers).map((predicate) => predicate()),
-    ).toEqual([true, true, true, true]);
+    const readToken = f.gate.enterRead();
+    expect(runtime.hasActiveReaders()).toBe(true);
+    f.gate.leaveRead(readToken);
+    expect(runtime.hasActiveReaders()).toBe(false);
     await runtime.invalidation.refreshProject(root);
     runtime.invalidation.clearDiskUsage();
     runtime.invalidation.staleAnalysis(root);

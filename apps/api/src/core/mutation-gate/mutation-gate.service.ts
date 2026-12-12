@@ -5,6 +5,7 @@ import type { IMutationGateService } from '@/core/mutation-gate/interfaces/mutat
 @Injectable()
 export class MutationGateService implements IMutationGateService {
   private owner: symbol | null = null;
+  private readonly readers = new Set<symbol>();
 
   isBusy(): boolean {
     return this.owner !== null;
@@ -28,5 +29,19 @@ export class MutationGateService implements IMutationGateService {
         'CONFLICT',
       );
     }
+  }
+
+  enterRead(): symbol {
+    const token = Symbol('read');
+    this.readers.add(token);
+    return token;
+  }
+
+  leaveRead(token: symbol): void {
+    this.readers.delete(token);
+  }
+
+  hasActiveReaders(): boolean {
+    return this.readers.size > 0;
   }
 }

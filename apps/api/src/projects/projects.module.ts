@@ -10,6 +10,7 @@ import type { IMutationGateService } from '@/core/mutation-gate/interfaces/mutat
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
 import type { IPathGuardService } from '@/core/path-guard/interfaces/path-guard.service.interface';
 import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
+import { DomainEventsModule } from '@/core/events/domain-events.module';
 import { DiskUsageModule } from '@/disk-usage/disk-usage.module';
 import { DiskUsageService } from '@/disk-usage/disk-usage.service';
 import { ScannerModule } from '@/scanner/scanner.module';
@@ -50,7 +51,8 @@ export const createProjectsRuntime = (
   registry: IProjectRegistry,
   analyze: ProjectAnalyzer,
   scanner: { getLatest: () => ProjectScanSnapshot | null | undefined },
-  gate: Pick<IMutationGateService, 'assertIdle'>,
+  gate: Pick<IMutationGateService, 'assertIdle'> &
+    Partial<Pick<IMutationGateService, 'enterRead' | 'leaveRead'>>,
   disk: { peekCompletedSize: (path: string) => IProjectDetail['diskUsage'] },
   guard: Pick<IPathGuardService, 'assertAllowed'>,
   config: ConfigService,
@@ -84,6 +86,12 @@ export const createProjectsRuntime = (
         return latest;
       },
       assertIdle: () => gate.assertIdle(),
+      ...(gate.enterRead && gate.leaveRead
+        ? {
+            enterRead: () => gate.enterRead!(),
+            leaveRead: (token: symbol) => gate.leaveRead!(token),
+          }
+        : {}),
       peekCompletedSize: (path) => disk.peekCompletedSize(path),
       now: () => new Date(),
       get timeoutMs() {
@@ -98,7 +106,7 @@ export const createProjectsRuntime = (
 };
 
 @Module({
-  imports: [ScannerModule, DiskUsageModule],
+  imports: [ScannerModule, DiskUsageModule, DomainEventsModule],
   controllers: [ProjectsController],
   providers: [
     ProjectsService,
