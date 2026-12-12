@@ -29,8 +29,7 @@ import {
   readProjectNodeConfig,
   type IProjectNodeConfigRead,
 } from '@/node-runtime/probes/project-node-reader';
-import type { IScanResult } from '@/scanner/interfaces/scanner.types';
-import { ScannerService } from '@/scanner/scanner.service';
+import { ScannerService, type IScanResult } from '@/scanner';
 
 export const NODE_RUNTIME_PROJECT_READER = Symbol(
   'NODE_RUNTIME_PROJECT_READER',

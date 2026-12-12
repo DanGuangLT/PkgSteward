@@ -16,7 +16,7 @@ import type {
   IFileOpsDirent,
   IGitProbe,
 } from '@/file-ops/interfaces/file-ops.types';
-import type { IStoredScanResult } from '@/scanner/interfaces/scanner.types';
+import type { IStoredScanResult } from '@/scanner';
 
 export const FRAMEWORK_MARKERS: Readonly<
   Record<BuildCacheDirName, readonly string[]>

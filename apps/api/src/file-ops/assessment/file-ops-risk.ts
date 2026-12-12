@@ -15,8 +15,7 @@ import type {
 } from '@/file-ops/interfaces/file-ops.types';
 import type { ProcessSnapshotResult } from '@/platform/interfaces/process-snapshot.interface';
 import { matchProcessesToRoots } from '@/platform/processes/process-match';
-import { inspectScanDirectory } from '@/scanner/discovery/project-metadata';
-import type { IScanFs } from '@/scanner/interfaces/scanner.types';
+import { inspectScanDirectory, type IScanFs } from '@/scanner';
 
 export type ProcessState = 'none' | 'running' | 'unknown';
 

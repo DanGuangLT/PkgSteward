@@ -32,8 +32,8 @@ import {
 import {
   PLUGIN_SETTINGS_STORE,
   type IPluginSettingsStore,
-} from '@/settings/interfaces/plugin-settings-store.interface';
-import type { ISettingsSnapshot } from '@/settings/interfaces/settings.types';
+  type ISettingsSnapshot,
+} from '@/settings';
 
 function extractSchemaDefaults(
   manifest: IPluginManifest,

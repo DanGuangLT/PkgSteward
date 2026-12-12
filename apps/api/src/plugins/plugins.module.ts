@@ -28,7 +28,7 @@ import {
 } from '@/plugins/plugin-registry.service';
 import { PluginsController } from '@/plugins/plugins.controller';
 import { PluginsService } from '@/plugins/plugins.service';
-import { SettingsModule } from '@/settings/settings.module';
+import { SettingsModule } from '@/settings';
 
 @Module({
   imports: [

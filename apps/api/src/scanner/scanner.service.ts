@@ -51,7 +51,7 @@ import { SCAN_CONCURRENCY, SCAN_WALKER } from '@/scanner/discovery/scan-walker';
 import { createScanFs, SCAN_FS } from '@/scanner/discovery/scan-fs';
 import { inspectScanDirectory } from '@/scanner/discovery/project-metadata';
 import { makeScanCacheKey, ScannerCache } from '@/scanner/cache/scanner-cache';
-import { DiskUsageService } from '@/disk-usage/disk-usage.service';
+import { DiskUsageService } from '@/disk-usage';
 import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
 import {
   isProjectRecord,

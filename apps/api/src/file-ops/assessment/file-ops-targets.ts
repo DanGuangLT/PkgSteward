@@ -13,7 +13,7 @@ import type {
   IFileOpsStat,
   TargetFailureCode,
 } from '@/file-ops/interfaces/file-ops.types';
-import type { IStoredScanResult } from '@/scanner/interfaces/scanner.types';
+import type { IStoredScanResult } from '@/scanner';
 
 export const BUILD_CACHE_DIR_NAMES = [
   '.next',

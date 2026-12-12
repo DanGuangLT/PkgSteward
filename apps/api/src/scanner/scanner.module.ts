@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import { join } from 'node:path';
 import { AppPathsService } from '@/core/app-paths/app-paths.service';
 import { DomainEventsModule } from '@/core/events/domain-events.module';
-import { DiskUsageModule } from '@/disk-usage/disk-usage.module';
+import { DiskUsageModule } from '@/disk-usage';
 import { SCAN_WALKER, walkScan } from '@/scanner/discovery/scan-walker';
 import { createScanFs, SCAN_FS } from '@/scanner/discovery/scan-fs';
 import { ScannerCache } from '@/scanner/cache/scanner-cache';

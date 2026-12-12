@@ -31,7 +31,7 @@ import type {
   IGitProbe,
 } from '@/file-ops/interfaces/file-ops.types';
 import type { IProcessSnapshot } from '@/platform/interfaces/process-snapshot.interface';
-import type { IStoredScanResult } from '@/scanner/interfaces/scanner.types';
+import type { IStoredScanResult } from '@/scanner';
 
 export interface IAssessedTarget extends IClassifiedTarget {
   hasLockfile: boolean | null;

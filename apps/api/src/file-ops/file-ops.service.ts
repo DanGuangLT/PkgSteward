@@ -74,11 +74,11 @@ import { PROCESS_SNAPSHOT } from '@/platform/interfaces/process-snapshot.interfa
 import type { IProcessSnapshot } from '@/platform/interfaces/process-snapshot.interface';
 import { RECYCLE_BIN } from '@/platform/interfaces/recycle-bin.interface';
 import type { IRecycleBin } from '@/platform/interfaces/recycle-bin.interface';
-import { ScannerService } from '@/scanner/scanner.service';
-import type {
-  IScanResult,
-  IStoredScanResult,
-} from '@/scanner/interfaces/scanner.types';
+import {
+  ScannerService,
+  type IScanResult,
+  type IStoredScanResult,
+} from '@/scanner';
 
 export const PREVIEW_MEASUREMENT_CONCURRENCY = 4;
 

@@ -31,7 +31,7 @@ import type {
   IPluginUninstallPreviewResponse,
 } from '@/plugins/interfaces/plugins.types';
 import { PluginsService } from '@/plugins/plugins.service';
-import type { ISettingsSnapshot } from '@/settings/interfaces/settings.types';
+import type { ISettingsSnapshot } from '@/settings';
 
 export const MAX_PLUGIN_BINARY_UPLOAD_BYTES = 25 * 1024 * 1024;
 export const MAX_BASE64_BINARY_UPLOAD_BYTES = 7 * 1024 * 1024;

@@ -23,8 +23,7 @@ import { AuditLogService } from '@/core/audit-log/audit-log.service';
 import { MutationGateModule } from '@/core/mutation-gate/mutation-gate.module';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
-import { ScannerModule } from '@/scanner/scanner.module';
-import { ScannerService } from '@/scanner/scanner.service';
+import { ScannerModule, ScannerService } from '@/scanner';
 import { PlatformModule } from '@/platform/platform.module';
 import {
   WINDOWS_RUNNER_PROCESS,

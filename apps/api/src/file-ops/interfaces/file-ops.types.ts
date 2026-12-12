@@ -10,7 +10,7 @@ import type {
   DeleteTargetMethod,
   IFileDeleterDeps,
 } from '@/core/file-deletion/delete-target';
-import type { IScanFs } from '@/scanner/interfaces/scanner.types';
+import type { IScanFs } from '@/scanner';
 
 export type { DeleteErrorCode, DeleteOutcome, IFileDeleterDeps };
 export type FileOpsKind = DeleteTargetKind;
