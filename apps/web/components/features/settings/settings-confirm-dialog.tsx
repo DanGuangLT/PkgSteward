@@ -37,6 +37,8 @@ function getRiskReasonText(
       return t("riskReason.BROAD_SCAN_ROOTS")
     case "PLUGINS_LOCAL_ENABLED":
       return t("riskReason.PLUGINS_LOCAL_ENABLED")
+    case "EXTERNAL_ENDPOINTS_CHANGED":
+      return t("riskReason.EXTERNAL_ENDPOINTS_CHANGED")
     case "SCAN_SCOPE_CHANGED":
       return t("riskReason.SCAN_SCOPE_CHANGED")
     case "SERVER_RESTART_REQUIRED":

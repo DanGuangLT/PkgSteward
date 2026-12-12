@@ -2,6 +2,7 @@
 
 import {
   ArchiveRestoreIcon,
+  GlobeIcon,
   HardDriveIcon,
   PaletteIcon,
   PuzzleIcon,
@@ -19,6 +20,7 @@ import { useTranslations } from "next-intl"
 import { AppearanceTab } from "@/components/features/settings/appearance-tab"
 import { BackupTab } from "@/components/features/settings/backup-tab"
 import { BehaviorTab } from "@/components/features/settings/behavior-tab"
+import { EndpointsTab } from "@/components/features/settings/endpoints-tab"
 import {
   PluginConfirmDialog,
   type PendingPluginAction,
@@ -56,7 +58,14 @@ import type {
 } from "@/lib/settings/types"
 import { cn } from "@/lib/utils"
 
-type SettingsCategoryId = "appearance" | "behavior" | "runtime" | "plugins" | "server" | "backup"
+type SettingsCategoryId =
+  | "appearance"
+  | "behavior"
+  | "runtime"
+  | "plugins"
+  | "server"
+  | "endpoints"
+  | "backup"
 
 interface CategoryDefinition {
   id: SettingsCategoryId
@@ -70,6 +79,7 @@ const SETTINGS_CATEGORIES: readonly CategoryDefinition[] = [
   { id: "runtime", icon: HardDriveIcon },
   { id: "plugins", icon: PuzzleIcon },
   { id: "server", icon: ServerIcon, advancedOnly: true },
+  { id: "endpoints", icon: GlobeIcon, advancedOnly: true },
   { id: "backup", icon: ArchiveRestoreIcon, advancedOnly: true },
 ]
 
@@ -99,7 +109,8 @@ export function SettingsWorkspace({
   const advancedMode = activeSnapshot?.document.behavior.advancedMode ?? behavior.advancedMode
   const [activeTab, setActiveTab] = useState<SettingsCategoryId>("appearance")
   const resolvedTab: SettingsCategoryId =
-    !advancedMode && (activeTab === "server" || activeTab === "backup")
+    !advancedMode &&
+    (activeTab === "server" || activeTab === "endpoints" || activeTab === "backup")
       ? "appearance"
       : activeTab
 
@@ -282,6 +293,26 @@ export function SettingsWorkspace({
             busy={busy}
             onPreviewUpdate={(patch: PrivilegedSettingsPatch) =>
               runPreview(() => previewBrowserSettingsUpdate(patch))
+            }
+          />
+        ) : loading ? (
+          <Skeleton className="h-64 w-full rounded-md" />
+        ) : (
+          <p className="rounded-md border border-border bg-card p-6 text-body-sm text-muted-foreground">
+            {t("apiUnavailableHint")}
+          </p>
+        )
+      case "endpoints":
+        return activeSnapshot ? (
+          <EndpointsTab
+            snapshot={activeSnapshot}
+            commitGeneration={commitGeneration}
+            busy={busy}
+            onPreviewUpdate={(patch: PrivilegedSettingsPatch) =>
+              runPreview(() => previewBrowserSettingsUpdate(patch))
+            }
+            onPreviewReset={(scope: SettingsResetScope) =>
+              runPreview(() => previewBrowserSettingsReset(scope))
             }
           />
         ) : loading ? (

@@ -1834,6 +1834,7 @@
       "behavior": "Hành vi & Mặc định",
       "runtime": "Quét & Thực thi",
       "server": "Máy chủ & Đường dẫn",
+      "endpoints": "Nguồn ngoài & Liên kết",
       "plugins": "Tiện ích (Plugins)",
       "backup": "Sao lưu & Khôi phục"
     },
@@ -1906,7 +1907,12 @@
       "BACKUP_INVALID_JSON": "Nội dung không phải JSON object hợp lệ.",
       "BACKUP_FORBIDDEN_KEY": "JSON chứa khóa bị cấm (__proto__, constructor, prototype).",
       "BACKUP_DATA_DIR_FORBIDDEN": "Không thể nhập trường PKGSTEWARD_DATA_DIR từ tệp JSON.",
-      "BACKUP_SCHEMA_UNSUPPORTED": "Định danh cấu trúc tệp settings JSON không được hỗ trợ."
+      "BACKUP_SCHEMA_UNSUPPORTED": "Định danh cấu trúc tệp settings JSON không được hỗ trợ.",
+      "ENDPOINT_ORIGIN_REQUIRED": "Hãy nhập gốc URL https:// trước.",
+      "ENDPOINT_ORIGIN_HTTPS": "Endpoint phải là gốc URL https:// sạch, không chứa tài khoản/mật khẩu, đường dẫn con, tham số hay #.",
+      "ENDPOINT_HOSTS_REQUIRED": "Hãy nhập ít nhất một tên miền hợp lệ.",
+      "ENDPOINT_HOSTS_INVALID": "Mỗi mục phải là hostname thuần (chữ, số, dấu chấm, gạch ngang) không kèm giao thức hay đường dẫn.",
+      "ENDPOINT_HOSTS_MAX": "Chỉ cấu hình tối đa 20 hostname cho mỗi danh sách."
     },
     "confirmDialog": {
       "updateTitle": "Xác nhận cập nhật cài đặt",
@@ -1932,6 +1938,7 @@
       "riskReason": {
         "BROAD_SCAN_ROOTS": "Quét toàn bộ ổ đĩa cố định (\"*\") cấp quyền truy cập cho mọi thư mục không nằm trong danh sách bảo vệ.",
         "PLUGINS_LOCAL_ENABLED": "Cho phép đọc tệp manifest plugin cục bộ từ ổ đĩa (không chạy mã máy chủ chưa kiểm chứng).",
+        "EXTERNAL_ENDPOINTS_CHANGED": "Thay đổi URL registry, GitHub hoặc danh sách tên miền cảnh báo lỗ hổng sẽ điều hướng trực tiếp nơi tải metadata gói, plugin từ xa và liên kết bảo mật.",
         "SCAN_SCOPE_CHANGED": "Thay đổi đường dẫn quét hoặc độ sâu sẽ xoá bộ nhớ đệm quét và đo dung lượng hiện tại.",
         "SERVER_RESTART_REQUIRED": "Thay đổi cấu hình máy chủ, CORS hoặc tiền tố API cần khởi động lại backend mới có hiệu lực.",
         "SETTINGS_RESET": "Khôi phục nhóm cài đặt đã chọn về giá trị mặc định hoặc biến môi trường khởi động.",
@@ -2328,9 +2335,32 @@
         "runtime": "Quét & Timeout",
         "server": "Máy chủ",
         "plugins": "Plugins",
+        "endpoints": "Nguồn ngoài & Liên kết",
         "all": "Toàn bộ settings.json"
       },
       "previewResetCta": "Xem trước khôi phục"
+    },
+    "endpoints": {
+      "bannerTitle": "Đổi nóng URL ngoài & danh sách tên miền tin cậy",
+      "bannerDescription": "Thay đổi áp dụng ngay mà không cần khởi động lại backend, điều hướng nơi tra cứu thông tin gói, cài plugin từ xa và tên miền lỗ hổng hợp lệ. Biến môi trường (.env) ghi đè mặc định JSON; lưu tại đây ghi đè .env.",
+      "registriesTitle": "Registry gói & Tên miền web npm",
+      "registriesDescription": "Cấu hình gốc URL registry API và tên miền web dùng khi nhận diện liên kết gói npm.",
+      "npmRegistryOriginLabel": "Origin npm Registry",
+      "npmRegistryOriginHint": "Biến môi trường: NPM_REGISTRY_URL. Gốc https:// sạch dùng cho metadata gói, cài đặt global và kiểm tra lỗ hổng.",
+      "yarnRegistryOriginLabel": "Origin Yarn Registry",
+      "yarnRegistryOriginHint": "Biến môi trường: YARN_REGISTRY_URL. Gốc https:// sạch dùng để nhận diện lockfile và cấu hình công khai của Yarn.",
+      "npmWebHostsLabel": "Tên miền web npm (phân tách bằng dấu phẩy hoặc xuống dòng)",
+      "npmWebHostsHint": "Biến môi trường: NPM_WEB_HOSTS (1–20 hostname). Danh sách tên miền hợp lệ khi nhập liên kết web gói npm để cài plugin.",
+      "sourcesTitle": "Nguồn GitHub & Cảnh báo lỗ hổng",
+      "sourcesDescription": "Cấu hình nguồn tải gói từ GitHub và danh sách tên miền HTTPS được phép mở liên kết lỗ hổng bảo mật.",
+      "githubOriginLabel": "Origin Web GitHub",
+      "githubOriginHint": "Biến môi trường: GITHUB_WEB_URL. Gốc https:// sạch dùng để khớp URL repository GitHub khi cài plugin.",
+      "githubCodeloadOriginLabel": "Origin tải ZIP GitHub",
+      "githubCodeloadOriginHint": "Biến môi trường: GITHUB_CODELOAD_URL. Gốc https:// sạch dùng để tải gói nén ZIP từ repository GitHub.",
+      "advisoryAllowedHostsLabel": "Tên miền cảnh báo lỗ hổng hợp lệ (phân tách bằng dấu phẩy hoặc xuống dòng)",
+      "advisoryAllowedHostsHint": "Biến môi trường: ADVISORY_ALLOWED_HOSTS (1–20 hostname). Chỉ các liên kết advisory thuộc danh sách HTTPS này mới được bấm mở.",
+      "resetEndpointsCta": "Khôi phục mặc định / .env",
+      "previewSaveCta": "Xem trước & lưu nguồn ngoài"
     }
   },
   "pagination": {

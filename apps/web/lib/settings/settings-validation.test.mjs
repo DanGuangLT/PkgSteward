@@ -4,14 +4,19 @@ import {
   formatDurationHintMs,
   inferScanRootMode,
   MAX_BACKUP_JSON_BYTES,
+  MAX_EXTERNAL_HOST_ENTRIES,
   MAX_TIMEOUT_MS,
   MAX_UPLOAD_BYTES,
   normalizeDrivePath,
+  parseEndpointHostList,
   parseImportSettingsJson,
   resolvePluginFieldUnit,
   resolveWallpaperImagePreviewUrl,
   validateBackupFileSize,
   validateBackupImportText,
+  validateEndpointHostListInput,
+  validateEndpointOriginInput,
+  validateEndpointsDraftFields,
   validateMaxDepthInput,
   validatePluginConfigDraft,
   validatePluginDirectoryInput,
@@ -324,4 +329,54 @@ test("willWildcardReplaceCustomPaths detects when * would wipe an existing custo
   assert.equal(willWildcardReplaceCustomPaths(" * ", ["D:\\Projects", "E:\\Work"]), true)
   assert.equal(willWildcardReplaceCustomPaths("*", []), false)
   assert.equal(willWildcardReplaceCustomPaths("D:\\Other", ["D:\\Projects"]), false)
+})
+
+test("endpoint validators enforce clean https origins and bounded lowercase hostname lists", () => {
+  assert.equal(MAX_EXTERNAL_HOST_ENTRIES, 20)
+
+  assert.equal(validateEndpointOriginInput("https://registry.npmjs.org"), null)
+  assert.equal(validateEndpointOriginInput(" https://mirror.example/ "), null)
+  assert.equal(validateEndpointOriginInput(""), "ENDPOINT_ORIGIN_REQUIRED")
+  assert.equal(validateEndpointOriginInput("   "), "ENDPOINT_ORIGIN_REQUIRED")
+  assert.equal(validateEndpointOriginInput("http://registry.npmjs.org"), "ENDPOINT_ORIGIN_HTTPS")
+  assert.equal(validateEndpointOriginInput("https://user:pass@mirror.example"), "ENDPOINT_ORIGIN_HTTPS")
+  assert.equal(validateEndpointOriginInput("https://mirror.example/sub/path"), "ENDPOINT_ORIGIN_HTTPS")
+  assert.equal(validateEndpointOriginInput("https://mirror.example?a=1"), "ENDPOINT_ORIGIN_HTTPS")
+  assert.equal(validateEndpointOriginInput("https://mirror.example#hash"), "ENDPOINT_ORIGIN_HTTPS")
+  assert.equal(validateEndpointOriginInput("not-a-url"), "ENDPOINT_ORIGIN_HTTPS")
+
+  assert.deepEqual(
+    parseEndpointHostList("NpmJS.com, www.npmjs.com\nnpmjs.com ,  registry.example "),
+    ["npmjs.com", "www.npmjs.com", "registry.example"]
+  )
+
+  assert.equal(validateEndpointHostListInput("npmjs.com, www.npmjs.com"), null)
+  assert.equal(validateEndpointHostListInput(" , \n "), "ENDPOINT_HOSTS_REQUIRED")
+  assert.equal(validateEndpointHostListInput("https://npmjs.com"), "ENDPOINT_HOSTS_INVALID")
+  assert.equal(validateEndpointHostListInput("bad host"), "ENDPOINT_HOSTS_INVALID")
+
+  const twentyOne = Array.from({ length: 21 }, (_, idx) => `h${idx}.example.com`).join(", ")
+  assert.equal(validateEndpointHostListInput(twentyOne), "ENDPOINT_HOSTS_MAX")
+
+  const dupedWithinLimit = Array.from({ length: 21 }, (_, idx) =>
+    idx === 20 ? "h0.example.com" : `h${idx}.example.com`
+  ).join(", ")
+  assert.equal(validateEndpointHostListInput(dupedWithinLimit), null)
+
+  assert.deepEqual(
+    validateEndpointsDraftFields({
+      npmRegistryOrigin: "http://bad.example",
+      yarnRegistryOrigin: "https://registry.yarnpkg.com",
+      npmWebHosts: "",
+      githubOrigin: "https://github.com/org",
+      githubCodeloadOrigin: "https://codeload.github.com",
+      advisoryAllowedHosts: "github.com, invalid host",
+    }),
+    {
+      npmRegistryOrigin: "ENDPOINT_ORIGIN_HTTPS",
+      npmWebHosts: "ENDPOINT_HOSTS_REQUIRED",
+      githubOrigin: "ENDPOINT_ORIGIN_HTTPS",
+      advisoryAllowedHosts: "ENDPOINT_HOSTS_INVALID",
+    }
+  )
 })
