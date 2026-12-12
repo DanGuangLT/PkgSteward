@@ -35,6 +35,7 @@ import type {
   PathCheckResult,
 } from '@/core/path-guard/interfaces/path-guard.types';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
+import { DomainEventsService } from '@/core/events/domain-events.service';
 import { DRIVE_DETECTOR } from '@/platform/interfaces/drive-detector.interface';
 import type { IDriveDetector } from '@/platform/interfaces/drive-detector.interface';
 import type { IScannerService } from '@/scanner/interfaces/scanner.service.interface';
@@ -72,6 +73,7 @@ interface IActiveScan {
   key: IScanCacheKey;
   controller: AbortController;
   timer?: ReturnType<typeof setTimeout>;
+  readToken?: symbol;
 }
 
 const MAX_MANIFEST_BYTES = 1024 * 1024;
@@ -122,6 +124,7 @@ export class ScannerService
 {
   private readonly logger = new Logger(ScannerService.name);
   private readonly platform = toPathPlatform();
+  private readonly unsubscribers: (() => void)[] = [];
   private current?: IActiveScan;
   private latest?: IStoredScanResult;
   private refreshQueue: Promise<void> = Promise.resolve();
@@ -135,7 +138,26 @@ export class ScannerService
     private readonly diskUsage: DiskUsageService,
     private readonly gate: MutationGateService,
     @Optional() private readonly runtimeConfig?: RuntimeConfigService,
-  ) {}
+    @Optional() private readonly events?: DomainEventsService,
+  ) {
+    if (this.events) {
+      this.unsubscribers.push(
+        this.events.on('file-ops.paths-deleted', async ({ deletedPaths }) => {
+          this.applyDeletions(deletedPaths);
+          await this.flushCache();
+        }),
+        this.events.on('settings.scan-scope-changed', () =>
+          this.invalidateForConfigChange(),
+        ),
+        this.events.on('package-managers.pin-mutated', ({ path }) =>
+          this.refreshProject(path),
+        ),
+        this.events.on('npm-runner.refresh-project', ({ path }) =>
+          this.refreshProject(path),
+        ),
+      );
+    }
+  }
 
   private configuration() {
     const rawRoots = this.runtimeConfig
@@ -182,25 +204,40 @@ export class ScannerService
     };
     // Giữ slot và đặt timeout (nếu có) trước cả bước phát hiện ổ đĩa.
     this.current = active;
-    const timeout = this.runtimeConfig
-      ? this.runtimeConfig.getScanTimeoutMs()
-      : this.config.get<number>('SCAN_TIMEOUT_MS');
-    // Khi giá trị đã validate là undefined, ConfigService có thể trả lại chuỗi process.env.
-    if (typeof timeout === 'number') {
-      active.timer = setTimeout(
-        () => this.finish(active, 'timed_out'),
-        timeout,
-      );
-    }
-    void this.run(active).catch((error: unknown) => {
-      if (this.isRunning(active)) {
-        this.logger.error(
-          'Scan failed',
-          error instanceof Error ? error.stack : error,
+    const readToken = this.gate.enterRead();
+    active.readToken = readToken;
+    try {
+      const timeout = this.runtimeConfig
+        ? this.runtimeConfig.getScanTimeoutMs()
+        : this.config.get<number>('SCAN_TIMEOUT_MS');
+      // Khi giá trị đã validate là undefined, ConfigService có thể trả lại chuỗi process.env.
+      if (typeof timeout === 'number') {
+        active.timer = setTimeout(
+          () => this.finish(active, 'timed_out'),
+          timeout,
         );
-        this.finish(active, 'failed');
       }
-    });
+      void this.run(active).catch((error: unknown) => {
+        if (this.isRunning(active)) {
+          this.logger.error(
+            'Scan failed',
+            error instanceof Error ? error.stack : error,
+          );
+          this.finish(active, 'failed');
+        }
+      });
+    } catch (error) {
+      if (active.timer !== undefined) {
+        clearTimeout(active.timer);
+        active.timer = undefined;
+      }
+      this.gate.leaveRead(readToken);
+      active.readToken = undefined;
+      if (this.current === active) {
+        this.current = undefined;
+      }
+      throw error;
+    }
     return plainToInstance(ScanStartEntity, {
       scanId: active.job.scanId,
       status: active.job.status,
@@ -424,7 +461,7 @@ export class ScannerService
           result: structuredClone(result),
         });
         this.latest = result;
-        this.diskUsage.clearCache?.();
+        this.events?.emitSync('scanner.project-drifted', { path: target.path });
         return plainToInstance(RefreshProjectResultEntity, {
           path: target.path,
           status: 'removed',
@@ -561,7 +598,9 @@ export class ScannerService
           toComparable(currentEntry.nodeModules.path, this.platform) !==
             toComparable(updated.nodeModules.path, this.platform)
         ) {
-          this.diskUsage.clearCache?.();
+          this.events?.emitSync('scanner.project-drifted', {
+            path: updated.path,
+          });
         }
       }
 
@@ -935,6 +974,10 @@ export class ScannerService
     snapshot?: IWalkSnapshot,
   ): void {
     if (!this.isRunning(active)) return;
+    if (active.readToken) {
+      this.gate.leaveRead(active.readToken);
+      active.readToken = undefined;
+    }
     active.job.status = status;
     active.job.partial = status !== 'completed';
     active.job.finishedAt = new Date().toISOString();
@@ -977,6 +1020,8 @@ export class ScannerService
   }
 
   async onModuleDestroy(): Promise<void> {
+    for (const unsubscribe of this.unsubscribers) unsubscribe();
+    this.unsubscribers.length = 0;
     if (this.current) this.finish(this.current, 'cancelled');
     await Promise.resolve();
     await this.cache.flush();

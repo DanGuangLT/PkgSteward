@@ -96,12 +96,7 @@ function fixture() {
     callbacks = listener;
     return { pid: 123, settled: ended.promise, stop };
   });
-  const readers = {
-    hasRunningScan: jest.fn(() => false),
-    hasRunningMeasurement: jest.fn(() => false),
-    hasRunningPreview: jest.fn(() => false),
-    hasRunningAnalysis: jest.fn(() => false),
-  };
+  const hasActiveReaders = jest.fn(() => false);
   const writeIntent = jest.fn<Promise<void>, [Readonly<IRunJob>]>(() =>
     Promise.resolve(),
   );
@@ -135,7 +130,7 @@ function fixture() {
     },
     timeoutMs: undefined,
     gate,
-    readers,
+    hasActiveReaders,
     audit: { writeIntent, writeResult },
     invalidation: { refreshProject, clearDiskUsage, staleAnalysis },
     launch,
@@ -157,7 +152,7 @@ function fixture() {
     gate,
     enter,
     leave,
-    readers,
+    hasActiveReaders,
     launch,
     stop,
     writeIntent,
@@ -227,7 +222,7 @@ describe('NpmRunnerService lifecycle', () => {
     const f = fixture();
     const first = await f.service.start(requestBody());
     await flush();
-    f.readers.hasRunningScan.mockReturnValue(true);
+    f.hasActiveReaders.mockReturnValue(true);
     await expect(
       f.service.start(
         requestBody({ path: root.toUpperCase() + '\\.', consoleShell: 'cmd' }),
@@ -270,14 +265,13 @@ describe('NpmRunnerService lifecycle', () => {
     expect(readRunnerInput).not.toHaveBeenCalled();
   });
 
-  it('keeps reader predicates, gate and reservation synchronous before input IO', async () => {
+  it('keeps reader predicate, gate and reservation synchronous before input IO', async () => {
     const f = fixture();
     const events: string[] = [];
-    for (const [name, reader] of Object.entries(f.readers))
-      reader.mockImplementation(() => {
-        events.push(name);
-        return false;
-      });
+    f.hasActiveReaders.mockImplementation(() => {
+      events.push('hasActiveReaders');
+      return false;
+    });
     f.enter.mockImplementation(() => {
       events.push('gate');
       return Symbol('TEST lease');
@@ -289,11 +283,8 @@ describe('NpmRunnerService lifecycle', () => {
       return Promise.resolve(runnerInput());
     });
     await f.service.start(requestBody());
-    expect(events.slice(0, 6)).toEqual([
-      'hasRunningScan',
-      'hasRunningMeasurement',
-      'hasRunningPreview',
-      'hasRunningAnalysis',
+    expect(events.slice(0, 3)).toEqual([
+      'hasActiveReaders',
       'gate',
       'reserved',
     ]);
@@ -319,25 +310,17 @@ describe('NpmRunnerService lifecycle', () => {
     expect(f.launch).toHaveBeenCalledTimes(3);
   });
 
-  it.each([
-    'hasRunningScan',
-    'hasRunningMeasurement',
-    'hasRunningPreview',
-    'hasRunningAnalysis',
-  ] as const)(
-    'rejects %s before acquiring the gate or doing input IO',
-    async (reader) => {
-      const f = fixture();
-      f.readers[reader].mockReturnValue(true);
-      await expect(f.service.start(requestBody())).rejects.toMatchObject({
-        code: 'CONFLICT',
-        details: { reason: 'READERS_RUNNING' },
-      });
-      expect(f.enter).not.toHaveBeenCalled();
-      expect(readRunnerInput).not.toHaveBeenCalled();
-      expect(f.launch).not.toHaveBeenCalled();
-    },
-  );
+  it('rejects active readers before acquiring the gate or doing input IO', async () => {
+    const f = fixture();
+    f.hasActiveReaders.mockReturnValue(true);
+    await expect(f.service.start(requestBody())).rejects.toMatchObject({
+      code: 'CONFLICT',
+      details: { reason: 'READERS_RUNNING' },
+    });
+    expect(f.enter).not.toHaveBeenCalled();
+    expect(readRunnerInput).not.toHaveBeenCalled();
+    expect(f.launch).not.toHaveBeenCalled();
+  });
 
   it('rejects another writer without releasing its lease', async () => {
     const f = fixture();

@@ -22,6 +22,9 @@ import { AppPathsService } from '@/core/app-paths/app-paths.service';
 import type { IAppPathsService } from '@/core/app-paths/interfaces/app-paths.service.interface';
 import type { IAuditRecord } from '@/core/audit-log/interfaces/audit-log.types';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
+import { DomainEventsModule } from '@/core/events/domain-events.module';
+import { DomainEventsService } from '@/core/events/domain-events.service';
+import { ScannerModule } from '@/scanner/scanner.module';
 import { ScannerService } from '@/scanner/scanner.service';
 import { ScannerCache } from '@/scanner/cache/scanner-cache';
 import { SCAN_WALKER } from '@/scanner/discovery/scan-walker';
@@ -32,12 +35,14 @@ import type {
   ScanWalker,
 } from '@/scanner/interfaces/scanner.types';
 import { DISK_FS, type IDiskFs } from '@/core/fs/disk-fs';
+import { DiskUsageModule } from '@/disk-usage/disk-usage.module';
 import { DiskUsageService } from '@/disk-usage/disk-usage.service';
 import { DISK_WALKER } from '@/disk-usage/traversal/disk-usage-walker';
 import type {
   DiskWalker,
   IDiskUsageJob,
 } from '@/disk-usage/interfaces/disk-usage.types';
+import { FileOpsModule } from '@/file-ops/file-ops.module';
 import { FileOpsService } from '@/file-ops/file-ops.service';
 import { GitProbe } from '@/file-ops/git/git-probe';
 import { FILE_OPS_FS } from '@/file-ops/interfaces/file-ops.types';
@@ -45,6 +50,7 @@ import type {
   IExecuteInput,
   IFileOpsFsBundle,
 } from '@/file-ops/interfaces/file-ops.types';
+import { ProjectsModule } from '@/projects/projects.module';
 import { ProjectsService, PROJECT_RUNTIME } from '@/projects/projects.service';
 import type {
   IProjectsRuntime,
@@ -461,6 +467,8 @@ describe('NpmRunner contention (real shared services, mocked IO)', () => {
       lifecycle: {
         getLatest: () => scanner.getLatest(),
         assertIdle: () => gate.assertIdle(),
+        enterRead: () => gate.enterRead(),
+        leaveRead: (token) => gate.leaveRead(token),
         peekCompletedSize: (path) => disk.peekCompletedSize(path),
         now: () => new Date(),
         timeoutMs: undefined,
@@ -474,7 +482,15 @@ describe('NpmRunner contention (real shared services, mocked IO)', () => {
       analyze: f.analyze,
     };
     const module = await Test.createTestingModule({
-      imports: [ContentionTestAdaptersModule, NpmRunnerModule],
+      imports: [
+        ContentionTestAdaptersModule,
+        DomainEventsModule,
+        ScannerModule,
+        DiskUsageModule,
+        FileOpsModule,
+        ProjectsModule,
+        NpmRunnerModule,
+      ],
       providers: [
         { provide: APP_FILTER, useClass: AllExceptionsFilter },
         { provide: APP_INTERCEPTOR, useClass: TransformInterceptor },
@@ -523,19 +539,11 @@ describe('NpmRunner contention (real shared services, mocked IO)', () => {
       .useValue(projectRuntime)
       .overrideProvider(NPM_RUNNER_RUNTIME)
       .useFactory({
-        inject: [
-          ScannerService,
-          DiskUsageService,
-          FileOpsService,
-          ProjectsService,
-          MutationGateService,
-        ],
+        inject: [ScannerService, MutationGateService, DomainEventsService],
         factory: (
           scan: ScannerService,
-          sizes: DiskUsageService,
-          files: FileOpsService,
-          analysis: ProjectsService,
           mutation: MutationGateService,
+          events: DomainEventsService,
         ) => {
           runtime = {
             input: { ...f.input.deps, getScanSnapshot: () => scan.getLatest() },
@@ -548,20 +556,21 @@ describe('NpmRunner contention (real shared services, mocked IO)', () => {
               verifyGone: () => Promise.resolve('verified'),
             },
             gate: mutation,
-            readers: {
-              hasRunningScan: () => scan.hasRunningScan(),
-              hasRunningMeasurement: () => sizes.hasRunningMeasurement(),
-              hasRunningPreview: () => files.hasRunningPreview(),
-              hasRunningAnalysis: () => analysis.hasRunningAnalysis(),
-            },
+            hasActiveReaders: () => mutation.hasActiveReaders(),
             audit: {
               writeIntent: () => Promise.resolve(),
               writeResult: () => Promise.resolve(),
             },
             invalidation: {
-              refreshProject: (path) => scan.refreshProject(path),
-              clearDiskUsage: () => sizes.clearCache(),
-              staleAnalysis: (path) => analysis.invalidateAfterMutation(path),
+              refreshProject: (path) =>
+                events.emitAsync('npm-runner.refresh-project', { path }),
+              clearDiskUsage: () =>
+                events.emitSync('npm-runner.clear-disk-usage', {}),
+              staleAnalysis: (path) =>
+                events.emitSync('npm-runner.stale-analysis', {
+                  scope: 'project',
+                  path,
+                }),
             },
             launch: f.launch,
             now: () => new Date(),

@@ -4,8 +4,11 @@ import { Test } from '@nestjs/testing';
 import { Global, Module } from '@nestjs/common';
 import { AppPathsService } from '@/core/app-paths/app-paths.service';
 import { AuditLogService } from '@/core/audit-log/audit-log.service';
+import { DomainEventsModule } from '@/core/events/domain-events.module';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
+import { DiskUsageModule } from '@/disk-usage/disk-usage.module';
+import { DiskUsageService } from '@/disk-usage/disk-usage.service';
 import { FileOpsModule } from '@/file-ops/file-ops.module';
 import { FileOpsService } from '@/file-ops/file-ops.service';
 import { DRIVE_DETECTOR } from '@/platform/interfaces/drive-detector.interface';
@@ -60,21 +63,29 @@ import { ScannerCache } from '@/scanner/cache/scanner-cache';
 class FileOpsTestCoreModule {}
 
 describe('FileOpsModule wiring', () => {
-  it('imports ProjectsModule without circular dependency and injects ProjectsService into FileOpsService', async () => {
+  it('decouples FileOpsModule from DiskUsageModule and ProjectsModule while dispatching domain events', async () => {
     const imports = (Reflect.getMetadata('imports', FileOpsModule) ?? []) as {
       name?: string;
     }[];
-    expect(imports.map((entry) => entry.name)).toEqual(
+    const names = imports.map((entry) => entry.name);
+    expect(names).toEqual(
       expect.arrayContaining([
+        'DiskFsModule',
+        'DomainEventsModule',
         'ScannerModule',
-        'DiskUsageModule',
-        'ProjectsModule',
       ]),
     );
-    expect(imports).toContain(ProjectsModule);
+    expect(names).not.toContain('DiskUsageModule');
+    expect(names).not.toContain('ProjectsModule');
 
     const moduleRef = await Test.createTestingModule({
-      imports: [FileOpsTestCoreModule, FileOpsModule],
+      imports: [
+        FileOpsTestCoreModule,
+        DomainEventsModule,
+        DiskUsageModule,
+        ProjectsModule,
+        FileOpsModule,
+      ],
     })
       .overrideProvider(ScannerCache)
       .useValue({
@@ -86,12 +97,11 @@ describe('FileOpsModule wiring', () => {
       .compile();
     try {
       const fileOps = moduleRef.get(FileOpsService);
+      const diskUsage = moduleRef.get(DiskUsageService);
       const projects = moduleRef.get(ProjectsService);
       expect(fileOps).toBeInstanceOf(FileOpsService);
+      expect(diskUsage).toBeInstanceOf(DiskUsageService);
       expect(projects).toBeInstanceOf(ProjectsService);
-      expect(
-        (fileOps as unknown as { projects?: ProjectsService }).projects,
-      ).toBe(projects);
     } finally {
       await moduleRef.close();
     }

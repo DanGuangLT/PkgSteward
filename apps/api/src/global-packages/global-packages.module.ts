@@ -23,12 +23,6 @@ import { AuditLogService } from '@/core/audit-log/audit-log.service';
 import { MutationGateModule } from '@/core/mutation-gate/mutation-gate.module';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
-import { DiskUsageModule } from '@/disk-usage/disk-usage.module';
-import { DiskUsageService } from '@/disk-usage/disk-usage.service';
-import { FileOpsModule } from '@/file-ops/file-ops.module';
-import { FileOpsService } from '@/file-ops/file-ops.service';
-import { ProjectsModule } from '@/projects/projects.module';
-import { ProjectsService } from '@/projects/projects.service';
 import { ScannerModule } from '@/scanner/scanner.module';
 import { ScannerService } from '@/scanner/scanner.service';
 import { PlatformModule } from '@/platform/platform.module';
@@ -306,9 +300,6 @@ export function createGlobalPackagesRuntime(
 @Module({
   imports: [
     ScannerModule,
-    DiskUsageModule,
-    FileOpsModule,
-    ProjectsModule,
     PlatformModule,
     MutationGateModule,
     AppPathsModule,
@@ -335,9 +326,6 @@ export function createGlobalPackagesRuntime(
         GLOBAL_PACKAGES_FS,
         GLOBAL_PACKAGES_PROCESS,
         ScannerService,
-        DiskUsageService,
-        FileOpsService,
-        ProjectsService,
         AppPathsService,
         MutationGateService,
         AuditLogService,
@@ -348,9 +336,6 @@ export function createGlobalPackagesRuntime(
         fs: IGlobalServiceRuntime['fs'],
         processes: IWindowsRunnerProcess | null,
         scanner: ScannerService,
-        diskUsage: DiskUsageService,
-        fileOps: FileOpsService,
-        projects: ProjectsService,
         appPaths: AppPathsService,
         gate: MutationGateService,
         audit: AuditLogService,
@@ -381,11 +366,7 @@ export function createGlobalPackagesRuntime(
           scanner,
           gate,
           audit,
-          hasActiveReaders: () =>
-            scanner.hasRunningScan() ||
-            diskUsage.hasRunningMeasurement() ||
-            fileOps.hasRunningPreview() ||
-            projects.hasRunningAnalysis(),
+          hasActiveReaders: () => gate.hasActiveReaders(),
           config,
           runtimeConfig,
           paths: {

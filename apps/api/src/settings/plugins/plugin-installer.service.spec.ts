@@ -33,10 +33,6 @@ import {
   ConflictException,
   ValidationException,
 } from '@/common/exceptions/app.exception';
-import type { DiskUsageService } from '@/disk-usage/disk-usage.service';
-import type { FileOpsService } from '@/file-ops/file-ops.service';
-import type { ProjectsService } from '@/projects/projects.service';
-import type { ScannerService } from '@/scanner/scanner.service';
 import type { PathPlatform } from '@/common/utils/path.util';
 import type { AppPathsService } from '@/core/app-paths/app-paths.service';
 import type { AuditLogService } from '@/core/audit-log/audit-log.service';
@@ -140,10 +136,6 @@ describe('PluginInstallerService', () => {
       pathGuard,
       auditLog as unknown as AuditLogService,
       new MutationGateService(),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
       appPaths,
     );
   });
@@ -771,10 +763,6 @@ describe('PluginInstallerService', () => {
         ),
       },
     ]);
-    const scanner = { hasRunningScan: jest.fn(() => false) };
-    const diskUsage = { hasRunningMeasurement: jest.fn(() => false) };
-    const fileOps = { hasRunningPreview: jest.fn(() => false) };
-    const projects = { hasRunningAnalysis: jest.fn(() => false) };
     const gate = new MutationGateService();
     const tryEnterSpy = jest.spyOn(gate, 'tryEnter');
     const pathGuard = {
@@ -786,10 +774,6 @@ describe('PluginInstallerService', () => {
       pathGuard,
       auditLog as unknown as AuditLogService,
       gate,
-      scanner as unknown as ScannerService,
-      diskUsage as unknown as DiskUsageService,
-      fileOps as unknown as FileOpsService,
-      projects as unknown as ProjectsService,
     );
 
     const installPreview = await guardedInstaller.previewInstallFromFile(
@@ -798,22 +782,16 @@ describe('PluginInstallerService', () => {
       zip,
     );
 
-    for (const readerMock of [
-      scanner.hasRunningScan,
-      diskUsage.hasRunningMeasurement,
-      fileOps.hasRunningPreview,
-      projects.hasRunningAnalysis,
-    ]) {
-      readerMock.mockReturnValueOnce(true);
-      await expect(
-        guardedInstaller.executeInstall(
-          { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
-          { previewId: installPreview.previewId, confirm: true },
-          () => Promise.resolve(),
-        ),
-      ).rejects.toThrow(ConflictException);
-      expect(tryEnterSpy).not.toHaveBeenCalled();
-    }
+    const readLease1 = gate.enterRead();
+    await expect(
+      guardedInstaller.executeInstall(
+        { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+        { previewId: installPreview.previewId, confirm: true },
+        () => Promise.resolve(),
+      ),
+    ).rejects.toThrow(ConflictException);
+    expect(tryEnterSpy).not.toHaveBeenCalled();
+    gate.leaveRead(readLease1);
 
     await guardedInstaller.executeInstall(
       { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
@@ -826,22 +804,16 @@ describe('PluginInstallerService', () => {
     );
     tryEnterSpy.mockClear();
 
-    for (const readerMock of [
-      scanner.hasRunningScan,
-      diskUsage.hasRunningMeasurement,
-      fileOps.hasRunningPreview,
-      projects.hasRunningAnalysis,
-    ]) {
-      readerMock.mockReturnValueOnce(true);
-      await expect(
-        guardedInstaller.executeUninstall(
-          { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
-          { previewId: uninstallPreview.previewId, confirm: true },
-          () => Promise.resolve(),
-        ),
-      ).rejects.toThrow(ConflictException);
-      expect(tryEnterSpy).not.toHaveBeenCalled();
-    }
+    const readLease2 = gate.enterRead();
+    await expect(
+      guardedInstaller.executeUninstall(
+        { ...DEFAULT_PLUGINS_SETTINGS, trustedRegistries: [] },
+        { previewId: uninstallPreview.previewId, confirm: true },
+        () => Promise.resolve(),
+      ),
+    ).rejects.toThrow(ConflictException);
+    expect(tryEnterSpy).not.toHaveBeenCalled();
+    gate.leaveRead(readLease2);
   });
 
   it('uses 2-phase backup-and-swap on upgrade, restores backup on failure, and hides dot directories from discovery', async () => {
@@ -1011,10 +983,6 @@ describe('PluginInstallerService', () => {
       pathGuard,
       auditLog as unknown as AuditLogService,
       new MutationGateService(),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
       appPaths,
     );
 

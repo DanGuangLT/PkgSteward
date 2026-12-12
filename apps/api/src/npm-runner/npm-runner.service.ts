@@ -305,13 +305,7 @@ export class NpmRunnerService
         },
       );
     }
-    const readers = this.runtime.readers;
-    if (
-      readers.hasRunningScan() ||
-      readers.hasRunningMeasurement() ||
-      readers.hasRunningPreview() ||
-      readers.hasRunningAnalysis()
-    ) {
+    if (this.runtime.hasActiveReaders()) {
       throw new AppException(409, 'A reader is still active', 'CONFLICT', {
         reason: 'READERS_RUNNING',
       });

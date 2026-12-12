@@ -28,9 +28,6 @@ import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service'
 import { THROTTLER_NAMES } from '@/core/throttler-config.module';
 import { ScannerCache } from '@/scanner/cache/scanner-cache';
 import { ScannerService } from '@/scanner/scanner.service';
-import { DiskUsageService } from '@/disk-usage/disk-usage.service';
-import { FileOpsService } from '@/file-ops/file-ops.service';
-import { ProjectsService } from '@/projects/projects.service';
 import { PackageManagersModule } from '@/package-managers/package-managers.module';
 import { PackageManagersService } from '@/package-managers/package-managers.service';
 import { PM_FS, PM_RUNTIME } from '@/package-managers/interfaces/pm.runtime';
@@ -141,12 +138,6 @@ describe('M9 HTTP preview/confirm (mock IO, zero children)', () => {
       .overrideProvider(ScannerCache)
       .useValue({})
       .overrideProvider(ScannerService)
-      .useValue({})
-      .overrideProvider(DiskUsageService)
-      .useValue({})
-      .overrideProvider(FileOpsService)
-      .useValue({})
-      .overrideProvider(ProjectsService)
       .useValue({})
       .overrideProvider(AppPathsService)
       .useValue({ cacheDir: 'D:\\TEST\\cache', dataDir: 'D:\\TEST\\data' })
@@ -297,7 +288,7 @@ describe('M9 HTTP preview/confirm (mock IO, zero children)', () => {
           deprecatedVersions: [],
         });
       if (change === 'ttl') f.advance(300_000);
-      if (change === 'reader') f.readers.hasRunningScan.mockReturnValue(true);
+      if (change === 'reader') f.hasActiveReaders.mockReturnValue(true);
       if (change === 'risk')
         f.put(`${root}\\.git\\HEAD`, 'TEST inert activity');
       if (change === 'risk') {

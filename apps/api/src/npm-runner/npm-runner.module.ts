@@ -8,16 +8,12 @@ import { AppPathsModule } from '@/core/app-paths/app-paths.module';
 import { AppPathsService } from '@/core/app-paths/app-paths.service';
 import { MutationGateModule } from '@/core/mutation-gate/mutation-gate.module';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
+import { DomainEventsModule } from '@/core/events/domain-events.module';
+import { DomainEventsService } from '@/core/events/domain-events.service';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
 import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
 import { ScannerModule } from '@/scanner/scanner.module';
 import { ScannerService } from '@/scanner/scanner.service';
-import { DiskUsageModule } from '@/disk-usage/disk-usage.module';
-import { DiskUsageService } from '@/disk-usage/disk-usage.service';
-import { FileOpsModule } from '@/file-ops/file-ops.module';
-import { FileOpsService } from '@/file-ops/file-ops.service';
-import { ProjectsModule } from '@/projects/projects.module';
-import { ProjectsService } from '@/projects/projects.service';
 import { PlatformModule } from '@/platform/platform.module';
 import { PROCESS_SNAPSHOT } from '@/platform/interfaces/process-snapshot.interface';
 import type { IProcessSnapshot } from '@/platform/interfaces/process-snapshot.interface';
@@ -49,7 +45,7 @@ import {
   createNodeRecoveryFs,
 } from '@/npm-runner/native-session/native-recovery';
 import type { IRunJob } from '@/npm-runner/interfaces/npm-runner.types';
-import type { ProjectScanSnapshot } from '@/projects/interfaces/projects.types';
+import type { ProjectScanSnapshot } from '@/core/toolchain/toolchain.types';
 import {
   NotFoundException,
   AppException,
@@ -84,19 +80,9 @@ export interface INativeRuntimeBindings {
 export interface IRunnerRuntimeBindings {
   fs: IRunnerFs;
   processes: IWindowsRunnerProcess | null;
-  scanner: Pick<
-    ScannerService,
-    'getLatest' | 'hasRunningScan' | 'refreshProject'
-  >;
-  disk: Pick<DiskUsageService, 'hasRunningMeasurement' | 'clearCache'>;
-  fileOps: Pick<FileOpsService, 'hasRunningPreview'>;
-  projects: Pick<
-    ProjectsService,
-    'hasRunningAnalysis' | 'invalidateAfterMutation'
-  > & {
-    invalidateAllAfterMutation?: () => void;
-  };
-  gate: Pick<MutationGateService, 'tryEnter' | 'leave'>;
+  scanner: Pick<ScannerService, 'getLatest'>;
+  gate: Pick<MutationGateService, 'tryEnter' | 'leave' | 'hasActiveReaders'>;
+  events: Pick<DomainEventsService, 'emitAsync' | 'emitSync'>;
   audit: Pick<AuditLogService, 'append'>;
   guard: Pick<PathGuardService, 'assertAllowed'>;
   config: ConfigService;
@@ -192,18 +178,8 @@ export function createNativeRunnerAdapter(deps: {
 export function createNpmRunnerRuntime(
   bindings: IRunnerRuntimeBindings,
 ): INpmRunnerRuntime {
-  const {
-    scanner,
-    disk,
-    fileOps,
-    projects,
-    gate,
-    audit,
-    guard,
-    config,
-    runtimeConfig,
-    fs,
-  } = bindings;
+  const { scanner, gate, events, audit, guard, config, runtimeConfig, fs } =
+    bindings;
   // Snapshot host environment once; runtime paths/timeouts stay live when RuntimeConfigService is present.
   const host = bindings.host ?? {
     platform: process.platform,
@@ -305,12 +281,7 @@ export function createNpmRunnerRuntime(
       tryEnter: () => gate.tryEnter(),
       leave: (token) => gate.leave(token),
     },
-    readers: {
-      hasRunningScan: () => scanner.hasRunningScan(),
-      hasRunningMeasurement: () => disk.hasRunningMeasurement(),
-      hasRunningPreview: () => fileOps.hasRunningPreview(),
-      hasRunningAnalysis: () => projects.hasRunningAnalysis(),
-    },
+    hasActiveReaders: () => gate.hasActiveReaders(),
     audit: {
       writeIntent: (job) => writeAudit(job, 'intent'),
       writeResult: (job) => writeAudit(job, 'result'),
@@ -343,12 +314,16 @@ export function createNpmRunnerRuntime(
         }),
     },
     invalidation: {
-      refreshProject: (path) => scanner.refreshProject(path),
-      clearDiskUsage: () => disk.clearCache(),
-      staleAnalysis: (path) => projects.invalidateAfterMutation(path),
-      ...(projects.invalidateAllAfterMutation
-        ? { staleAllAnalyses: () => projects.invalidateAllAfterMutation!() }
-        : {}),
+      refreshProject: (path) =>
+        events.emitAsync('npm-runner.refresh-project', { path }),
+      clearDiskUsage: () => events.emitSync('npm-runner.clear-disk-usage', {}),
+      staleAnalysis: (path) =>
+        events.emitSync('npm-runner.stale-analysis', {
+          scope: 'project',
+          path,
+        }),
+      staleAllAnalyses: () =>
+        events.emitSync('npm-runner.stale-analysis', { scope: 'all' }),
     },
     ...(bindings.native
       ? {
@@ -384,11 +359,9 @@ export function createNpmRunnerRuntime(
   imports: [
     AppPathsModule,
     ScannerModule,
-    DiskUsageModule,
-    FileOpsModule,
-    ProjectsModule,
     PlatformModule,
     MutationGateModule,
+    DomainEventsModule,
   ],
   controllers: [NpmRunnerController],
   providers: [
@@ -407,10 +380,8 @@ export function createNpmRunnerRuntime(
         WINDOWS_NATIVE_CONSOLE_FACTORY,
         AppPathsService,
         ScannerService,
-        DiskUsageService,
-        FileOpsService,
-        ProjectsService,
         MutationGateService,
+        DomainEventsService,
         AuditLogService,
         PathGuardService,
         ConfigService,
@@ -423,10 +394,8 @@ export function createNpmRunnerRuntime(
         createNativeConsole: WindowsNativeConsoleFactory,
         appPaths: AppPathsService,
         scanner: ScannerService,
-        disk: DiskUsageService,
-        fileOps: FileOpsService,
-        projects: ProjectsService,
         gate: MutationGateService,
+        events: DomainEventsService,
         audit: AuditLogService,
         guard: PathGuardService,
         config: ConfigService,
@@ -457,16 +426,8 @@ export function createNpmRunnerRuntime(
           fs,
           processes,
           scanner,
-          disk,
-          fileOps,
-          projects: {
-            hasRunningAnalysis: () => projects.hasRunningAnalysis(),
-            invalidateAfterMutation: (path) =>
-              projects.invalidateAfterMutation(path),
-            invalidateAllAfterMutation: () =>
-              projects.invalidateAllAfterMutation(),
-          },
           gate,
+          events,
           audit,
           guard,
           config,

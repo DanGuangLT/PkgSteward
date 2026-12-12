@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { lstat } from 'node:fs/promises';
 import { DiskFsModule } from '@/core/fs/disk-fs.module';
+import { DomainEventsModule } from '@/core/events/domain-events.module';
 import { DiskUsageCache } from '@/disk-usage/cache/disk-usage-cache';
 import { DiskUsageController } from '@/disk-usage/disk-usage.controller';
 import {
@@ -13,7 +14,7 @@ import {
 } from '@/disk-usage/traversal/disk-usage-walker';
 
 @Module({
-  imports: [DiskFsModule],
+  imports: [DiskFsModule, DomainEventsModule],
   controllers: [DiskUsageController],
   providers: [
     DiskUsageService,

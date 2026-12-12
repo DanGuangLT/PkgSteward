@@ -60,12 +60,7 @@ export interface INpmRunnerRuntime {
   processes: IWindowsRunnerProcess | null;
   timeoutMs: number | undefined;
   gate: { tryEnter(): symbol | null; leave(token: symbol): void };
-  readers: {
-    hasRunningScan(): boolean;
-    hasRunningMeasurement(): boolean;
-    hasRunningPreview(): boolean;
-    hasRunningAnalysis(): boolean;
-  };
+  hasActiveReaders(): boolean;
   audit: {
     writeIntent(job: Readonly<IRunJob>): Promise<void>;
     writeResult(job: Readonly<IRunJob>): Promise<void>;

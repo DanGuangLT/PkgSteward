@@ -1,6 +1,8 @@
 import { Logger } from '@nestjs/common';
 import { execa } from 'execa';
 import { NotFoundException } from '@/common/exceptions/app.exception';
+import { DomainEventsService } from '@/core/events/domain-events.service';
+import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import { readProjectInput } from '@/core/toolchain/project-input';
 import { buildProjectInventory } from '@/projects/analysis/project-inventory';
 import { ProjectsService } from '@/projects/projects.service';
@@ -153,11 +155,15 @@ function fixture(timeoutMs?: number) {
     assertAllowed,
     now: () => new Date(),
   };
+  const gate = new MutationGateService();
+  const events = new DomainEventsService();
   const runtime: IProjectsRuntime = {
     input,
     lifecycle: {
       getLatest,
       assertIdle,
+      enterRead: () => gate.enterRead(),
+      leaveRead: (token) => gate.leaveRead(token),
       peekCompletedSize,
       now: () => new Date(),
       timeoutMs,
@@ -167,9 +173,11 @@ function fixture(timeoutMs?: number) {
   };
   readInput.mockImplementation((path) => Promise.resolve(source(path)));
   buildInventory.mockResolvedValue(inventory());
-  const service = new ProjectsService(runtime);
+  const service = new ProjectsService(runtime, events);
   return {
     service,
+    gate,
+    events,
     runtime,
     pending,
     analyze,
@@ -1023,5 +1031,51 @@ describe('ProjectsService read-only job lifecycle', () => {
     const detail = await f.service.detail(REQUEST);
     expect(detail.lockfileScope).toBe('workspace');
     expect(detail.lockfile).toBe('pnpm-lock.yaml');
+  });
+
+  it('tracks reader leases across analysis lifecycle and handles domain events under a held write lock', async () => {
+    const f = fixture();
+    expect(f.gate.hasActiveReaders()).toBe(false);
+
+    const first = await f.service.start({ path: REQUEST });
+    expect(f.gate.hasActiveReaders()).toBe(true);
+    f.pending.resolve(complete());
+    await flush();
+    expect(f.gate.hasActiveReaders()).toBe(false);
+
+    const writeToken = f.gate.tryEnter()!;
+    f.events.emitSync('npm-runner.stale-analysis', {
+      scope: 'project',
+      path: ROOT,
+    });
+    expect(f.service.get(first.jobId).stale).toBe(true);
+
+    const secondDeferred = deferred<IAnalysisResult>();
+    f.analyze.mockReturnValueOnce(secondDeferred.promise);
+    f.gate.leave(writeToken);
+    const second = await f.service.start({ path: REQUEST });
+    expect(f.gate.hasActiveReaders()).toBe(true);
+
+    const writeToken2 = f.gate.tryEnter()!;
+    await f.events.emitAsync('package-managers.pin-mutated', { path: ROOT });
+    expect(f.service.get(second.jobId)).toMatchObject({
+      status: 'cancelled',
+      stale: true,
+    });
+    expect(f.gate.hasActiveReaders()).toBe(false);
+
+    await f.events.emitBestEffortAsync('file-ops.paths-deleted', {
+      deletedPaths: [ROOT],
+    });
+    await f.events.emitAsync('settings.scan-scope-changed', {});
+    expect(f.gate.isBusy()).toBe(true);
+    f.gate.leave(writeToken2);
+
+    f.service.onModuleDestroy();
+    const afterDestroy = await f.events.emitBestEffortAsync(
+      'package-managers.pin-mutated',
+      { path: ROOT },
+    );
+    expect(afterDestroy.handlerCount).toBe(0);
   });
 });

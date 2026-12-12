@@ -71,4 +71,39 @@ describe('MutationGateService', () => {
     });
     expect(gate.isBusy()).toBe(true);
   });
+
+  it('tracks concurrent reader leases without blocking assertIdle or tryEnter', () => {
+    const gate = new MutationGateService();
+    expect(gate.hasActiveReaders()).toBe(false);
+
+    const read1 = gate.enterRead();
+    expect(typeof read1).toBe('symbol');
+    expect(gate.hasActiveReaders()).toBe(true);
+    expect(gate.isBusy()).toBe(false);
+    expect(() => gate.assertIdle()).not.toThrow();
+
+    const read2 = gate.enterRead();
+    expect(read2).not.toBe(read1);
+    expect(gate.hasActiveReaders()).toBe(true);
+
+    // tryEnter stays independent of active readers so mutators can distinguish RUNNING vs READERS_RUNNING.
+    const writeToken = gate.tryEnter();
+    expect(typeof writeToken).toBe('symbol');
+    expect(gate.isBusy()).toBe(true);
+    expect(gate.hasActiveReaders()).toBe(true);
+    gate.leave(writeToken!);
+    expect(gate.isBusy()).toBe(false);
+
+    gate.leaveRead(Symbol('foreign-read'));
+    expect(gate.hasActiveReaders()).toBe(true);
+
+    gate.leaveRead(read1);
+    expect(gate.hasActiveReaders()).toBe(true);
+
+    gate.leaveRead(read2);
+    expect(gate.hasActiveReaders()).toBe(false);
+
+    expect(() => gate.leaveRead(read2)).not.toThrow();
+    expect(gate.hasActiveReaders()).toBe(false);
+  });
 });

@@ -7,10 +7,8 @@ import { PM_FS, PM_RUNTIME } from '@/package-managers/interfaces/pm.runtime';
 import { pmLifecycleFixture } from '@/package-managers/__fixtures__/pm-lifecycle.fixture';
 import type { IPmRuntime } from '@/package-managers/interfaces/pm.runtime';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
+import { DomainEventsService } from '@/core/events/domain-events.service';
 import { ScannerService } from '@/scanner/scanner.service';
-import { DiskUsageService } from '@/disk-usage/disk-usage.service';
-import { FileOpsService } from '@/file-ops/file-ops.service';
-import { ProjectsService } from '@/projects/projects.service';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
 import { AuditLogService } from '@/core/audit-log/audit-log.service';
 import { ConfigService } from '@nestjs/config';
@@ -36,7 +34,7 @@ describe('M9 module bindings', () => {
       /\b(?:spawn|spawnSync|execFile|execSync|fork)\s*\(/,
     );
   });
-  it('imports only readers and safety infrastructure, not the process adapters', () => {
+  it('imports only scanner and core infrastructure, not sibling mutating or heavy reader modules', () => {
     const imports = Reflect.getMetadata('imports', PackageManagersModule) as {
       name: string;
     }[];
@@ -44,15 +42,16 @@ describe('M9 module bindings', () => {
     expect(names).toEqual(
       expect.arrayContaining([
         'ScannerModule',
-        'DiskUsageModule',
-        'FileOpsModule',
-        'ProjectsModule',
         'MutationGateModule',
+        'DomainEventsModule',
         'AuditLogModule',
         'PathGuardModule',
       ]),
     );
     for (const forbidden of [
+      'DiskUsageModule',
+      'FileOpsModule',
+      'ProjectsModule',
       'GlobalPackagesModule',
       'NpmRunnerModule',
       'PlatformModule',
@@ -67,10 +66,8 @@ describe('M9 module bindings', () => {
       useFactory: (
         fs: IPmFs,
         scanner: ScannerService,
-        disk: DiskUsageService,
-        fileOps: FileOpsService,
-        projects: ProjectsService,
         gate: MutationGateService,
+        events: DomainEventsService,
         guard: PathGuardService,
         audit: AuditLogService,
         config: ConfigService,
@@ -88,23 +85,20 @@ describe('M9 module bindings', () => {
     expect(provider.inject).toEqual([
       PM_FS,
       ScannerService,
-      DiskUsageService,
-      FileOpsService,
-      ProjectsService,
       MutationGateService,
+      DomainEventsService,
       PathGuardService,
       AuditLogService,
       ConfigService,
       ProjectRegistry,
       { token: RuntimeConfigService, optional: true },
     ]);
+    const events = new DomainEventsService();
     const runtime = provider.useFactory(
       f.fs,
       {} as ScannerService,
-      {} as DiskUsageService,
-      {} as FileOpsService,
-      {} as ProjectsService,
       f.gate,
+      events,
       {} as PathGuardService,
       {} as AuditLogService,
       new ConfigService({ SCAN_ROOT_PATHS: '*', NPM_COMMAND_TIMEOUT_MS: '' }),

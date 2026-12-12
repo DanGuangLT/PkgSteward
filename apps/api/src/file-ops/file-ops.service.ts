@@ -2,7 +2,6 @@ import {
   Inject,
   Injectable,
   Logger,
-  Optional,
   type OnModuleDestroy,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
@@ -20,12 +19,12 @@ import {
 import { AuditLogService } from '@/core/audit-log/audit-log.service';
 import type { IAuditRecord } from '@/core/audit-log/interfaces/audit-log.types';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
+import { DomainEventsService } from '@/core/events/domain-events.service';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
 import type { PathChecker } from '@/core/path-guard/interfaces/path-guard.types';
 import { validateConfirmation } from '@/core/risk/confirmation';
 import type { IRisk } from '@/core/risk/interfaces/risk.types';
 import { DISK_FS, type IDiskFs } from '@/core/fs/disk-fs';
-import { DiskUsageService } from '@/disk-usage/disk-usage.service';
 import { discoverCleanupCandidates } from '@/file-ops/discovery/cleanup-discovery';
 import { deleteTarget } from '@/core/file-deletion/delete-target';
 import {
@@ -76,7 +75,6 @@ import { PROCESS_SNAPSHOT } from '@/platform/interfaces/process-snapshot.interfa
 import type { IProcessSnapshot } from '@/platform/interfaces/process-snapshot.interface';
 import { RECYCLE_BIN } from '@/platform/interfaces/recycle-bin.interface';
 import type { IRecycleBin } from '@/platform/interfaces/recycle-bin.interface';
-import { ProjectsService } from '@/projects/projects.service';
 import { ScannerService } from '@/scanner/scanner.service';
 import type {
   IScanResult,
@@ -107,6 +105,7 @@ export class FileOpsService implements IFileOpsService, OnModuleDestroy {
   private readonly previews = new PreviewStore();
   private readonly operations = new OperationStore();
   private active?: IPreviewRecord;
+  private activePreviewReadToken?: { previewId: string; token: symbol };
   private activeOperation?: IFileOpsOperation;
   private activePreviewPromise?: Promise<void>;
   private activeOperationPromise?: Promise<void>;
@@ -119,10 +118,9 @@ export class FileOpsService implements IFileOpsService, OnModuleDestroy {
     @Inject(DISK_FS) private readonly diskFs: IDiskFs,
     private readonly git: GitProbe,
     @Inject(PROCESS_SNAPSHOT) private readonly processes: IProcessSnapshot,
-    private readonly diskUsage: DiskUsageService,
     private readonly audit: AuditLogService,
     @Inject(RECYCLE_BIN) private readonly recycleBin: IRecycleBin,
-    @Optional() private readonly projects?: ProjectsService,
+    private readonly events: DomainEventsService,
   ) {}
 
   async onModuleDestroy(): Promise<void> {
@@ -203,10 +201,7 @@ export class FileOpsService implements IFileOpsService, OnModuleDestroy {
 
     // Không await từ đây tới khi giữ cổng: reader hoặc execute khác có thể chen vào.
     const token =
-      this.scanner.hasRunningScan() ||
-      this.diskUsage.hasRunningMeasurement() ||
-      this.previews.hasRunningPreview() ||
-      Boolean(this.projects?.hasRunningAnalysis?.())
+      this.gate.hasActiveReaders() || this.previews.hasRunningPreview()
         ? null
         : this.gate.tryEnter();
     if (token === null) {
@@ -449,21 +444,28 @@ export class FileOpsService implements IFileOpsService, OnModuleDestroy {
     const capturedRequest = structuredClone(request);
     this.previews.create(record);
     this.active = record;
-    const previewPromise = this.run(record, scan, capturedRequest, now)
-      .catch(() => {
-        if (!this.isRunning(record)) return;
-        // Neither filesystem errors nor process command lines belong in the API/log message.
-        this.logger.error('File operation preview failed');
-        this.finish(record, 'failed');
-      })
-      .finally(() => {
-        if (this.activePreviewPromise === previewPromise) {
-          this.activePreviewPromise = undefined;
-        }
-      });
-    this.activePreviewPromise = previewPromise;
-    void previewPromise;
-    return { previewId, status: 'running' };
+    const readToken = this.gate.enterRead();
+    this.activePreviewReadToken = { previewId, token: readToken };
+    try {
+      const previewPromise = this.run(record, scan, capturedRequest, now)
+        .catch(() => {
+          if (!this.isRunning(record)) return;
+          // Neither filesystem errors nor process command lines belong in the API/log message.
+          this.logger.error('File operation preview failed');
+          this.finish(record, 'failed');
+        })
+        .finally(() => {
+          if (this.activePreviewPromise === previewPromise) {
+            this.activePreviewPromise = undefined;
+          }
+        });
+      this.activePreviewPromise = previewPromise;
+      void previewPromise;
+      return { previewId, status: 'running' };
+    } catch (error) {
+      this.finish(record, 'failed');
+      throw error;
+    }
   }
 
   private async run(
@@ -637,6 +639,10 @@ export class FileOpsService implements IFileOpsService, OnModuleDestroy {
     status: Exclude<JobStatus, 'running'>,
   ): void {
     if (!this.isRunning(record)) return;
+    if (this.activePreviewReadToken?.previewId === record.preview.previewId) {
+      this.gate.leaveRead(this.activePreviewReadToken.token);
+      this.activePreviewReadToken = undefined;
+    }
     record.preview.status = status;
     record.preview.finishedAt = new Date().toISOString();
     record.preview.failureCode = status === 'failed' ? 'INTERNAL_ERROR' : null;
@@ -922,10 +928,15 @@ export class FileOpsService implements IFileOpsService, OnModuleDestroy {
       }
     };
     const deleted = [...removed, ...gone];
-    await attempt(() => this.scanner.applyDeletions(deleted));
-    await attempt(() => this.scanner.flushCache?.());
-    await attempt(() => this.projects?.markStaleForDeletedPaths(deleted));
-    await attempt(() => this.diskUsage.clearCache());
+    await attempt(async () => {
+      const dispatch = await this.events.emitBestEffortAsync(
+        'file-ops.paths-deleted',
+        { deletedPaths: deleted },
+      );
+      if (dispatch.errors.length > 0) {
+        this.logger.error('File operation finalization failed');
+      }
+    });
     await attempt(() => {
       operation.status = status;
       operation.currentPath = null;

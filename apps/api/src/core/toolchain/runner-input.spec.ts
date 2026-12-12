@@ -1320,12 +1320,7 @@ describe('npm10 real input → gate → audit → revalidation → launch pipeli
       },
       timeoutMs: undefined,
       gate: new MutationGateService(),
-      readers: {
-        hasRunningScan: () => false,
-        hasRunningMeasurement: () => false,
-        hasRunningPreview: () => false,
-        hasRunningAnalysis: () => false,
-      },
+      hasActiveReaders: () => false,
       audit: {
         writeIntent: jest.fn(() => Promise.resolve()),
         writeResult: jest.fn(() => Promise.resolve()),

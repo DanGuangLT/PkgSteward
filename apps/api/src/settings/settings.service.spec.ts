@@ -20,14 +20,11 @@ import {
 import { STARTUP_CORRUPT_SETTINGS_BACKUP_KEY } from '@/config/config-loader';
 import type { AppPathsService } from '@/core/app-paths/app-paths.service';
 import type { AuditLogService } from '@/core/audit-log/audit-log.service';
+import { DomainEventsService } from '@/core/events/domain-events.service';
 import { MutationGateService } from '@/core/mutation-gate/mutation-gate.service';
 import type { PathGuardService } from '@/core/path-guard/path-guard.service';
 import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
-import type { DiskUsageService } from '@/disk-usage/disk-usage.service';
-import type { FileOpsService } from '@/file-ops/file-ops.service';
 import type { IDriveDetector } from '@/platform/interfaces/drive-detector.interface';
-import type { ProjectsService } from '@/projects/projects.service';
-import type { ScannerService } from '@/scanner/scanner.service';
 import { PluginInstallerService } from '@/settings/plugins/plugin-installer.service';
 import { PluginRegistryService } from '@/settings/plugins/plugin-registry.service';
 import { SettingsService } from '@/settings/settings.service';
@@ -80,21 +77,25 @@ describe('SettingsService', () => {
       }),
     };
     const gate = new MutationGateService();
+    const events = new DomainEventsService();
     const scanner = {
-      hasRunningScan: jest.fn(() => false),
       invalidateForConfigChange: jest.fn(() => Promise.resolve()),
     };
     const diskUsage = {
-      hasRunningMeasurement: jest.fn(() => false),
       clearCache: jest.fn(),
     };
-    const fileOps = {
-      hasRunningPreview: jest.fn(() => false),
-    };
     const projects = {
-      hasRunningAnalysis: jest.fn(() => false),
       invalidateAllAfterMutation: jest.fn(),
     };
+    events.on('settings.scan-scope-changed', () =>
+      scanner.invalidateForConfigChange(),
+    );
+    events.on('settings.scan-scope-changed', () => {
+      diskUsage.clearCache();
+    });
+    events.on('settings.scan-scope-changed', () => {
+      projects.invalidateAllAfterMutation();
+    });
     const pluginRegistry = new PluginRegistryService(
       appPaths,
       pathGuard as unknown as PathGuardService,
@@ -115,10 +116,7 @@ describe('SettingsService', () => {
       pathGuard as unknown as PathGuardService,
       auditLog as unknown as AuditLogService,
       gate,
-      scanner as unknown as ScannerService,
-      diskUsage as unknown as DiskUsageService,
-      fileOps as unknown as FileOpsService,
-      projects as unknown as ProjectsService,
+      events,
       pluginRegistry,
       pluginInstaller,
       driveDetector,
@@ -132,9 +130,9 @@ describe('SettingsService', () => {
       pathGuard,
       auditLog,
       gate,
+      events,
       scanner,
       diskUsage,
-      fileOps,
       projects,
       pluginRegistry,
       pluginInstaller,
@@ -261,13 +259,14 @@ describe('SettingsService', () => {
       runtime: { maxScanDepth: 2 },
     });
 
-    f.scanner.hasRunningScan.mockReturnValueOnce(true);
+    const readLease = f.gate.enterRead();
     await expect(
       f.service.executePreviewedAction('update', {
         previewId: preview.previewId,
         confirm: true,
       }),
     ).rejects.toThrow(ConflictException);
+    f.gate.leaveRead(readLease);
     expect(f.gate.isBusy()).toBe(false);
 
     const token = f.gate.tryEnter()!;
@@ -517,31 +516,23 @@ describe('SettingsService', () => {
     ).rejects.toThrow(ConflictException);
     f.gate.leave(token);
 
-    // 2. Active readers block all three and always release the gate
-    for (const reader of [
-      f.scanner.hasRunningScan,
-      f.diskUsage.hasRunningMeasurement,
-      f.fileOps.hasRunningPreview,
-      f.projects.hasRunningAnalysis,
-    ]) {
-      reader.mockReturnValueOnce(true);
-      await expect(
-        f.service.updatePreferences({ appearance: { fontScale: 105 } }),
-      ).rejects.toThrow(ConflictException);
-      expect(f.gate.isBusy()).toBe(false);
+    // 2. Active reader leases block all three and always release the gate
+    const readLease = f.gate.enterRead();
+    await expect(
+      f.service.updatePreferences({ appearance: { fontScale: 105 } }),
+    ).rejects.toThrow(ConflictException);
+    expect(f.gate.isBusy()).toBe(false);
 
-      reader.mockReturnValueOnce(true);
-      await expect(f.service.restoreDefaultPlugins()).rejects.toThrow(
-        ConflictException,
-      );
-      expect(f.gate.isBusy()).toBe(false);
+    await expect(f.service.restoreDefaultPlugins()).rejects.toThrow(
+      ConflictException,
+    );
+    expect(f.gate.isBusy()).toBe(false);
 
-      reader.mockReturnValueOnce(true);
-      await expect(
-        f.service.uploadWallpaperMedia('bg.png', validPng),
-      ).rejects.toThrow(ConflictException);
-      expect(f.gate.isBusy()).toBe(false);
-    }
+    await expect(
+      f.service.uploadWallpaperMedia('bg.png', validPng),
+    ).rejects.toThrow(ConflictException);
+    expect(f.gate.isBusy()).toBe(false);
+    f.gate.leaveRead(readLease);
 
     // 3. Success paths emit intent + completed result audit records
     f.auditLog.append.mockClear();
@@ -635,10 +626,7 @@ describe('SettingsService', () => {
       fHealthy.pathGuard as unknown as PathGuardService,
       fHealthy.auditLog as unknown as AuditLogService,
       fHealthy.gate,
-      fHealthy.scanner as unknown as ScannerService,
-      fHealthy.diskUsage as unknown as DiskUsageService,
-      fHealthy.fileOps as unknown as FileOpsService,
-      fHealthy.projects as unknown as ProjectsService,
+      fHealthy.events,
       fHealthy.pluginRegistry,
       fHealthy.pluginInstaller,
       fHealthy.driveDetector,
@@ -665,10 +653,7 @@ describe('SettingsService', () => {
       f.pathGuard as unknown as PathGuardService,
       f.auditLog as unknown as AuditLogService,
       f.gate,
-      f.scanner as unknown as ScannerService,
-      f.diskUsage as unknown as DiskUsageService,
-      f.fileOps as unknown as FileOpsService,
-      f.projects as unknown as ProjectsService,
+      f.events,
       f.pluginRegistry,
       f.pluginInstaller,
       f.driveDetector,

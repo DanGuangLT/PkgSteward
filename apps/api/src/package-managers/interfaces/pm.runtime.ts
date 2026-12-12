@@ -116,13 +116,8 @@ export interface IPmRuntime {
   registry: IPmRegistry;
   timeoutMs: number | undefined;
   gate: { tryEnter(): symbol | null; leave(token: symbol): void };
-  readers: {
-    hasRunningScan(): boolean;
-    hasRunningMeasurement(): boolean;
-    hasRunningPreview(): boolean;
-    hasRunningAnalysis(): boolean;
-  };
-  /** Tries both invalidations; G3 separately clears its own retained previews. */
+  hasActiveReaders(): boolean;
+  /** Dispatches post-mutation invalidation events; G3 separately clears its own retained previews. */
   invalidate(path: string): Promise<void>;
   audit: {
     write(
