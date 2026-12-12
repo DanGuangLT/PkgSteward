@@ -13,8 +13,7 @@ import { DomainEventsService } from '@/core/events/domain-events.service';
 import { PathGuardModule } from '@/core/path-guard/path-guard.module';
 import { PathGuardService } from '@/core/path-guard/path-guard.service';
 import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
-import { ScannerModule } from '@/scanner/scanner.module';
-import { ScannerService } from '@/scanner/scanner.service';
+import { ScannerModule, ScannerService } from '@/scanner';
 import { ProjectRegistry } from '@/core/npm-registry/project-registry';
 import { PM_FS, PM_RUNTIME } from '@/package-managers/interfaces/pm.runtime';
 import type {

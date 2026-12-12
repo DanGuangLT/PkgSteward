@@ -6,7 +6,7 @@ import { FileOpsController } from '@/file-ops/file-ops.controller';
 import { FileOpsService } from '@/file-ops/file-ops.service';
 import { GitProbe } from '@/file-ops/git/git-probe';
 import { FILE_OPS_FS, GIT_PROBE } from '@/file-ops/interfaces/file-ops.types';
-import { ScannerModule } from '@/scanner/scanner.module';
+import { ScannerModule } from '@/scanner';
 
 @Module({
   imports: [DiskFsModule, DomainEventsModule, ScannerModule],

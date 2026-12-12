@@ -13,7 +13,7 @@ import {
   defaultDirectoryChecker,
   readProjectNodeConfig,
 } from '@/node-runtime/probes/project-node-reader';
-import { ScannerModule } from '@/scanner/scanner.module';
+import { ScannerModule } from '@/scanner';
 
 @Module({
   imports: [ScannerModule],

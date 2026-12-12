@@ -14,7 +14,7 @@ import type {
   ITreeEntry,
   TargetFailureCode,
 } from '@/file-ops/interfaces/file-ops.types';
-import type { IStoredScanResult } from '@/scanner/interfaces/scanner.types';
+import type { IStoredScanResult } from '@/scanner';
 
 export const TREE_ENTRY_LIMIT = 2_000;
 

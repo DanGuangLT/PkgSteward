@@ -12,10 +12,8 @@ import { PathGuardService } from '@/core/path-guard/path-guard.service';
 import type { IPathGuardService } from '@/core/path-guard/interfaces/path-guard.service.interface';
 import { RuntimeConfigService } from '@/core/runtime-config/runtime-config.service';
 import { DomainEventsModule } from '@/core/events/domain-events.module';
-import { DiskUsageModule } from '@/disk-usage/disk-usage.module';
-import { DiskUsageService } from '@/disk-usage/disk-usage.service';
-import { ScannerModule } from '@/scanner/scanner.module';
-import { ScannerService } from '@/scanner/scanner.service';
+import { DiskUsageModule, DiskUsageService } from '@/disk-usage';
+import { ScannerModule, ScannerService } from '@/scanner';
 import type {
   IProjectRegistry,
   IProjectsRuntime,
